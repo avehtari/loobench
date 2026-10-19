@@ -1,0 +1,686 @@
+## est_mm.R --- moment matching: `psis_mm` and `psis_mm_int_<mode>`.
+##
+## THE ENGINE
+##
+## Moment matching is implicitly adaptive importance sampling (Paananen
+## et al. 2021). It runs through `loo::loo_moment_match.default()` with
+## four closures on the adapter:
+##
+##   unconstrain_pars  `ad$unconstrain()`: the unconstrained full-data
+##                     draws
+##   log_prob_upars    `ad$log_density()`: the log density, with the
+##                     Jacobian, at unconstrained draws
+##   log_lik_i_upars   `ad$log_lik_upars(bundle, obs_idx)`: the fold's
+##                     log-likelihood at perturbed unconstrained draws
+##   log_lik_i         the fold's log-likelihood at the original draws
+##
+## The call uses `max_iters = 30`, `split = TRUE`, `cov = TRUE` and
+## `cores = 1`. The reported values are:
+##
+##   elpd   `pointwise[, "elpd_loo"]` of the moment-matched loo object
+##   mcse   `pointwise[, "mcse_elpd_loo"]` as loo returns it; loo has
+##          already corrected it with the fold's r_eff
+##   k_w    `diagnostics$pareto_k` of the moment-matched loo object
+##   k_F    the Pareto-k of the integrand `lw_post + log_lik` on the
+##          post-MM smoothed weights of `psis_object`. `log_lik` is the
+##          fold log-likelihood at the draws behind these weights (with
+##          `split = TRUE`: rows 1..S/2 transformed, rows S/2+1..S
+##          original), selected by [.lb_mm_select_loglik()]. When this
+##          fit fails, the truncGPD k of the same summand replaces it.
+##
+## This module requires the adapter member `log_lik_upars`
+## (`.lb_log_lik_upars_fun()` below). `adapter_brms()` implements it
+## with `fit$constrain_variables()` plus [brms_log_lik_matrix()], the
+## package's single copy of the per-family log-likelihood reconstruction.
+## `adapter_stan()` implements it with `generate_quantities()`. Every
+## diagnostic comes from `R/diagnostics.R`: [psis_elpd_fold()] for the
+## pre-MM values, [mm_gate_diagnostics()] for `k_w` / `k_F`,
+## [truncgpd_mcse()] for the `k_F` fallback. The post-MM MCSE comes from
+## loo as returned. This file adds no diagnostic of its own.
+##
+## THE METHOD
+##
+## `psis_mm`     MM fires on a fold iff `k_psis > config$k_threshold`,
+##               which is loo's own rule
+##               (`loo:::loo_moment_match.default`: `I <- which(ks > k_threshold)`).
+##               The MM answer is reported whenever it fires. There is
+##               no post-MM check: `k_F` is in no PSIS + MM rule.
+##
+## It emits `mm_<id>_applied` and the diagnostic that made the decision,
+## so the audit can apply another threshold without a re-run.
+##
+## THE INTEGRATED VARIANTS
+##
+## `psis_mm_int_<mode>` (LOO and LOGO) are `psis_mm` on the
+## integrated fold log-likelihood of `R/adapter_integrated.R`. One fold
+## run ([.lb_mm_fold_run()]) serves both families; its `source` argument
+## selects the three inputs:
+##
+##   source         fold log-likelihood      log-likelihood at upars       log density
+##   "conditional"  [.lb_fold_log_lik()]     `ad$log_lik_upars()`          `ad$log_density()`
+##   "integrated"   [integrated_log_lik()]   [integrated_log_lik_upars()]  [.lb_log_density_mm()]
+##
+## The integrated log density maps a Stan domain exception to `-Inf`.
+## The MM transformation can move a draw onto a constraint boundary
+## (for example a zero in a `cholesky_factor_corr`), and `log_prob()`
+## then throws instead of returning `-Inf`. `loo_moment_match()` accepts
+## `-Inf` (the draw gets zero weight). The log-likelihood closure does not send
+## these draws to the generated quantities and returns 0 for them.
+## `n_lp_inf_<id>` counts the mapped draws of the fold. `k_F` and the
+## Jensen term are fitted on the draws with nonzero post-MM weight
+## (`gate_finite` in [.lb_mm_run_loo()]). The conditional source keeps
+## `ad$log_density()` and the post-MM check on all draws.
+##
+## The non-fired folds of an integrated variant report the plain
+## integrated PSIS values, which are the values of `psis_int_<mode>`
+## ([.lb_int_psis_fold()] is the same [psis_elpd_fold()] call).
+##
+## DIAGNOSTIC CONVENTION:
+##   `k_w` post-MM Pareto-k of the importance weights. It is the audit
+##         `%flag` of `psis_mm` on the folds where MM ran (`R/audit.R`).
+##         The value comes from loo's own MM output, which fits the GPD
+##         during the smoothing step. `mm_gate_diagnostics()$k_w` re-fits
+##         it on the already smoothed weights and gives too low a value,
+##         so this module does not use it. The rule is: fit the Pareto-k
+##         to the raw summand.
+##   `k_F` post-MM Pareto-k of the integrand `a_s = w_s * p(y_i|theta_s)`.
+##         It is a supporting diagnostic; no flag reads it.
+##   `k_<id>` = `max(k_w, k_F)` when MM ran, and the pre-MM `k_psis`
+##         when it did not. The reported diagnostic is always the one of
+##         the estimator that produced the reported number (same rule as
+##         the `brute_mm` passthrough in `R/est_bridge.R`).
+
+# ── Configuration ──────────────────────────────────────────────────────
+
+## Defaults for the `config` of the MM methods. `k_threshold` is 0.7,
+## the loo/brms convention. `max_iters`, `split` and `cov` are loo's
+## defaults.
+##
+## The registry declares the threshold:
+## `METHOD_REGISTRY$psis_mm$config` is `list(k_threshold = 0.7)`. This
+## list is therefore the fallback for a direct call with
+## `config = list()`. A sweep does not read its thresholds from here.
+LB_MM_DEFAULTS <- list(k_threshold = 0.7, max_iters = 30L, split = TRUE,
+                       cov = TRUE)
+
+#' @noRd
+.lb_mm_config <- function(config) utils::modifyList(LB_MM_DEFAULTS,
+                                                    config %||% list())
+
+# ── Threshold arithmetic (pure; tested on synthetic inputs) ────────────
+
+## MM fires iff the pre-MM Pareto-k exceeds the threshold. Same rule as
+## `loo:::loo_moment_match.default`, so calling loo on a fold below the
+## threshold is a no-op and is skipped here instead.
+#' @noRd
+.lb_mm_fired <- function(k_psis, k_threshold)
+  isTRUE(is.finite(k_psis) && k_psis > k_threshold)
+
+## k_max = max(k_w, k_F), NA-tolerant: an all-NA pair stays NA.
+#' @noRd
+.lb_mm_kmax <- function(k_w, k_F) {
+  v <- c(as.numeric(k_w), as.numeric(k_F))
+  v <- v[is.finite(v)]
+  if (!length(v)) return(NA_real_)
+  max(v)
+}
+
+## Smoothed, normalized log weights of column `i` of a loo object.
+## `loo_moment_match()` overwrites this column in place for a fold it
+## modified, so after the call these are the post-MM weights
+## (`loo:::loo_moment_match.default`: `loo$psis_object$log_weights[, i] <- lwi`).
+#' @noRd
+.lb_mm_log_weights <- function(loo_obj, i = 1L) {
+  po <- loo_obj$psis_object
+  if (is.null(po)) return(NULL)
+  lw <- tryCatch(as.matrix(stats::weights(po, log = TRUE, normalize = TRUE)),
+                 error = function(e) NULL)
+  if (is.null(lw) || is.null(dim(lw)) || ncol(lw) < i) return(NULL)
+  as.numeric(lw[, i])
+}
+
+## The post-MM (k_w, k_F) pair of one fold. `lw_post` are the post-MM
+## log weights and `log_lik` is the fold's log-likelihood at the same draws as
+## these weights: the draws that loo used for the moment-matched elpd
+## (see [.lb_mm_select_loglik()]). With `split = TRUE`, rows 1..S/2 are
+## transformed draws and rows S/2+1..S are original draws. `lw_before`
+## is not passed: its only product is `k_F_iter0`, and no column of
+## this method carries it.
+#' @noRd
+.lb_mm_gate <- function(lw_post, log_lik, n_chains) {
+  if (is.null(lw_post) || length(lw_post) != length(log_lik))
+    return(list(k_F = NA_real_, bias_tg = NA_real_))
+  tg <- tryCatch(truncgpd_mcse(lw_post + log_lik, y_max = Inf),
+                 error = function(e) NULL)
+  out <- mm_gate_diagnostics(lw_before = NULL, lw_after = lw_post,
+                             log_lik = log_lik, k_truncgpd = tg$k_truncgpd,
+                             n_chains = n_chains)
+  ## The Jensen term of the same truncated-GPD fit, in the sign
+  ## convention of the PSIS predictor (`psis_truncgpd_bias()`):
+  ## `+ mcse_tg^2 / (2 r_eff)`, with `r_eff = ESS_mean(w * lik) / S`
+  ## clamped to [1e-3, 1] (`out$ess` is that ESS). It is not a usable
+  ## bias predictor: the MM summand has no upper bound, so the term
+  ## grows without limit as k_F approaches 1. The `psis_mm` column
+  ## exists to show that; the audit never reads it.
+  b <- if (is.null(tg)) NA_real_ else as.numeric(tg$bias_jensen_truncgpd)
+  r_eff <- if (isTRUE(is.finite(out$ess) && out$ess > 0))
+    out$ess / length(lw_post) else 1
+  r_eff <- max(min(r_eff, 1), 1e-3)
+  out$bias_tg <- if (is.finite(b)) -b / r_eff else NA_real_
+  out
+}
+
+## The fold log-likelihood that pairs with the post-MM weights `lw_post`.
+##
+## loo does not return the log-likelihood of the draws behind its post-MM
+## weights. `loo:::loo_moment_match_i` computes the elpd as
+## `logSumExp(log_liki + lwi)`, where `log_liki` is the log-likelihood at
+## the accepted (with `split = TRUE`: the split) draws. Each candidate is
+## a vector that the `log_lik_i_upars` closure returned, plus the
+## log-likelihood at the original draws. The function returns the candidate that
+## satisfies this identity with `elpd_mm` to `tol`. It searches from
+## the last candidate to the first, because the accepted vector is
+## normally the last call (the split call). If no MM step was accepted,
+## the match is the log-likelihood at the original draws. If no candidate
+## matches, the function returns NULL, and the caller sets `k_F` to NA.
+#' @noRd
+.lb_mm_select_loglik <- function(candidates, lw_post, elpd_mm, tol = 1e-8) {
+  if (is.null(lw_post) || !isTRUE(is.finite(elpd_mm))) return(NULL)
+  for (ll in rev(candidates)) {
+    if (length(ll) != length(lw_post)) next
+    e <- matrixStats::logSumExp(lw_post + ll)
+    if (isTRUE(abs(e - elpd_mm) < tol)) return(as.numeric(ll))
+  }
+  NULL
+}
+
+## The post-MM check of one run. `ll_post = NULL` (no candidate paired
+## with the weights) gives NA. With `gate_finite = TRUE` and a zero
+## post-MM weight (`lw_post = -Inf`), the check is fitted on the draws
+## with a finite log weight and one chain; see [.lb_mm_run_loo()].
+#' @noRd
+.lb_mm_post_gate <- function(lw_post, ll_post, n_chains, gate_finite = FALSE) {
+  if (is.null(ll_post)) return(list(k_F = NA_real_, bias_tg = NA_real_))
+  if (isTRUE(gate_finite) && !all(is.finite(lw_post))) {
+    keep <- is.finite(lw_post)
+    return(.lb_mm_gate(lw_post[keep], ll_post[keep], 1L))
+  }
+  .lb_mm_gate(lw_post, ll_post, n_chains)
+}
+
+## One `loo::loo_moment_match.default()` call on one fold, plus the
+## post-MM check. No Stan object is needed here: `x` is passed through to
+## loo and is not used by the closures. `upars` are the unconstrained
+## full-data draws, `ll_fold` the fold log-likelihood at these draws,
+## `log_prob_fun(upars)` the log density at unconstrained draws and
+## `ll_upars_fun(upars)` the fold log-likelihood at unconstrained draws.
+##
+## The `log_lik_i_upars` closure records every vector that it returns,
+## so that [.lb_mm_select_loglik()] can find the log-likelihood that
+## pairs with the post-MM weights. Returns `list(mm, lw_post, ll_post,
+## k_w, k_F, bias_tg)`; `ll_post` is NULL when no candidate matched, and
+## then `k_F` and `bias_tg` are NA.
+##
+## `gate_finite = TRUE` (the integrated source) fits the check on the
+## draws with a finite post-MM log weight only. A draw whose log density
+## is `-Inf` has zero weight, and the Pareto fits of the check return NA
+## when one input is `-Inf`. When draws are dropped, the chain layout is
+## lost, so the check uses one chain. The default `FALSE` is the
+## `psis_mm` path.
+#' @noRd
+.lb_mm_run_loo <- function(x, psis_loo, upars, ll_fold, log_prob_fun,
+                           ll_upars_fun, cfg, n_chains, gate_finite = FALSE) {
+  ll_fold <- as.numeric(ll_fold)
+  seen <- list(ll_fold)
+  mm <- loo::loo_moment_match.default(
+    x = x,
+    loo = psis_loo,
+    post_draws = function(x, ...) upars,
+    log_lik_i = function(x, i, ...) ll_fold,
+    unconstrain_pars = function(x, pars, ...) upars,
+    log_prob_upars = function(x, upars, ...) as.numeric(log_prob_fun(upars)),
+    log_lik_i_upars = function(x, upars, i, ...) {
+      ll <- as.numeric(ll_upars_fun(upars))
+      seen[[length(seen) + 1L]] <<- ll
+      ll
+    },
+    max_iters = as.integer(cfg$max_iters),
+    k_threshold = cfg$k_threshold,
+    split = isTRUE(cfg$split),
+    cov = isTRUE(cfg$cov),
+    cores = 1L)
+  lw_post <- .lb_mm_log_weights(mm, 1L)
+  ll_post <- .lb_mm_select_loglik(seen, lw_post,
+                                  as.numeric(mm$pointwise[1L, "elpd_loo"]))
+  gate <- .lb_mm_post_gate(lw_post, ll_post, n_chains, gate_finite)
+  list(mm = mm, lw_post = lw_post, ll_post = ll_post,
+       k_w = as.numeric(mm$diagnostics$pareto_k[1L]),
+       k_F = as.numeric(gate$k_F), bias_tg = as.numeric(gate$bias_tg))
+}
+
+# ── Log-likelihood at perturbed unconstrained draws ────────────────────
+
+## Stan's flat name for every element of a `$constrain_variables()`
+## list: `sigma`, `b[1]`, `L[1,1]`, `L[2,1]`, ... The index order is
+## column-major, which is Stan's own CSV order and the order
+## `as.numeric()` produces, so the values and the names stay aligned.
+#' @noRd
+.lb_flatten_pars <- function(cv) {
+  if (!is.list(cv) || is.null(names(cv)))
+    stop(".lb_flatten_pars: expected the named list of constrain_variables()")
+  parts <- lapply(names(cv), function(nm) {
+    v <- cv[[nm]]
+    d <- dim(v)
+    if (is.null(d)) {
+      if (length(v) == 1L) return(stats::setNames(as.numeric(v), nm))
+      return(stats::setNames(as.numeric(v),
+                             sprintf("%s[%d]", nm, seq_along(v))))
+    }
+    if (length(d) == 1L)
+      return(stats::setNames(as.numeric(v),
+                             sprintf("%s[%d]", nm, seq_len(d))))
+    idx <- expand.grid(lapply(d, seq_len))          # first index fastest
+    stats::setNames(as.numeric(v),
+                    sprintf("%s[%s]", nm,
+                            apply(idx, 1L, paste, collapse = ",")))
+  })
+  unlist(parts, use.names = TRUE)
+}
+
+## Constrained draws matrix from unconstrained rows. `constrain_variables()`
+## is one C++ call per draw and is the slow step of the whole method;
+## it runs only on the folds where MM fires.
+#' @noRd
+.lb_constrain_draws <- function(fit, upars) {
+  upars <- as.matrix(upars)
+  rows <- lapply(seq_len(nrow(upars)), function(s)
+    .lb_flatten_pars(fit$constrain_variables(
+      unconstrained_variables = as.numeric(upars[s, ]))))
+  out <- do.call(rbind, rows)
+  dimnames(out) <- list(NULL, colnames(out))
+  out
+}
+
+## The `parameters`-block columns of constrained rows, as a draws matrix
+## with Stan's own column names, for `generate_quantities(fitted_params =
+## )`. `.lb_flatten_pars()` names a length-1 vector `b`; Stan names it
+## `b[1]`, and CmdStan's standalone generated quantities refuse a header
+## that does not match the model ("Mismatch between model and
+## fitted_parameters csv file"). The names come from the fit's own
+## variable list, parameter by parameter and in order; both orders are
+## column-major. A size difference stops with an error.
+#' @noRd
+.lb_gq_fitted_params <- function(fit, con, pars) {
+  base <- sub("\\[.*$", "", colnames(con))
+  keep <- base %in% pars
+  if (!any(keep))
+    stop(sprintf(paste0(".lb_gq_fitted_params: none of the constrained names ",
+                        "match the parameters block (%s)"),
+                 paste(pars, collapse = ", ")))
+  out <- con[, keep, drop = FALSE]
+  base <- base[keep]
+  stan_names <- fit$metadata()$variables
+  stan_base <- sub("\\[.*$", "", stan_names)
+  for (p in unique(base)) {
+    i <- which(base == p)
+    e <- stan_names[stan_base == p]
+    if (length(i) != length(e))
+      stop(sprintf(paste0(".lb_gq_fitted_params: parameter %s has %d ",
+                          "constrained columns, the fit has %d"),
+                   p, length(i), length(e)))
+    colnames(out)[i] <- e
+  }
+  posterior::as_draws_matrix(out)
+}
+
+## `function(upars) -> length-S log p(y_fold | theta(upars))`, summed
+## over the fold's observations (one observation for LOO, the group for
+## LOGO; the same sum that `log_lik_fold()` makes).
+##
+## The adapter defines this function. `log_lik_upars(bundle, obs_idx)` is
+## a member of the adapter interface (`R/adapter.R` §"The interface"), and
+## both classes provide it: `adapter_brms()` reconstructs the log-likelihood per
+## family (`R/adapter_brms.R`, `.lb_constrain_draws()` plus
+## [brms_log_lik_matrix()]) and `adapter_stan()` re-runs the program's
+## own `log_lik` through `generate_quantities()` on the constrained
+## draws. The `stan` cells need that route: their `log_lik` is a
+## generated quantity, so it cannot be re-evaluated in R at perturbed
+## draws.
+##
+## This module therefore requires the member. A fallback would be wrong:
+## it would silently build the conditional brms log-likelihood for a cell
+## whose adapter computes something else on purpose.
+#' @noRd
+.lb_log_lik_upars_fun <- function(ad, spec, full, obs) {
+  if (!is.function(ad$log_lik_upars))
+    stop(sprintf(paste0("est_psis_mm(%s): the adapter has no ",
+                        "log_lik_upars(bundle, obs_idx) member, so the ",
+                        "log-likelihood cannot be evaluated at perturbed ",
+                        "unconstrained draws and moment matching cannot run. ",
+                        "adapter_brms() and adapter_stan() both provide it; ",
+                        "a bare adapter_base() does not (R/adapter.R ",
+                        "\"The interface\")."),
+                 spec$id %||% "?"))
+  ad$log_lik_upars(full, obs)
+}
+
+# ── Boundary draws (integrated source) ─────────────────────────────────
+
+## The log density at unconstrained rows, one row per call, with a Stan
+## domain exception mapped to `-Inf`. Stan reports a domain error as an
+## error whose message contains "Exception" (for example
+## "Exception: lkj_corr_cholesky_lpdf: Random variable[2] is 0, but must
+## be positive!"). Any other error propagates. The attribute `n_inf` is
+## the count of rows mapped to `-Inf`.
+#' @noRd
+.lb_log_density_mm <- function(ad, bundle, upars) {
+  upars <- as.matrix(upars)
+  n_inf <- 0L
+  lp <- vapply(seq_len(nrow(upars)), function(s) {
+    tryCatch(as.numeric(ad$log_density(bundle, upars[s, , drop = FALSE]))[1L],
+             error = function(e) {
+               if (!grepl("Exception", conditionMessage(e), fixed = TRUE))
+                 stop(e)
+               n_inf <<- n_inf + 1L
+               -Inf
+             })
+  }, numeric(1))
+  attr(lp, "n_inf") <- n_inf
+  lp
+}
+
+## The two closures of the integrated source, which share one `-Inf`
+## mask.
+##
+## loo evaluates `log_prob_upars` and then `log_lik_i_upars` on the same
+## matrix. The split step evaluates `log_prob_upars` on two matrices
+## before it evaluates `log_lik_i_upars` on the first, so the cache keeps
+## the last four (matrix, mask) pairs and compares with `identical()`.
+## A matrix that is not in the cache gets its mask from a new
+## log-density evaluation, which does not add to the count.
+##
+## `ll_at(upars, mask)` is the log-likelihood at unconstrained rows
+## ([integrated_log_lik_upars()]). Returns
+## `list(log_prob, ll_upars, n_inf)`; `n_inf()` is the count of rows that
+## `log_prob` mapped to `-Inf` in all its calls.
+#' @noRd
+.lb_mm_int_closures <- function(ad, bundle, ll_at, n_cache = 4L) {
+  st <- new.env(parent = emptyenv())
+  st$cache <- list()
+  st$n_inf <- 0L
+  remember <- function(u, ok) {
+    st$cache <- c(list(list(u = u, ok = ok)), st$cache)
+    st$cache <- st$cache[seq_len(min(length(st$cache), n_cache))]
+  }
+  lookup <- function(u) {
+    for (e in st$cache) if (identical(e$u, u)) return(e$ok)
+    NULL
+  }
+  log_prob <- function(u) {
+    lp <- .lb_log_density_mm(ad, bundle, u)
+    st$n_inf <- st$n_inf + attr(lp, "n_inf")
+    remember(u, is.finite(lp))
+    as.numeric(lp)
+  }
+  ## loo wraps each MM iteration step in `try()`: an error in a closure
+  ## only rejects that step. MM then ends with no transformation and
+  ## reports the PSIS values as if it had run. The closures therefore
+  ## record every error (count and first message) before they re-raise
+  ## it; the fold run treats a recorded error as a failed MM.
+  st$n_err <- 0L
+  st$first_err <- NA_character_
+  record <- function(e) {
+    st$n_err <- st$n_err + 1L
+    if (is.na(st$first_err)) st$first_err <- conditionMessage(e)
+    stop(e)
+  }
+  ll_upars <- function(u) {
+    tryCatch({
+      ok <- lookup(u)
+      if (is.null(ok)) {
+        ok <- is.finite(.lb_log_density_mm(ad, bundle, u))
+        remember(u, ok)
+      }
+      as.numeric(ll_at(u, mask = ok))
+    }, error = record)
+  }
+  log_prob_rec <- function(u) tryCatch(log_prob(u), error = record)
+  list(log_prob = log_prob_rec, ll_upars = ll_upars,
+       n_inf = function() st$n_inf,
+       n_err = function() st$n_err,
+       first_err = function() st$first_err)
+}
+
+## The three inputs of one fold run, chosen by `source`.
+##
+##   log_lik    the fold log-likelihood at the original draws (length S)
+##   closures   a function that returns `list(log_prob, ll_upars, n_inf)`.
+##              It runs only on a fold where MM fires, after the fit
+##              check, because it can compile a program or read the
+##              adapter's `log_lik_upars` member.
+#' @noRd
+.lb_mm_source <- function(ad, spec, full, fold, memo, who, source, mode) {
+  if (identical(source, "conditional")) {
+    f <- .lb_fold_log_lik(ad, spec, full, fold, memo, who = who)
+    return(list(
+      log_lik = f$log_lik,
+      gate_finite = FALSE,
+      closures = function() list(
+        log_prob = function(u) ad$log_density(full, u),
+        ll_upars = .lb_log_lik_upars_fun(ad, spec, full, f$obs),
+        n_inf = function() 0L,
+        n_err = function() 0L,
+        first_err = function() NA_character_)))
+  }
+  if (!identical(source, "integrated"))
+    stop(sprintf("%s(%s): unknown moment-matching source \"%s\"", who,
+                 spec$id, format(source)))
+  ll <- integrated_log_lik(ad, spec, full, fold, mode = mode, memo = memo,
+                           role = "int")
+  ## `shift`: a group log-likelihood is a sum over the group's observations and
+  ## is often far below -745, where `exp()` underflows to 0. loo computes
+  ## the MM MCSE with `relative_eff(exp(log_lik))`, which is then NA. The
+  ## fold run moves the log-likelihood by this constant before MM and adds it
+  ## back to the elpd; the weights, the Pareto-k and the MCSE do not
+  ## change under the shift.
+  fin <- ll[is.finite(ll)]
+  list(
+    log_lik = ll,
+    shift = if (length(fin)) max(fin) else 0,
+    gate_finite = TRUE,
+    closures = function() .lb_mm_int_closures(
+      ad, full, integrated_log_lik_upars(ad, spec, full, fold, mode = mode,
+                                         role = "int")))
+}
+
+# ── One fold's moment-matching run ─────────────────────────────────────
+
+## Returns
+##   status "not_fired" | "fired" | "failed"
+##   base   list(elpd, mcse, k)  pre-MM PSIS values of this fold
+##   mm     list(elpd, mcse)     post-MM values, NULL unless "fired"
+##   k_w, k_F                    post-MM diagnostics, NA unless "fired"
+##   bias_tg                     truncated-GPD Jensen term of the post-MM
+##                               summand, NA unless "fired"
+##   n_lp_inf                    log-density rows mapped to `-Inf`; 0 for
+##                               the conditional source and for a fold
+##                               where MM does not fire
+##
+## Memoized per (source, mode, fold, MM configuration): the run is the
+## expensive part. The conditional key is
+## `psis_mm_fold<f>_...`; the integrated key is
+## `psis_mm_int_<mode>_fold<f>_...`, with the mode resolved by
+## [integration_resolve()]. So a conditional and an integrated run never
+## share a memo entry, and two modes never share one.
+#' @noRd
+.lb_mm_fold <- function(ad, spec, full, fold, cfg, sampling, memo,
+                        who = "est_psis_mm", source = "conditional",
+                        mode = NULL) {
+  tag <- "psis_mm"
+  if (identical(source, "integrated")) {
+    mode <- integration_resolve(spec, mode, "int")$mode
+    tag <- sprintf("psis_mm_int_%s", mode)
+  }
+  key <- sprintf("%s_fold%s_k%.6f_i%d_s%d_c%d", tag, format(fold),
+                 cfg$k_threshold, as.integer(cfg$max_iters),
+                 isTRUE(cfg$split), isTRUE(cfg$cov))
+  memo_get(memo, key,
+           function() .lb_mm_fold_run(ad, spec, full, fold, cfg, sampling,
+                                      memo, who, source, mode))
+}
+
+#' @noRd
+.lb_mm_fold_run <- function(ad, spec, full, fold, cfg, sampling, memo, who,
+                            source = "conditional", mode = NULL) {
+  spec <- resolve_model(spec)
+  src <- .lb_mm_source(ad, spec, full, fold, memo, who, source, mode)
+  ll_fold <- src$log_lik
+  n_chains <- .lb_n_chains(sampling, full)
+  psis <- psis_elpd_fold(ll_fold, n_chains = n_chains)
+  base <- list(elpd = as.numeric(psis$elpd), mcse = as.numeric(psis$mcse),
+               k = as.numeric(psis$k))
+  out <- list(status = "not_fired", base = base, mm = NULL,
+              k_w = NA_real_, k_F = NA_real_, bias_tg = NA_real_,
+              n_lp_inf = 0L)
+  if (!.lb_mm_fired(base$k, cfg$k_threshold)) return(out)
+
+  if (is.null(full$fit))
+    stop(sprintf(paste0("%s(%s): fold %s needs moment matching ",
+                        "(k_psis = %.3f > %.2f), and moment matching needs ",
+                        "the CmdStanMCMC object. bundle$fit is NULL, so the ",
+                        "unconstrained draws and log_prob() are unavailable. ",
+                        "A draws-only bundle can run psis, not psis_mm."),
+                 who, spec$id, format(fold), base$k, cfg$k_threshold))
+
+  upars <- ad$unconstrain(full)
+  cl <- src$closures()
+  ## The integrated source shifts the log-likelihood for MM (see
+  ## `.lb_mm_source()`); the conditional source has no shift and passes
+  ## its closure unchanged.
+  shift <- as.numeric(src$shift %||% 0)
+  ll_upars_mm <- if (identical(shift, 0)) cl$ll_upars else
+    function(u) cl$ll_upars(u) - shift
+  run <- tryCatch(
+    .lb_mm_run_loo(x = full$fit, psis_loo = psis$psis_loo, upars = upars,
+                   ll_fold = ll_fold - shift,
+                   log_prob_fun = cl$log_prob,
+                   ll_upars_fun = ll_upars_mm, cfg = cfg, n_chains = n_chains,
+                   gate_finite = src$gate_finite),
+    error = function(e) {
+      lb_log("%s(%s) fold %s: moment matching failed: %s", who, spec$id,
+             format(fold), conditionMessage(e))
+      NULL
+    })
+  out$n_lp_inf <- as.integer(cl$n_inf())
+  ## An error inside the closures means that MM did not run: loo
+  ## rejected the failing steps and kept the PSIS values. Report it as a
+  ## failed MM, not as an MM result. (The conditional closures record no
+  ## errors, so this check never applies to `psis_mm`.)
+  if (!is.null(run) && isTRUE(cl$n_err() > 0L)) {
+    lb_log(paste0("%s(%s) fold %s: %d error(s) in the moment-matching ",
+                  "closures (first: %s); reported as a failed MM"),
+           who, spec$id, format(fold), as.integer(cl$n_err()),
+           cl$first_err())
+    run <- NULL
+  }
+  ## A failed MM is a per-fold passthrough to PSIS with applied = FALSE,
+  ## not an NA row: the composite then selects PSIS.
+  if (is.null(run)) {
+    out$status <- "failed"
+    return(out)
+  }
+  if (is.null(run$ll_post))
+    lb_log(paste0("%s(%s) fold %s: no recorded log-lik pairs with the ",
+                  "post-MM weights; k_F is NA and the guard reads k_w"),
+           who, spec$id, format(fold))
+  mm <- run$mm
+  out$status <- "fired"
+  out$k_w <- run$k_w
+  out$k_F <- run$k_F
+  out$bias_tg <- run$bias_tg
+  ## loo already corrects this MCSE with its own r_eff of the fold
+  ## (`mcse_elpd(..., r_eff = r_eff_i)` inside `loo_moment_match_i`), so
+  ## it is reported as returned. A second correction with
+  ## `reff_correct_mcse()` would inflate it by about 1 / sqrt(r_eff).
+  out$mm <- list(
+    elpd = as.numeric(mm$pointwise[1L, "elpd_loo"]) + shift,
+    mcse = as.numeric(mm$pointwise[1L, "mcse_elpd_loo"]))
+  out
+}
+
+## The reported diagnostic: the post-MM composite when MM ran, the
+## pre-MM k_psis when it did not.
+#' @noRd
+.lb_mm_reported_k <- function(r) {
+  if (identical(r$status, "fired")) .lb_mm_kmax(r$k_w, r$k_F) else r$base$k
+}
+
+# ── Estimators ─────────────────────────────────────────────────────────
+
+## PSIS with moment matching of the fold proposal. MM is reported
+## whenever it fired; there is no post-MM check.
+#' @noRd
+est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
+  cfg <- .lb_mm_config(config)
+  r <- .lb_mm_fold(ad, spec, full, fold, cfg, sampling, memo,
+                   who = "est_psis_mm")
+  applied <- identical(r$status, "fired")
+  use <- if (applied) r$mm else r$base
+  .lb_assert_columns(list(
+    elpd_psis_mm = as.numeric(use$elpd),
+    mcse_psis_mm = as.numeric(use$mcse),
+    k_psis_mm = .lb_mm_reported_k(r),
+    k_w_psis_mm = as.numeric(r$k_w),
+    k_F_psis_mm = as.numeric(r$k_F),
+    bias_jensen_truncgpd_psis_mm = as.numeric(r$bias_tg %||% NA_real_),
+    mm_psis_mm_applied = applied), "psis_mm")
+}
+
+# ── Integrated estimators: psis_mm_int_<mode> ─────────────────────────
+
+## `psis_mm` on the integrated fold log-likelihood. The semantics are
+## those of [est_psis_mm()]: MM is reported whenever it fired, there is
+## no post-MM check, a failed MM passes through to the plain integrated
+## PSIS value with `applied = FALSE`, and the MCSE is loo's MCSE as
+## returned. `config$mode` selects the integration mode; the default is
+## the mode in the method id.
+#' @noRd
+.lb_est_mm_int <- function(ad, spec, full, fold, config, sampling, memo,
+                           mode, id) {
+  .lb_int_require_fit(full, spec, id,
+                      "the integrate-loo generated-quantities pass")
+  cfg <- .lb_mm_config(config)
+  mode <- (config %||% list())$mode %||% mode
+  r <- .lb_mm_fold(ad, spec, full, fold, cfg, sampling, memo,
+                   who = sprintf("est_%s", id), source = "integrated",
+                   mode = mode)
+  applied <- identical(r$status, "fired")
+  use <- if (applied) r$mm else r$base
+  out <- list(as.numeric(use$elpd), as.numeric(use$mcse),
+              .lb_mm_reported_k(r), as.numeric(r$k_w), as.numeric(r$k_F),
+              as.numeric(r$bias_tg %||% NA_real_), applied,
+              as.integer(r$n_lp_inf %||% 0L))
+  names(out) <- sprintf(c("elpd_%s", "mcse_%s", "k_%s", "k_w_%s", "k_F_%s",
+                          "bias_jensen_truncgpd_%s", "mm_%s_applied",
+                          "n_lp_inf_%s"), id)
+  .lb_assert_columns(out, id)
+}
+
+#' @noRd
+est_psis_mm_int_an <- function(ad, spec, full, fold, config, rep_id,
+                               sampling, memo)
+  .lb_est_mm_int(ad, spec, full, fold, config, sampling, memo, "an",
+                 "psis_mm_int_an")
+
+#' @noRd
+est_psis_mm_int_qu <- function(ad, spec, full, fold, config, rep_id,
+                               sampling, memo)
+  .lb_est_mm_int(ad, spec, full, fold, config, sampling, memo, "qu",
+                 "psis_mm_int_qu")
+
+#' @noRd
+est_psis_mm_int_la <- function(ad, spec, full, fold, config, rep_id,
+                               sampling, memo)
+  .lb_est_mm_int(ad, spec, full, fold, config, sampling, memo, "la",
+                 "psis_mm_int_la")
+

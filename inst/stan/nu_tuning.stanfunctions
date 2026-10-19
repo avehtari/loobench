@@ -1,0 +1,125 @@
+// nu_tuning.stanfunctions
+//
+// Global Student-t degrees of freedom for the ISC inner proposal, estimated
+// per (draw, group) from far-radius probes of the target.
+//
+// Reason to tune nu.  A fixed nu = 7 gains 1.5-1.7x on verbagg and costs
+// 4x on gcse_bb, where the inner k goes to -1.37.  There the proposal has
+// tails that are too heavy for an almost-Gaussian 1-D target.  The correct
+// nu depends on the cell, so a constant does not work.
+//
+// Reason for a far radius.  The split's stretch probes are at +-sqrt(2) sd.
+// There a normal and a t(7) differ by 0.005 nat, which is less than the
+// expected evaluation noise.  Thus those probes give no information about
+// nu.  Identifiability of nu from a drop at radius r, with the drop
+// perturbed by +-0.05 nat:
+//     r = 1.41  ->  nu in [0.5, Inf]      (unidentifiable)
+//     r = 2.00  ->  nu in [4.81, 10.70]
+//     r = 3.00  ->  nu in [6.48, 7.57]
+//     r = 4.00  ->  nu in [6.75, 7.26]
+//
+// r = 3 is the smallest radius that identifies nu.  r = 4 adds little and
+// can probe where the group log-likelihood is numerically flat.
+//
+// One global nu, not one per axis.  The proposal is a scale mixture with one
+// chi-square per draw (theta = mu + L (s .* z) sqrt(nu/W)).  A single W
+// cannot give a per-coordinate nu.  That proposal is a product of
+// independent univariate t's and needs the matching product density.  The
+// is_t + autoscale path of gp_ia gets this mismatch wrong.  With 2*M_1
+// probes and one unknown the fit is over-determined: it is least squares.
+//
+// The parameter is lambda = 1/nu, so the Gaussian limit is exactly 0.  This
+// is the analogue of t = 1 for the stretch, with the same machine-precision
+// unit check.
+
+// 2d x d matrix of probe points at +-r along each axis, interleaved
+// [+e_1, -e_1, +e_2, -e_2, ...] to match the stretch's convention so the
+// two probe sets can share an index.
+matrix nu_probe_axes(data int d, data real r) {
+  matrix[2 * d, d] P = rep_matrix(0.0, 2 * d, d);
+  for (j in 1 : d) {
+    P[2 * j - 1, j] = r;
+    P[2 * j, j] = -r;
+  }
+  return P;
+}
+
+// Log-density drop of a standardized t at squared standardized radius x2,
+// with the lambda -> 0 (Gaussian) limit handled exactly rather than by a
+// large-nu approximation.
+real t_drop_lambda(real x2, real lambda) {
+  if (lambda <= 1e-12) {
+    return 0.5 * x2;
+  }
+  return 0.5 * (1 / lambda + 1) * log1p(x2 * lambda);
+}
+
+// Global lambda = 1/nu by least squares over the far probes.
+//   d_far[k] : observed drop l0 - l(probe k)
+//   x_far[k] : that probe's radius in units of its half-axis proposal scale
+// A grid search replaces a solver.  The objective is smooth and 1-D, the
+// grid needs only arithmetic (no target evaluations), and Stan's generated
+// quantities block has no optimizer.
+real fit_nu_lambda(vector d_far, vector x_far, data real lam_max,
+                   data int n_grid) {
+  int K = num_elements(d_far);
+  real best_lam = 0;
+  real best_ss = positive_infinity();
+  for (i in 1 : n_grid) {
+    real lam = lam_max * (i - 1.0) / (n_grid - 1.0);
+    real ss = 0;
+    for (k in 1 : K) {
+      ss += square(t_drop_lambda(square(x_far[k]), lam) - d_far[k]);
+    }
+    if (ss < best_ss) {
+      best_ss = ss;
+      best_lam = lam;
+    }
+  }
+  return best_lam;
+}
+
+// ── Radius-generalized stretch ────────────────────────────
+//
+// ccd_scale_factors fits the split's scale at r = sqrt(2), where a Gaussian
+// drops exactly 1, in the bulk.  On verbagg (60 draws x 316 groups) the
+// departure of the target from the Laplace is larger at a larger radius:
+//
+//                       fitted at sqrt(2)   fitted at r = 3
+//   sum_j log t_j        +0.0292             +0.1301   (4.5x)
+//   sum_j |log t+/t-|     0.2446              0.4875   (2.0x)
+// The far fit points in the widening direction (positive log t), which is
+// the safe direction for an importance proposal.  t(7) moves in the same
+// direction.  Thus a far-fitted split can get the benefit of t(7) through
+// scale and asymmetry, without tail weight.  nu cannot express this: both
+// cells have a Gaussian shape at 3 sd (nu ~ 200-300), but t(7) helps
+// verbagg and hurts gcse_bb.
+//
+// A Gaussian drops r^2/2 at radius r, so t = sqrt((r^2/2) / drop) is 1 for
+// a Gaussian at any radius.  At the default r = sqrt(2) this is identical
+// to ccd_scale_factors, including its fallback and [0.1, 10] clamp.
+vector stretch_factors_r(vector lp_probe, real lp0, data real r) {
+  int n = num_elements(lp_probe);
+  real gauss_drop = 0.5 * square(r);
+  vector[n] t;
+  for (k in 1 : n) {
+    real drop = lp0 - lp_probe[k];
+    real tk = drop > 0 ? sqrt(gauss_drop / drop) : 1;
+    if (is_nan(tk) || is_inf(tk)) {
+      tk = 1;
+    }
+    t[k] = fmin(fmax(tk, 0.1), 10.0);
+  }
+  return t;
+}
+
+// Convert lambda to the nu that the proposal uses.  Returns 0 to mean "use
+// the normal proposal".  Above nu ~ 100 a t is numerically a normal, and
+// a call to chi_square_qf only adds a quantile solve and its failure
+// modes.
+real nu_from_lambda(real lambda, data real lam_normal) {
+  if (lambda <= lam_normal) {
+    return 0.0;
+  }
+  return 1 / lambda;
+}

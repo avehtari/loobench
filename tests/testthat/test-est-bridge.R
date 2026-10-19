@@ -1,0 +1,525 @@
+## test-est-bridge.R --- `cvbridge`, `cvbridge_mmall`, `brute` and
+## `brute_mmraw`.
+##
+## 1. Synthetic analytic pair. Two 3-d normals with known normalizing
+##    constants represent the full-data and the fold posterior. A
+##    stub `CmdStanMCMC` exposes `$unconstrain_draws()`, `$log_prob()`
+##    and `$num_chains()`, which is the interface that
+##    `adapter_base()$log_density()` uses. So `est_cvbridge()` runs with
+##    no CmdStan and no compile, and `elpd` has a closed form
+##    (`log Z_full - log Z_fold`).
+##
+## 2. The sleep fixture. `est_brute()` on folds 1 to 3 is the
+##    log-mean-exp of the fold refit's held-out log-likelihood.
+##
+## Not tested here: `est_cvbridge` on a fixture. A fixture is
+## draws-only (`fit = NULL`) and the bridge needs `log_prob()` at draws
+## the sampler did not make, on both fits. The test asserts that this path
+## fails with a clear message; the bridge on real fits needs CmdStan.
+
+# ── Synthetic analytic pair ────────────────────────────────────────────
+
+## An unnormalized 3-d normal with a stub `CmdStanMCMC`. `log_z` is the
+## exact log normalizing constant, so the bridge has an analytic target.
+lb_norm_fit <- function(mu, Sigma, S = 4000L, n_chains = 4L, const = 0,
+                        seed = 1L) {
+  set.seed(seed)
+  p <- length(mu)
+  u <- matrix(stats::rnorm(S * p), S, p) %*% chol(Sigma)
+  u <- sweep(u, 2L, mu, "+")
+  colnames(u) <- sprintf("theta%d", seq_len(p))
+  prec <- solve(Sigma)
+  lp <- function(x) {
+    d <- as.numeric(x) - mu
+    const - 0.5 * sum(d * (prec %*% d))
+  }
+  fit <- list(
+    unconstrain_draws = function(draws = NULL, format = NULL)
+      posterior::as_draws_matrix(u),
+    log_prob = function(unconstrained_variables, jacobian = TRUE)
+      lp(unconstrained_variables),
+    num_chains = function() n_chains)
+  class(fit) <- "CmdStanMCMC"
+  list(fit = fit, upars = u, n_chains = n_chains,
+       log_z = const + 0.5 * (p * log(2 * pi) + log(det(Sigma))))
+}
+
+lb_norm_bundle <- function(nf, target = "full", log_lik = NULL) {
+  draws <- posterior::as_draws_matrix(nf$upars)
+  fit_bundle(fit = nf$fit, model = NULL, standata = list(N = 1L),
+             draws = draws, log_lik = log_lik,
+             diag = list(init_kind = "random", n_divergent = 0,
+                         n_max_treedepth = 0, min_ebfmi = 1.2),
+             meta = list(cell = "sleep", rep_id = 1L, target = target,
+                         S = posterior::ndraws(draws), seed = 1L))
+}
+
+## The pair the bridge tests use: the fold posterior is shifted and
+## slightly wider, as a leave-one-out posterior is.
+lb_pair <- function(S = 4000L, shift = 0.35) {
+  sig_f <- matrix(c(1.0, 0.3, 0.1,
+                    0.3, 0.8, 0.2,
+                    0.1, 0.2, 1.4), 3L, 3L)
+  sig_l <- matrix(c(1.2, 0.25, 0.1,
+                    0.25, 0.9, 0.15,
+                    0.1, 0.15, 1.5), 3L, 3L)
+  list(full = lb_norm_fit(c(0, 1, -0.5), sig_f, S = S, const = 3.5, seed = 11L),
+       fold = lb_norm_fit(c(0, 1, -0.5) + shift, sig_l, S = S, const = -2.25,
+                          seed = 12L))
+}
+
+## An adapter whose `fit_fold()` returns a prepared bundle, so no
+## sampler runs. `load_data()` returns a one-column frame of the right
+## height, which is all `fold_obs()` reads for a LOO cell.
+lb_pair_adapter <- function(fold_bundle, n_obs = 4L, log_lik_upars = NULL) {
+  ov <- list(
+    load_data = function(spec) list(data = data.frame(i = seq_len(n_obs))),
+    fit_fold = function(spec, rep_id, fold, sampling, data = NULL) fold_bundle)
+  if (!is.null(log_lik_upars)) ov$log_lik_upars <- log_lik_upars
+  adapter_base(ov)
+}
+
+lb_sampling4 <- list(chains = 4L)
+
+# ── 1. The bridge core ─────────────────────────────────────────────────
+
+test_that(".lb_bb_core recovers the analytic log-Z ratio", {
+  p <- lb_pair(S = 4000L)
+  lp_full <- function(u) apply(u, 1L, function(x)
+    p$full$fit$log_prob(unconstrained_variables = x))
+  lp_fold <- function(u) apply(u, 1L, function(x)
+    p$fold$fit$log_prob(unconstrained_variables = x))
+  q22 <- lp_full(p$full$upars)
+  q11 <- lp_fold(p$fold$upars)
+  q21 <- lp_fold(p$full$upars)
+  q12 <- lp_full(p$fold$upars)
+  r <- .lb_bb_core(q11 - q12, q21 - q22)
+  truth <- p$full$log_z - p$fold$log_z
+  expect_true(is.finite(r$mcse) && r$mcse > 0)
+  expect_lt(abs(r$elpd - truth), 5 * r$mcse)
+  expect_identical(r$tier_gap, "ok")
+  expect_true(r$converged)
+})
+
+## A frozen copy of the linear-scale iteration that `.lb_bb_core()` used
+## before the log-scale form: `exp(l - lstar)`, drop of non-finite terms
+## in the first `drop_t` iterations, error after. The log-scale core must
+## give the same estimate wherever this one is finite.
+lb_bb_core_linear <- function(l1, l2, tol = 1e-7, maxiter = 1000L,
+                              drop_t = 3L) {
+  lstar <- stats::median(l1)
+  ess <- function(x) {
+    v <- tryCatch(as.numeric(posterior::ess_mean(x)),
+                  error = function(e) length(x))
+    if (!is.finite(v) || v <= 0) length(x) else v
+  }
+  e1 <- ess(l1)
+  e2 <- ess(l2)
+  s1 <- e1 / (e1 + e2)
+  s2 <- e2 / (e1 + e2)
+  fail <- function(t) list(elpd = NA_real_, mcse = NA_real_, n_iter = t)
+  r <- 1
+  n_iter <- 0L
+  for (t in seq_len(maxiter)) {
+    n_iter <- t
+    numi <- exp(l2 - lstar) / (s1 * exp(l2 - lstar) + s2 * r)
+    deni <- 1 / (s1 * exp(l1 - lstar) + s2 * r)
+    okn <- is.finite(numi)
+    okd <- is.finite(deni)
+    if (t <= drop_t) {
+      r_new <- mean(numi[okn]) / mean(deni[okd])
+    } else {
+      if (!all(okn) || !all(okd)) return(fail(t))
+      r_new <- mean(numi) / mean(deni)
+    }
+    if (!is.finite(r_new) || r_new <= 0) return(fail(t))
+    if (abs(log(r_new) - log(r)) < tol) {
+      r <- r_new
+      break
+    }
+    r <- r_new
+  }
+  en <- ess(numi)
+  ed <- ess(deni)
+  mn <- mean(numi)
+  md <- mean(deni)
+  var_r <- (mn^2 / md^2) *
+    (stats::var(numi) * length(numi) / en / mn^2 +
+       stats::var(deni) * length(deni) / ed / md^2) / length(numi)
+  list(elpd = -(log(r) + lstar), mcse = sqrt(log(1 + var_r / r^2)),
+       n_iter = n_iter)
+}
+
+test_that("the log-scale core equals the linear-scale core on finite cases", {
+  set.seed(41L)
+  cases <- list(
+    list(l1 = stats::rnorm(3000, 1.2, 0.8), l2 = stats::rnorm(2500, -0.4, 1.1)),
+    list(l1 = stats::rnorm(2000, 5, 2), l2 = stats::rnorm(2000, -5, 3)),
+    list(l1 = 2 + stats::rt(3000, 3), l2 = -2 + 1.5 * stats::rt(3000, 3)),
+    list(l1 = stats::rnorm(1000, 20, 4), l2 = stats::rnorm(1500, -20, 6)))
+  n_conv <- 0L
+  for (cs in cases) for (shift in c(0, 700, -700)) {
+    l1 <- cs$l1 + shift
+    l2 <- cs$l2 + shift
+    new <- .lb_bb_core(l1, l2)
+    old <- lb_bb_core_linear(l1, l2)
+    expect_true(is.finite(old$elpd))
+    if (old$n_iter < 1000L) {
+      n_conv <- n_conv + 1L
+      ## A common shift c of both log-ratios moves elpd by -c, in both cores.
+      expect_equal(new$elpd, old$elpd, tolerance = 1e-12)
+      ## The MCSE differs by the rounding of log(1 + x) against log1p(x).
+      expect_equal(new$mcse, old$mcse, tolerance = 1e-9)
+      expect_identical(as.integer(new$n_iter), as.integer(old$n_iter))
+    } else {
+      ## The linear core reported a value without convergence; the
+      ## log-scale core reports NA.
+      expect_true(is.na(new$elpd))
+      expect_match(new$error, "not converged")
+    }
+  }
+  expect_gte(n_conv, 6L)
+})
+
+test_that("the log-scale core is finite where the linear-scale core overflowed", {
+  ## Three proposal-side log-ratios more than 709 nats above `lstar`:
+  ## `exp()` overflows, the linear core drops them in iterations 1 to 3
+  ## and then fails. The log-scale terms are bounded by 1 / s1.
+  set.seed(42L)
+  l1 <- stats::rnorm(2000)
+  l2 <- c(stats::rnorm(1997), 800, 850, 900)
+  old <- lb_bb_core_linear(l1, l2)
+  expect_true(is.na(old$elpd))
+  new <- .lb_bb_core(l1, l2)
+  expect_true(is.finite(new$elpd))
+  expect_true(is.finite(new$mcse))
+  expect_identical(new$n_drop_numi, 0L)
+})
+
+test_that("the log-scale core accepts l2 = -Inf and rejects other non-finite input", {
+  set.seed(43L)
+  l1 <- stats::rnorm(2000, 0.5, 1)
+  l2 <- stats::rnorm(2000, -0.5, 1)
+  base <- .lb_bb_core(l1, l2)
+  l2_inf <- l2
+  l2_inf[c(3L, 70L, 1500L)] <- -Inf
+  out <- .lb_bb_core(l1, l2_inf)
+  expect_true(is.finite(out$elpd))
+  expect_true(is.na(out$error))
+  ## Three zero terms out of 2000 move the estimate by about 3 / 2000
+  ## of the numerator mean, far less than 0.05 nat.
+  expect_lt(abs(out$elpd - base$elpd), 0.05)
+  bad <- l2
+  bad[5L] <- NaN
+  expect_match(.lb_bb_core(l1, bad)$error, "non-finite log-ratio")
+  bad[5L] <- Inf
+  expect_match(.lb_bb_core(l1, bad)$error, "non-finite log-ratio")
+  bad <- l1
+  bad[5L] <- -Inf
+  expect_match(.lb_bb_core(bad, l2)$error, "non-finite log-ratio")
+})
+
+test_that("n_chains1 and iid2 change only the ESS rule", {
+  set.seed(44L)
+  l1 <- stats::rnorm(4000, 1, 1)
+  l2 <- stats::rnorm(3000, 0, 1)
+  def <- .lb_bb_core(l1, l2)
+  expect_identical(.lb_bb_core(l1, l2, n_chains1 = 1L, iid2 = FALSE), def)
+  iid <- .lb_bb_core(l1, l2, iid2 = TRUE)
+  expect_identical(iid$ess_numi, 3000L)
+  ch <- .lb_bb_core(l1, l2, n_chains1 = 4L)
+  expect_true(is.finite(ch$elpd))
+  expect_equal(.lb_bb_ess(l1, 4L),
+               as.numeric(posterior::ess_mean(matrix(l1, ncol = 4L))))
+  expect_identical(.lb_bb_ess(c(1, 1, 1)), 3L)
+})
+
+# ── 2. The MM-mean proposal ────────────────────────────────────────────
+
+test_that("a parameter-dimension mismatch names the weights = 0 trick", {
+  expect_error(.lb_mm_mean_transform(matrix(0, 4, 3), matrix(0, 4, 2)),
+               "weights = 0 trick")
+})
+
+# ── 3. est_cvbridge / est_cvbridge_mmall end to end ────────────────────
+
+test_that("the bridge run is shared: one fold refit, six log_prob passes", {
+  p <- lb_pair(S = 400L)
+  full <- lb_norm_bundle(p$full)
+  fold <- lb_norm_bundle(p$fold, target = 1L)
+  refits <- 0L
+  ad <- adapter_base(list(
+    load_data = function(spec) list(data = data.frame(i = 1:4)),
+    fit_fold = function(spec, rep_id, fold_id, sampling, data = NULL) {
+      refits <<- refits + 1L
+      fold
+    }))
+  spec <- resolve_model("sleep")
+  memo <- memo_new()
+  est_cvbridge(ad, spec, full, 2L, list(), 1L, lb_sampling4, memo)
+  est_cvbridge_mmall(ad, spec, full, 2L, list(), 1L, lb_sampling4, memo)
+  expect_identical(refits, 1L)
+  expect_true(memo_has(memo, "fold_refit_2"))
+})
+
+test_that("a draws-only bundle fails with one message naming the fit", {
+  p <- lb_pair(S = 200L)
+  full <- lb_norm_bundle(p$full)
+  fold <- lb_norm_bundle(p$fold, target = 1L)
+  spec <- resolve_model("sleep")
+  full_nofit <- full
+  full_nofit$fit <- NULL
+  expect_error(est_cvbridge(lb_pair_adapter(fold), spec, full_nofit, 1L, list(),
+                           1L, lb_sampling4, memo_new()),
+               "full-data bundle has no fit object")
+  fold_nofit <- fold
+  fold_nofit$fit <- NULL
+  expect_error(est_cvbridge(lb_pair_adapter(fold_nofit), spec, full, 1L, list(),
+                           1L, lb_sampling4, memo_new()),
+               "fold bundle has no fit object")
+})
+
+test_that("the rescue gate is the {mcse, gap} pair of REFERENCES.md §2.3", {
+  cfg <- .lb_bridge_config(list())
+  ok <- list(elpd = -2, mcse = 0.05, gap = 3)
+  expect_false(.lb_bridge_suspect(ok, cfg))
+  expect_true(.lb_bridge_suspect(utils::modifyList(ok, list(elpd = NA_real_)), cfg))
+  expect_true(.lb_bridge_suspect(utils::modifyList(ok, list(mcse = 0.3)), cfg))
+  expect_true(.lb_bridge_suspect(utils::modifyList(ok, list(gap = 50.1)), cfg))
+  expect_false(.lb_bridge_suspect(utils::modifyList(ok, list(gap = 50)), cfg))
+  ## A failed bridge (all NA) always rescues.
+  expect_true(.lb_bridge_suspect(.lb_bridge_err("boom"), cfg))
+})
+
+# ── 3b. The bridge entry points that R/est_integrated.R calls ──────────
+
+test_that("the cvbridge_marg seam gets the same numbers as est_cvbridge", {
+  ## `est_cvbridge_marg()` calls
+  ## `.lb_cvbridge_run()` / `.lb_cvbridge_mmall_run()` directly. There
+  ## is no name-resolution layer (`.lb_int_bridge_fn()` plus
+  ## `.lb_int_bridge_call()`, matching arguments against `formals()`):
+  ## this test checks that those names are absent, and checks the two
+  ## exported-to-the-package entry points.
+  ns <- ls(asNamespace("loobench"), all.names = TRUE)
+  expect_true(".lb_cvbridge_run" %in% ns)
+  expect_true(".lb_cvbridge_mmall_run" %in% ns)
+  expect_false(".lb_int_bridge_fn" %in% ns)
+  expect_false(".lb_int_bridge_call" %in% ns)
+  expect_false(".LB_BRIDGE_CORE_NAMES" %in% ns)
+  p <- lb_pair(S = 600L)
+  full <- lb_norm_bundle(p$full)
+  fold <- lb_norm_bundle(p$fold, target = 1L)
+  ad <- lb_pair_adapter(fold)
+  a <- .lb_cvbridge_run(full, fold, ad)
+  b <- .lb_cvbridge_mmall_run(full, fold, ad, mm_mode = "mean")
+  spec <- resolve_model("sleep")
+  memo <- memo_new()
+  bb <- est_cvbridge(ad, spec, full, 1L, list(), 1L, lb_sampling4, memo)
+  bm <- est_cvbridge_mmall(ad, spec, full, 1L, list(), 1L, lb_sampling4, memo)
+  expect_equal(a$elpd, bb$elpd_cvbridge, tolerance = 1e-12)
+  expect_equal(a$mcse, bb$mcse_cvbridge, tolerance = 1e-12)
+  expect_equal(a$gap, bb$gap_cvbridge, tolerance = 1e-12)
+  expect_equal(b$elpd, bm$elpd_cvbridge_mmall, tolerance = 1e-12)
+  expect_equal(b$mcse, bm$mcse_cvbridge_mmall, tolerance = 1e-12)
+  expect_error(.lb_cvbridge_mmall_run(full, fold, ad, mm_mode = "cov"),
+               "is not implemented")
+})
+
+# ── 4. The IJ per-fold terms ───────────────────────────────────────────
+
+test_that("config$ij_mcse attaches per-fold IJ terms for both arms", {
+  p <- lb_pair(S = 400L)
+  full <- lb_norm_bundle(p$full)
+  fold <- lb_norm_bundle(p$fold, target = 1L)
+  ad <- lb_pair_adapter(fold)
+  spec <- resolve_model("sleep")
+  off <- est_cvbridge(ad, spec, full, 1L, list(), 1L, lb_sampling4, memo_new())
+  expect_null(attr(off, "ij_terms"))
+  on <- est_cvbridge(ad, spec, full, 1L, list(ij_mcse = TRUE), 1L, lb_sampling4,
+                    memo_new())
+  tm <- attr(on, "ij_terms")
+  expect_identical(names(tm), c("cvbridge", "cvbridge_mmall"))
+  expect_identical(length(tm$cvbridge$L2), 400L)
+  expect_true(is.finite(tm$cvbridge$l1ss) && tm$cvbridge$l1ss > 0)
+  ## The columns are untouched by the flag.
+  expect_identical(names(on), method_columns("cvbridge"))
+  expect_equal(on$elpd_cvbridge, off$elpd_cvbridge, tolerance = 1e-12)
+})
+
+# ── 5. brute: the sleep fixture ──────────────────────────────────
+
+## `fixture_path()` defaults to `tests/fixtures`, which is relative to
+## the package root; `test_dir()` runs in `tests/testthat`. Resolve it
+## through `test_path()`, or every fixture test skips silently.
+lb_fixture_dir <- function() {
+  d <- testthat::test_path("..", "fixtures")
+  if (dir.exists(d)) d else file.path("tests", "fixtures")
+}
+
+lb_sleep_fixture_path <- fixture_path("sleep", 1000, dir = lb_fixture_dir())
+
+test_that("est_brute is log-mean-exp of the fold refit's log_lik", {
+  skip_if_not(file.exists(lb_sleep_fixture_path),
+              "sleep fixture not fetched; see tests/fixtures/README.md")
+  fx <- load_fixture(lb_sleep_fixture_path)
+  spec <- resolve_model("sleep")
+  ad <- adapter_base(list(
+    load_data = function(spec) list(data = data.frame(i = seq_len(fx$n_obs))),
+    fit_fold = function(spec, rep_id, fold, sampling, data = NULL)
+      fx$folds[[as.character(fold)]]))
+  for (f in 1:3) {
+    fb <- fx$folds[[as.character(f)]]
+    obs <- fx$fold_obs[[as.character(f)]]
+    expect_identical(as.integer(obs), as.integer(f))       # LOO fold id
+    ll <- as.numeric(fb$log_lik[, obs])
+    want <- matrixStats::logSumExp(ll) - log(length(ll))
+    out <- est_brute(ad, spec, fx$full, f, list(), fx$rep_id,
+                           fx$sampling, memo_new())
+    expect_identical(names(out), method_columns("brute"))
+    expect_equal(out$elpd_brute, want, tolerance = 1e-14,
+                 info = sprintf("fold %d", f))
+    expect_true(is.finite(out$mcse_brute) && out$mcse_brute > 0)
+    ## The three diagnostic columns (`METHODS.md` §7.1, §10.2).
+    ## `k_brute` is the Pareto-k of the raw held-out likelihood;
+    ## the truncGPD pair is the Pareto-corrected MCSE and the
+    ## leading-order Jensen bias, which is negative by construction
+    ## (`bias = -mcse_log^2 / 2`).
+    expect_equal(out$k_brute, pareto_k(exp(ll - max(ll))),
+                 tolerance = 1e-12, info = sprintf("fold %d k", f))
+    expect_true(is.finite(out$mcse_truncgpd_brute) &&
+                  out$mcse_truncgpd_brute > 0,
+                info = sprintf("fold %d mcse_truncgpd", f))
+    expect_true(out$bias_jensen_truncgpd_brute < 0,
+                info = sprintf("fold %d bias_jensen", f))
+    expect_equal(out$bias_jensen_truncgpd_brute,
+                 -out$mcse_truncgpd_brute^2 / 2, tolerance = 1e-12,
+                 info = sprintf("fold %d bias identity", f))
+  }
+})
+
+test_that("a drop-rows fold bundle is refused, not silently mis-indexed", {
+  ## A fold bundle that drops the held-out rows renumbers the log_lik
+  ## columns; reading `obs` from them would return a neighbor's score.
+  S <- 200L
+  draws <- posterior::as_draws_matrix(matrix(stats::rnorm(S * 2), S, 2))
+  sd <- list(N = 3L)
+  attr(sd, "lb_train_idx") <- c(2L, 3L, 4L)
+  fold <- fit_bundle(NULL, NULL, sd, draws, matrix(stats::rnorm(S * 3), S, 3),
+                     diag = list(init_kind = "random", n_divergent = 0,
+                                 n_max_treedepth = 0, min_ebfmi = 1.2),
+                     meta = list(cell = "phase3", rep_id = 1L, target = 1L,
+                                 S = S, seed = 1L))
+  ad <- adapter_base(list(
+    load_data = function(spec) list(N = 4L, y = stats::rnorm(4)),
+    n_obs = function(spec, data) 4L,
+    fit_fold = function(spec, rep_id, f, sampling, data = NULL) fold))
+  expect_error(est_brute(ad, resolve_model("phase3"), fold, 1L, list(),
+                               1L, lb_sampling4, memo_new()),
+               "dropped the held-out rows")
+})
+
+# ── 6. brute_mmraw: the IWMM parts ──────────────────────────────────
+
+## A one-parameter normal likelihood at unconstrained rows: the held-out
+## observation `y` with mean `u[, 1]` and scale `exp(u[, 2])`. Used as
+## both the bundle's `log_lik` column and the `log_lik_upars` closure, so
+## the two are consistent by construction.
+lb_toy_loglik <- function(u, y) stats::dnorm(y, u[, 1L], exp(u[, 2L]),
+                                             log = TRUE)
+
+test_that("a fold that rule B does not fire on passes through to brute", {
+  p <- lb_pair(S = 800L)
+  y <- 1.4
+  ll_mat <- matrix(lb_toy_loglik(p$fold$upars, y), ncol = 1L)
+  fold <- lb_norm_bundle(p$fold, target = 1L, log_lik = ll_mat)
+  full <- lb_norm_bundle(p$full)
+  ## No `log_lik_upars` member: if rule B fired, the call would fail.
+  ad <- lb_pair_adapter(fold, n_obs = 1L)
+  spec <- resolve_model("sleep")
+  memo <- memo_new()
+  bf <- est_brute(ad, spec, full, 1L, list(), 1L, lb_sampling4, memo)
+  ## Both rule-B thresholds at Inf switch the MM rescue off: rule B fires
+  ## on no fold.
+  mm <- est_brute_mm(ad, spec, full, 1L,
+                     list(bias_gate = Inf, k_gate = Inf), 1L,
+                     lb_sampling4, memo)
+  expect_false(mm$mm_brute_mm_applied)
+  expect_identical(mm$elpd_brute_mm, bf$elpd_brute)
+  expect_identical(mm$elpd_brute_mmraw, bf$elpd_brute)
+  expect_identical(mm$mcse_brute_mmraw, bf$mcse_brute)
+  ## No MM ran, so the post-MM truncGPD columns are NA (a
+  ## passthrough row carries none); the audit composes these folds from
+  ## the `brute` columns.
+  expect_true(is.na(mm$bias_jensen_truncgpd_brute_mmraw))
+  expect_true(is.na(mm$mcse_truncgpd_brute_mmraw))
+  expect_true(is.na(mm$k_truncgpd_brute_mmraw))
+  ## The passthrough reports the pre-MM diagnostic.
+  expect_equal(mm$k_brute_mmraw, .lb_bf_fold(ad, spec, 1L, 1L,
+                                                lb_sampling4, memo)$k,
+               tolerance = 1e-12)
+})
+
+test_that("the brute_mmraw trigger is rule B, on the two stored columns", {
+  ## Rule B (`METHODS.md` §11.2):
+  ##   fire <=> |bias_jensen_truncgpd_brute| > 1 OR k_brute > 1
+  ## Rule A (`k > 0.7`) is not used: it fires unnecessarily on the
+  ## `0.7 < k <= 1` folds the truncGPD correction quantifies as safe.
+  cfg <- .lb_bf_config(list())
+  expect_equal(cfg$bias_gate, 1)
+  expect_equal(cfg$k_gate, 1)
+  ## The bias input is the hybrid-bound predictor (`METHODS.md` §10.2);
+  ## the physical one is ignored.
+  base <- function(bias, k) list(bias_truncgpd_hybrid = bias,
+                                 bias_truncgpd = -99, k = k)
+  ## Neither condition: no fire. This is the rule-A/rule-B difference,
+  ## because rule A fires at k = 0.9.
+  expect_false(.lb_bf_rule_b(base(-0.2, 0.9), cfg))
+  expect_false(.lb_bf_rule_b(base(-0.99, 0.99), cfg))
+  ## The bias condition alone, at a low k.
+  expect_true(.lb_bf_rule_b(base(-1.01, 0.1), cfg))
+  ## It is on the absolute value: the predictor is normally negative.
+  expect_true(.lb_bf_rule_b(base(1.5, 0.1), cfg))
+  ## The k condition alone, at a small bias. This is the condition that
+  ## escalates extreme-tail folds independently of the predictor, whose
+  ## magnitude is only rank-reliable at extreme k.
+  expect_true(.lb_bf_rule_b(base(-0.01, 1.01), cfg))
+  ## Neither threshold is inclusive.
+  expect_false(.lb_bf_rule_b(base(-1, 1), cfg))
+  ## A missing input contributes FALSE on its own side; both missing
+  ## never fires, and the plain brute value is then reported.
+  expect_true(.lb_bf_rule_b(base(NA_real_, 2), cfg))
+  expect_true(.lb_bf_rule_b(base(-3, NA_real_), cfg))
+  expect_false(.lb_bf_rule_b(base(NA_real_, NA_real_), cfg))
+  expect_false(.lb_bf_rule_b(base(NULL, NULL), cfg))
+  ## The two test settings the file uses.
+  expect_true(.lb_bf_rule_b(base(-0.01, 0.01),
+                            .lb_bf_config(list(bias_gate = -1))))
+  expect_false(.lb_bf_rule_b(base(-99, 99),
+                             .lb_bf_config(list(bias_gate = Inf,
+                                                k_gate = Inf))))
+  ## `loo_kf` is not a `brute_mmraw` registry parameter; it is
+  ## this module's default and only the post-MM check uses it.
+  expect_equal(cfg$loo_kf, 0.7)
+  expect_null(METHOD_REGISTRY$brute_mm$config$loo_kf)
+  expect_null(METHOD_REGISTRY$brute_mm$config$mm_gate)
+})
+
+test_that("the brute_mm gate is trigger AND post-MM safety", {
+  cfg <- .lb_bf_config(list())
+  fired <- function(k_w, k_F) list(status = "fired", k_w = k_w, k_F = k_F,
+                                   base = list(k = 3))
+  expect_true(.lb_bf_mm_applied(fired(0.9, 0.4), cfg))
+  ## The transform did not make the tail lighter: revert (on roaches, such
+  ## a fold can be off by -13 nat).
+  expect_false(.lb_bf_mm_applied(fired(0.9, 1.31), cfg))
+  expect_false(.lb_bf_mm_applied(fired(0.9, NA_real_), cfg))
+  expect_false(.lb_bf_mm_applied(list(status = "not_fired",
+                                      base = list(k = 0.2)), cfg))
+  expect_false(.lb_bf_mm_applied(list(status = "failed",
+                                      base = list(k = 3)), cfg))
+  ## The reported k: max(k_w, k_F) when MM ran, the pre-MM k otherwise.
+  expect_equal(.lb_bf_mm_reported_k(fired(0.9, 1.31)), 1.31)
+  expect_equal(.lb_bf_mm_reported_k(fired(0.9, NA_real_)), 0.9)
+  expect_equal(.lb_bf_mm_reported_k(list(status = "not_fired",
+                                         base = list(k = 0.2))), 0.2)
+})

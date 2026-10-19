@@ -1,0 +1,139 @@
+## sweep_sampler.R --- the sampler settings a user gives to a sweep.
+##
+## The user gives the cmdstanr `$sample()` arguments (`chains`,
+## `iter_warmup`, `iter_sampling`, `adapt_delta`, `max_treedepth`,
+## `sig_figs`, and others through `...`). `S = chains * iter_sampling`
+## names the sweep directory and is the S of the audit, so it is passed
+## as `runtime$S`. Every other setting is passed as a patch
+## (`runtime$sampler_patch`). The daemon merges the patch over the
+## cell's own sampler, `sampling_for(cell, S)`. That sampler holds the
+## registry values, for example the `adapt_delta` of a cell. The daemon
+## then sets `iter_sampling = S / chains` (`.lb_sampling_with_patch()`).
+## The same function gives the sampler that the sweep manifest records,
+## so the record and the fits cannot differ.
+
+## `$sample()` arguments that loobench sets itself, or that would change
+## the draw count behind S (`thin`). They are refused in `...`.
+LB_SAMPLE_RESERVED <- c("data", "seed", "init", "parallel_chains", "refresh",
+                        "output_dir", "output_basename", "thin",
+                        "show_messages", "show_exceptions", "threads_per_chain")
+
+## The patch of one sweep. NULL arguments are not part of it (the cell's
+## value applies). `extra` is a named list of other `$sample()`
+## arguments. Returns NULL when nothing is set.
+#' @noRd
+.lb_sampler_patch <- function(chains = NULL, iter_warmup = NULL,
+                               adapt_delta = NULL, max_treedepth = NULL,
+                               sig_figs = NULL, extra = list()) {
+  pos_int <- function(x, nm, lo = 1L, hi = .Machine$integer.max) {
+    if (is.null(x)) return(NULL)
+    v <- suppressWarnings(as.integer(x))
+    ok <- length(v) == 1L && !is.na(v) && v >= lo && v <= hi &&
+      isTRUE(all.equal(as.numeric(v), suppressWarnings(as.numeric(x))))
+    if (!ok)
+      stop(sprintf("%s must be one integer in %d..%d, got %s", nm, lo, hi,
+                   paste(format(x), collapse = " ")), call. = FALSE)
+    v
+  }
+  patch <- list(chains = pos_int(chains, "chains"),
+                iter_warmup = pos_int(iter_warmup, "iter_warmup", lo = 0L),
+                max_treedepth = pos_int(max_treedepth, "max_treedepth"),
+                sig_figs = pos_int(sig_figs, "sig_figs", hi = 18L))
+  if (!is.null(adapt_delta)) {
+    a <- suppressWarnings(as.numeric(adapt_delta))
+    if (length(a) != 1L || is.na(a) || a <= 0 || a >= 1)
+      stop(sprintf("adapt_delta must be one number in (0, 1), got %s",
+                   paste(format(adapt_delta), collapse = " ")), call. = FALSE)
+    patch$adapt_delta <- a
+  }
+  patch <- Filter(Negate(is.null), patch)
+  if (length(extra)) {
+    if (is.null(names(extra)) || any(!nzchar(names(extra))))
+      stop("other $sample() arguments must be named", call. = FALSE)
+    bad <- intersect(names(extra), LB_SAMPLE_RESERVED)
+    if (length(bad))
+      stop(sprintf(paste0("$sample() argument(s) %s cannot be set: loobench sets ",
+                          "them itself (thin would change the draw count behind S)"),
+                   paste(bad, collapse = ", ")), call. = FALSE)
+    patch$extra <- extra
+  }
+  if (length(patch)) patch else NULL
+}
+
+## The sampler of one cell at S with a patch: the cell's own sampler,
+## the patch on top, then `iter_sampling = S / chains`.
+#' @noRd
+.lb_sampling_with_patch <- function(cell, S, patch = NULL) {
+  sp <- sampling_for(cell, S)
+  if (!length(patch)) return(sp)
+  for (k in setdiff(names(patch), "extra")) sp[[k]] <- patch[[k]]
+  if (length(patch$extra)) sp$extra <- patch$extra
+  S <- as.integer(S)
+  ch <- as.integer(sp$chains)
+  if (S %% ch != 0L)
+    stop(sprintf("S = %d draws is not a multiple of chains = %d", S, ch), call. = FALSE)
+  sp$iter_sampling <- S %/% ch
+  sp
+}
+
+## The sampler of one cell of a launch, as its fits use it: the script's
+## `--sig-figs` list (`lb_sampling_override()`), else the cell's sampler
+## with the launch's patch. The manifest records it, and the resume
+## check compares it.
+#' @noRd
+lb_cell_sampler <- function(args, cl) {
+  lb_sampling_override(cl$id, cl$S, args$sig_figs %||% NA_integer_) %||%
+    .lb_sampling_with_patch(cl$id, cl$S, args$sampler_patch)
+}
+
+## One line for the banner: the settings of the patch, "-" without one.
+#' @noRd
+lb_sampler_label <- function(patch) {
+  if (!length(patch)) return("-")
+  main <- patch[setdiff(names(patch), "extra")]
+  parts <- sprintf("%s=%s", names(main), vapply(main, function(v) format(v), character(1)))
+  if (length(patch$extra))
+    parts <- c(parts, sprintf("%s=%s", names(patch$extra),
+                              vapply(patch$extra, function(v) paste(format(v), collapse = ","),
+                                     character(1))))
+  paste(parts, collapse = " ")
+}
+
+## The sampler recorded in the manifest of an existing sweep directory
+## that already holds output, compared with the sampler of this launch.
+## NULL when the launch may resume there; else a message. A manifest
+## without a sampler record counts as the cell's default sampler (with
+## its recorded `sig_figs`, if any).
+#' @noRd
+lb_sampler_conflict <- function(dir, cell, S, sampler) {
+  if (!dir.exists(dir)) return(NULL)
+  out <- list.files(dir, pattern = "_rep[0-9]+(\\.rds|_folds)$")
+  if (!length(out)) return(NULL)
+  mf <- file.path(dir, "_sweep_manifest.json")
+  old <- if (file.exists(mf))
+           tryCatch(jsonlite::read_json(mf, simplifyVector = TRUE),
+                    error = function(e) NULL)
+  rec <- old$sampler
+  if (is.null(rec)) {
+    rec <- sampling_for(cell, S)
+    if (!is.null(old$sig_figs)) rec$sig_figs <- old$sig_figs
+  }
+  keys <- c("chains", "iter_warmup", "iter_sampling", "adapt_delta",
+            "max_treedepth", "sig_figs")
+  fmt <- function(v) if (is.null(v) || !length(v)) "-" else paste(format(unlist(v)), collapse = ",")
+  ex_old <- rec$extra %||% list()
+  ex_new <- sampler$extra %||% list()
+  val <- function(x, ex, k) if (k %in% keys) x[[k]] else ex[[k]]
+  all_k <- c(keys, union(names(ex_old), names(ex_new)))
+  diff <- Filter(function(k) !identical(fmt(val(rec, ex_old, k)), fmt(val(sampler, ex_new, k))),
+                 all_k)
+  if (!length(diff)) return(NULL)
+  sprintf(paste0("%s: %s already holds output made with other sampler settings ",
+                 "(%s). A resume would mix two samplers in one directory; use ",
+                 "another tag."),
+          cell, dir,
+          paste(sprintf("%s %s -> %s", diff,
+                        vapply(diff, function(k) fmt(val(rec, ex_old, k)), character(1)),
+                        vapply(diff, function(k) fmt(val(sampler, ex_new, k)), character(1))),
+                collapse = "; "))
+}

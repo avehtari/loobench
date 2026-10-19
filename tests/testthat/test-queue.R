@@ -1,0 +1,834 @@
+## test-queue.R --- the pure half of exec/run_queue.R.
+##
+## The queue runs without supervision for two weeks. A test without a
+## cluster must check each decision: what it launches, in which order,
+## with how many daemons, and what it does with each exit status.
+## The pure functions tested here make these decisions. The file is
+## sourced with `LB_SOURCING_FOR_TEST <- TRUE`, which skips the main
+## body. The parent of the sourcing environment is `globalenv()`, so the
+## sourced code finds the package functions on the search path.
+
+Q <- local({
+  env <- new.env(parent = globalenv())
+  assign("LB_SOURCING_FOR_TEST", TRUE, envir = env)
+  sys.source(testthat::test_path("..", "..", "exec", "run_queue.R"),
+             envir = env)
+  env
+})
+
+EXEC     <- testthat::test_path("..", "..", "exec")
+MANIFEST <- testthat::test_path("..", "..", "inst", "manifest", "sweeps.csv")
+
+## The real schedule is built once: it plans 129 rows and reads the fold
+## count of 27 cells from inst/extdata.
+schedule_once <- local({
+  cache <- NULL
+  function() {
+    if (!is.null(cache)) return(cache)
+    args <- Q$queue_parse_args(c("--queue", MANIFEST, "--dry-run"))
+    man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+    man$row_k <- seq_len(nrow(man))
+    sel <- Q$queue_select_rows(man, args$rows, args$tags, args$order)
+    env <- Q$queue_sweep_env(EXEC)
+    has_ref <- vapply(unique(sel$cell),
+                      function(id) !is.null(resolve_model(id)$reference),
+                      logical(1))
+    cache <<- Q$queue_build_schedule(sel, args, env, has_ref)
+    cache
+  }
+})
+
+## A synthetic schedule: same columns, fast, no cell data.
+fake_schedule <- function(n, n_tasks = 800L, cpus = 4L, walltime_min = 720,
+                          cells = NULL) {
+  cells <- cells %||% sprintf("cell%02d", seq_len(n))
+  data.frame(
+    row_k = seq_len(n), cell = cells, S = 4000L, tag = "slow",
+    methods = "cvbridge;brute", role = "method", reps = 100L,
+    n_folds = 100L, n_tasks = as.integer(n_tasks), workers = 150L,
+    cpus = as.integer(cpus), time = "12:00:00", mem = "16G",
+    walltime_min = as.numeric(walltime_min),
+    claim_cpu_min = 150 * cpus * walltime_min,
+    est_worker_h = seq(100, by = -1, length.out = n), needs_isc = FALSE,
+    all_folds = FALSE, batch = 25L, batch_arg = NA_integer_,
+    fold_wall_s = 576, task_wall_h = 4,
+    session = sprintf("q%03d_cell_slow", seq_len(n)), status = "pending",
+    stringsAsFactors = FALSE)
+}
+
+`%||%` <- function(a, b) if (is.null(a)) b else a
+quiet <- function(...) invisible(NULL)
+no_sleep <- function(...) invisible(NULL)
+launch_ok <- function(...) list(ok = TRUE, status = 0L, output = "")
+
+## ── 1. argument parsing ───────────────────────────────────────────────
+
+test_that("queue_parse_args fills the documented defaults", {
+  a <- Q$queue_parse_args(character(0))
+  expect_equal(a$queue, file.path("inst", "manifest", "sweeps.csv"))
+  expect_equal(a$max_masters, 5L)
+  expect_equal(a$worker_cap, 120L)
+  expect_equal(a$claim_cap_cpu_min, 2400000)
+  expect_equal(a$stagger_sec, 120L)
+  expect_equal(a$poll_sec, 120L)
+  expect_equal(a$max_tries, 3L)
+  expect_equal(a$order, "cost-desc")
+  expect_equal(a$site, "cluster")
+  expect_equal(a$state, file.path("refs_loobench", "_queue", "state.csv"))
+  expect_equal(a$summary, file.path("refs_loobench", "_queue", "summary.md"))
+  expect_false(a$dry_run)
+  expect_false(a$include_nondefault)
+  expect_length(a$warnings, 0L)
+  ## `--flag=value` is the same as `--flag value`
+  b <- Q$queue_parse_args(c("--worker-cap=60", "--order=manifest"))
+  expect_equal(b$worker_cap, 60L)
+  expect_equal(b$order, "manifest")
+})
+
+test_that("the stagger is clamped up to the 90 s minimum", {
+  ## Masters started closer together over-submit: each one's respawn
+  ## loop sees a stale `squeue` count and submits again. The warning
+  ## text of `exec/run_queue.R` carries a cluster note id; the
+  ## expectation below checks that string.
+  a <- Q$queue_parse_args(c("--stagger-sec", "10"))
+  expect_equal(a$stagger_sec, 90L)
+  expect_length(a$warnings, 1L)
+  expect_match(a$warnings, "below the 90 s minimum", fixed = TRUE)
+  expect_equal(Q$queue_parse_args(c("--stagger-sec", "300"))$stagger_sec, 300L)
+})
+
+test_that("an unknown flag or order is refused", {
+  expect_error(Q$queue_parse_args(c("--bogus", "1")), "unknown flag")
+  expect_error(Q$queue_parse_args(c("--order", "random")), "--order must be one of")
+  expect_error(Q$queue_parse_args("--worker-cap"), "needs a value")
+})
+
+test_that("--rows reads ranges, single rows and a mixture", {
+  expect_equal(Q$queue_parse_rows("3"), 3L)
+  expect_equal(Q$queue_parse_rows("1:5"), 1:5)
+  expect_equal(Q$queue_parse_rows("1:3,9,7"), c(1L, 2L, 3L, 7L, 9L))
+  expect_equal(Q$queue_parse_rows("5:5"), 5L)
+  expect_length(Q$queue_parse_rows(NULL), 0L)
+  expect_error(Q$queue_parse_rows("a:b"), "--rows cannot read")
+})
+
+## ── 2. the schedule on the real manifest ──────────────────────────────
+
+test_that("the dry-run schedule is the whole manifest, minus the skipped rows", {
+  skip_if_not(file.exists(MANIFEST))
+  s <- schedule_once()
+  ## 129 base rows + 15 psis rows at S = 16000 + 5 integrated
+  ## validation rows + 6 pupil re-run rows + 6 `pred` and 3 `pmm` rows
+  ## + 15 `mm` rows + 7 `balp` rows + 1 `intmm` row + 1 `mlbn` row.
+  expect_equal(nrow(s), 188L)
+  ## The three verbagg_m* cells have no reference, so the audit cannot
+  ## score their method rows; the queue skips them by default.
+  expect_equal(sum(s$status == "skipped"), 3L)
+  expect_equal(sum(s$status == "pending"), 185L)
+  expect_setequal(s$cell[s$status == "skipped"],
+                  c("verbagg_m1_group", "verbagg_m2_group", "verbagg_m3_group"))
+  ## The rule reads the role and the registry reference only.
+  expect_true(Q$queue_is_nondefault(data.frame(role = "method"), FALSE))
+  expect_false(Q$queue_is_nondefault(data.frame(role = "method"), TRUE))
+  expect_false(Q$queue_is_nondefault(data.frame(role = "reference"), FALSE))
+  ## --include-nondefault runs them.
+  args <- Q$queue_parse_args(c("--queue", MANIFEST,
+                               "--include-nondefault", "--rows", "100"))
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  man$row_k <- seq_len(nrow(man))
+  sel <- Q$queue_select_rows(man, args$rows, args$tags, args$order)
+  s2 <- Q$queue_build_schedule(sel, args, Q$queue_sweep_env(EXEC),
+                               c(verbagg_m1_group = FALSE))
+  expect_equal(s2$status, "pending")
+})
+
+test_that("cost-desc starts the long rows first", {
+  skip_if_not(file.exists(MANIFEST))
+  s <- schedule_once()
+  expect_false(is.unsorted(rev(s$est_worker_h)))     # non-increasing
+  head10 <- s[seq_len(10L), ]
+  ## The critical path of the queue is the rows with the longest wall
+  ## time: the verbagg reference, the ISC rows and the lsat reference.
+  expect_equal(head10$cell[1L], "verbagg_group")
+  expect_equal(head10$tag[1L], "ref")
+  expect_true("lsat_data-lsat_model" %in% head10$cell)
+  expect_gte(sum(head10$tag == "isc"), 4L)
+  expect_true(all(c("verbagg_group", "gcse_bb_group", "bangladesh_group") %in%
+                    head10$cell))
+  ## ... and `--order manifest` does not reorder anything.
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  man$row_k <- seq_len(nrow(man))
+  m <- Q$queue_select_rows(man, integer(0), character(0), "manifest")
+  expect_equal(m$row_k, seq_len(nrow(man)))
+})
+
+test_that("--rows and --tags select a subset", {
+  skip_if_not(file.exists(MANIFEST))
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  man$row_k <- seq_len(nrow(man))
+  r <- Q$queue_select_rows(man, 1:10, character(0), "manifest")
+  expect_equal(r$row_k, 1:10)
+  t <- Q$queue_select_rows(man, integer(0), "ref", "manifest")
+  expect_true(all(t$role == "reference"))
+  expect_equal(nrow(t), sum(man$tag == "ref"))
+  rt <- Q$queue_select_rows(man, 1:10, "slow", "manifest")
+  expect_true(all(rt$tag == "slow" & rt$row_k <= 10L))
+})
+
+## ── 2b. the walltime floor ────────────────────────────────────────────
+
+test_that("the 24 h floor covers the big references AND the ISC rows", {
+  skip_if_not(file.exists(MANIFEST))
+  s <- schedule_once()
+  mins <- vapply(s$time, Q$.q_time_min, numeric(1), USE.NAMES = FALSE)
+  floor_min <- Q$.q_time_min(Q$LB_QUEUE_MIN_TIME)
+  expect_equal(floor_min, 1440)
+
+  ## A reference row at S = 16000: the registry `resources$time` is the
+  ## S = 4000 figure and a fold refit is 3 to 4 times longer there.
+  big_ref <- s$role == "reference" & s$S >= 16000L
+  expect_gt(sum(big_ref), 0L)
+  expect_true(all(mins[big_ref] >= floor_min))
+
+  ## An ISC row: one `psis_int_la_isc` rep is ~67 worker-h (270 h on 25
+  ## daemons for 100 reps). SLURM kills a 12 h daemon inside its first
+  ## task. The pool then only replaces daemons after walltime kills and
+  ## finishes no folds.
+  isc <- grepl(Q$LB_QUEUE_ISC_METHOD, s$methods, fixed = TRUE)
+  expect_gte(sum(isc), 6L)
+  expect_true(all(mins[isc] >= floor_min))
+  expect_true(all(s$needs_isc[isc]))
+  ## The rule reads the method; it does not read the tag or the cost. An
+  ## ISC row is a `method` row at S = 4000, so neither half of the
+  ## reference rule applies to it.
+  expect_true(all(s$role[isc] == "method"))
+  expect_true(all(s$S[isc] == 4000L))
+
+  ## The floor applies only to the rows above. A longer walltime lowers
+  ## the SLURM queue priority and uses more of the CPU-minute budget.
+  ## A short S = 4000 row therefore keeps the
+  ## registry walltime.
+  plain <- s[s$cell == "sleep" & s$tag == "fast" & s$S == 4000L, ]
+  expect_identical(nrow(plain), 1L)
+  expect_identical(plain$time, "12:00:00")
+  expect_false(plain$needs_isc)
+
+  ## The claim arithmetic follows the raised walltime, so the budget the
+  ## queue reserves is the one SLURM will see.
+  one <- s[isc, ][1L, ]
+  expect_equal(one$walltime_min, floor_min)
+  expect_equal(one$claim_cpu_min, one$workers * one$cpus * floor_min)
+})
+
+## ── 2c. per-task sizing: --batch-size and the walltime it implies ─────
+
+test_that("the wall estimates divide est_worker_h by the row's `reps`", {
+  ## `est_worker_h` is the cost of `reps` reps of the row
+  ## (inst/manifest/README.md). Dividing by the rep count of a launch
+  ## with `--reps 20` would read a 100-rep figure as a 20-rep one and
+  ## make each task 5x too short in the estimate.
+  row <- data.frame(reps = 100L, stringsAsFactors = FALSE)
+  expect_equal(Q$queue_cost_reps(row, 20L), 100L)
+  expect_equal(Q$queue_cost_reps(data.frame(x = 1), 100L), 100L)
+  expect_true(is.na(Q$queue_cost_reps(data.frame(x = 1), NA_integer_)))
+
+  ## verbagg_group ref: 17109.2 worker-h over 100 reps of 316 folds.
+  w <- Q$queue_row_walls(17109.2, 100L, 316L)
+  expect_equal(w$rep_s, 17109.2 * 3600 / 100)
+  expect_equal(w$fold_s, 17109.2 * 3600 / 100 / 316)
+  expect_equal(round(w$fold_s), 1949)          # ~= fit_loo 557 s x 3.5
+  ## A row without a cost estimate in the manifest, or a cell whose data
+  ## is absent.
+  expect_true(is.na(Q$queue_row_walls(NA_real_, 100L, 316L)$fold_s))
+  expect_true(is.na(Q$queue_row_walls(17109.2, 100L, NA_integer_)$fold_s))
+  expect_equal(Q$queue_row_walls(17109.2, 100L, NA_integer_)$rep_s,
+               17109.2 * 3600 / 100)
+})
+
+test_that("the batch aims at 4 h per task and is clamped to [1, n_folds]", {
+  expect_equal(Q$queue_batch_size(1949.1, 316L), 7L)   # floor(14400 / 1949)
+  expect_equal(Q$queue_batch_size(3600, 100L), 4L)
+  ## A fold longer than the target cannot be cut further.
+  expect_equal(Q$queue_batch_size(20 * 3600, 316L), 1L)
+  ## A short fold never asks for more folds than the cell has.
+  expect_equal(Q$queue_batch_size(1, 12L), 12L)
+  ## Unsizable rows return NA, and the caller then passes no flag.
+  expect_true(is.na(Q$queue_batch_size(NA_real_, 316L)))
+  expect_true(is.na(Q$queue_batch_size(1949.1, NA_integer_)))
+  expect_true(is.na(Q$queue_batch_size(0, 316L)))
+})
+
+test_that("the walltime is 1.5 x the per-task wall, capped at 24 h", {
+  ## Never below the registry figure: that figure also reflects memory
+  ## and node class.
+  expect_equal(Q$queue_row_time("12:00:00", 2 * 3600), "12:00:00")
+  expect_equal(Q$queue_row_time("04:00:00", 4 * 3600), "06:00:00")
+  expect_equal(Q$queue_row_time("04:00:00", 3.8 * 3600), "06:00:00")
+  expect_equal(Q$queue_row_time("04:00:00", 1 * 3600), "04:00:00")
+  ## Above 16 h the row gets 24 h; the 1.5 x factor does not apply.
+  expect_equal(Q$queue_row_time("12:00:00", 17 * 3600), "24:00:00")
+  expect_equal(Q$queue_row_time("12:00:00", 49 * 3600), "24:00:00")
+  expect_equal(Q$queue_row_time("12:00:00", 20 * 3600), "24:00:00")
+  ## An unknown wall time keeps the registry walltime.
+  expect_equal(Q$queue_row_time("12:00:00", NA_real_), "12:00:00")
+})
+
+test_that("a slow row is cut to ~4 h per task and says so in the plan", {
+  skip_if_not(file.exists(MANIFEST))
+  s <- schedule_once()
+  ref <- s[s$cell == "verbagg_group" & s$tag == "ref", ]
+  expect_identical(nrow(ref), 1L)
+  ## 316 folds, ~1950 s per fold refit at S = 16000, times the measured
+  ## method-mix factor 2.5 (queue_row_mix_factor()).
+  ## The default rule (ceiling(316 / 8) = 40 folds) would be a ~22 h
+  ## task on a 24 h daemon; 3 folds is ~3.2 h.
+  expect_equal(ref$n_folds, 316L)
+  expect_gte(ref$batch, 2L)
+  expect_lte(ref$batch, 4L)
+  expect_equal(ref$batch_arg, ref$batch)        # passed explicitly
+  expect_lt(ref$task_wall_h, 4.5)
+  expect_gt(ref$task_wall_h, 2.5)
+  ## The task count follows the batch the master will be given.
+  expect_equal(ref$n_tasks, ceiling(316 / ref$batch) * ref$reps)
+  ## It is still a big reference row, so the 24 h floor applies.
+  expect_equal(ref$time, "24:00:00")
+
+  ## Every batched row fits its own walltime with a margin.
+  ## A cell whose single fold is longer than the target is the one
+  ## exception: it cannot be cut further, and its walltime must hold that
+  ## fold.
+  sized <- s[!is.na(s$batch_arg), ]
+  expect_gt(nrow(sized), 10L)
+  expect_true(all(sized$task_wall_h <= Q$LB_QUEUE_TASK_TARGET_H + 1e-9 |
+                    sized$batch == 1L))
+  expect_true(all(sized$batch >= 1L & sized$batch <= sized$n_folds))
+})
+
+test_that("an all_folds row stays one task per rep and gets a full day", {
+  skip_if_not(file.exists(MANIFEST))
+  s <- schedule_once()
+  ij <- s[s$cell == "verbagg_group" & s$tag == "ij", ]
+  expect_identical(nrow(ij), 1L)
+  expect_true(ij$all_folds)
+  ## One task per rep, every fold of the rep in it, and no --batch-size
+  ## flag: the IJ cell total is built across the folds of one task.
+  expect_equal(ij$batch, 316L)
+  expect_equal(ij$batch, ij$n_folds)
+  expect_true(is.na(ij$batch_arg))
+  expect_equal(ij$n_tasks, ij$reps)
+  ## ~49 worker-h per rep, so the per-task wall time is over the 16 h mark.
+  expect_gt(ij$task_wall_h, 16)
+  expect_equal(ij$time, "24:00:00")
+
+  ## The rule is the same on every ij row of the manifest.
+  all_ij <- s[s$tag == "ij", ]
+  expect_gt(nrow(all_ij), 3L)
+  expect_true(all(all_ij$all_folds))
+  expect_true(all(is.na(all_ij$batch_arg)))
+  expect_true(all(all_ij$batch == all_ij$n_folds))
+
+  ## A fast row is one task per rep too, and is not "batched" either.
+  fast <- s[s$cell == "sleep" & s$tag == "fast" & s$S == 4000L, ]
+  expect_true(is.na(fast$batch_arg))
+  expect_equal(fast$batch, fast$n_folds)
+})
+
+test_that("no row of the queue plans a task longer than its walltime", {
+  skip_if_not(file.exists(MANIFEST))
+  s <- schedule_once()
+  ## The purpose of the sizing: a task that runs longer than the walltime
+  ## of its daemon is SIGKILLed and only its fold checkpoints stay. The ij
+  ## and isc rows exceed 24 h because their per-task wall time is a full
+  ## rep. No other row may exceed its walltime.
+  long <- s[is.finite(s$task_wall_h) & s$task_wall_h * 60 > s$walltime_min, ]
+  expect_true(all(long$all_folds | long$needs_isc | long$tag == "intloo"))
+  ## Every row that the queue sized fits.
+  expect_equal(nrow(long[!is.na(long$batch_arg), ]), 0L)
+})
+
+## ── 3. session names ──────────────────────────────────────────────────
+
+test_that("session names are unique, short and tmux-safe", {
+  skip_if_not(file.exists(MANIFEST))
+  s <- schedule_once()
+  expect_equal(anyDuplicated(s$session), 0L)
+  expect_true(all(nchar(s$session) <= 30L))
+  expect_true(all(grepl("^[A-Za-z0-9_.-]+$", s$session)))
+  ## The row number is in the name, so the log path of a row is
+  ## predictable without a lookup.
+  expect_true(all(grepl("^q[0-9]{3}_", s$session)))
+  ## The longest cell id in the registry still fits.
+  long <- Q$queue_session_name(129, "state_wide_presidential_votes-hierarchical_gp",
+                               "intloo")
+  expect_lte(nchar(long), 30L)
+  expect_match(long, "^q129_")
+  expect_match(long, "intloo$")
+})
+
+## ── 4. capacity: the caps are never exceeded ──────────────────────────
+
+test_that("a launch never exceeds the worker cap, the claim cap or max-masters", {
+  args <- Q$queue_parse_args(c("--worker-cap", "120", "--max-masters", "5",
+                               "--claim-cap-cpu-min", "300000",
+                               "--state", file.path(tempdir(), "qstate.csv")))
+  sched <- fake_schedule(12)
+  state <- Q$queue_state_new(sched)
+  ## One full pass of the launch step with every external call stubbed.
+  state <- Q$queue_step_launch(state, sched, args, "exec", poll = 1L,
+                               alive = function(...) FALSE, launch = launch_ok,
+                               sleep_fn = no_sleep, log_fn = quiet)
+  run <- state[state$status == "running", ]
+  expect_lte(nrow(run), args$max_masters)
+  expect_lte(sum(run$workers), args$worker_cap)
+  expect_lte(sum(run$claim_cpu_min), args$claim_cap_cpu_min)
+  expect_true(all(run$workers >= 1L))
+  ## The cap is also a target: with five masters allowed and a
+  ## 120-worker cap, the queue must use several masters. It must not
+  ## give the whole cap to the first row.
+  expect_gt(nrow(run), 1L)
+
+  ## A second pass adds nothing while the first five hold the budget.
+  before <- sum(state$status == "running")
+  state2 <- Q$queue_step_launch(state, sched, args, "exec", poll = 2L,
+                                alive = function(...) FALSE, launch = launch_ok,
+                                sleep_fn = no_sleep, log_fn = quiet)
+  expect_equal(sum(state2$status == "running"), before)
+})
+
+test_that("the CPU-min cap alone can be the binding constraint", {
+  ## 4 cpus x 1440 min = 5760 CPU-min per daemon: a 24 h row is 12
+  ## daemons at a 70,000 CPU-min cap, independent of the worker cap.
+  args <- Q$queue_parse_args(c("--worker-cap", "120", "--max-masters", "1",
+                               "--claim-cap-cpu-min", "70000"))
+  w <- Q$queue_launch_workers(n_tasks = 800L, cpus = 4L, walltime_min = 1440,
+                              used_workers = 0, used_claim = 0, args = args)
+  expect_equal(w, 12L)
+  expect_lte(w * 4 * 1440, args$claim_cap_cpu_min)
+  ## No budget left -> no launch.
+  expect_equal(Q$queue_launch_workers(800L, 4L, 1440, 120, 0, args), 0L)
+  expect_equal(Q$queue_launch_workers(800L, 4L, 1440, 0, 70000, args), 0L)
+  ## Never more than 150 for one master, never more than the task count.
+  big <- Q$queue_parse_args(c("--worker-cap", "1000", "--max-masters", "1",
+                              "--claim-cap-cpu-min", "9999999"))
+  expect_equal(Q$queue_launch_workers(800L, 4L, 240, 0, 0, big), 150L)
+  expect_equal(Q$queue_launch_workers(7L, 4L, 240, 0, 0, big), 7L)
+})
+
+test_that("two masters never run on one cell", {
+  args <- Q$queue_parse_args(c("--worker-cap", "120", "--max-masters", "5"))
+  sched <- fake_schedule(4, cells = c("sleep", "sleep", "roaches", "voice"))
+  state <- Q$queue_state_new(sched)
+  state$status[1L] <- "running"
+  state$workers[1L] <- 20L
+  state$claim_cpu_min[1L] <- 20 * 4 * 720
+  dec <- Q$queue_can_launch(state, sched[2L, ], args)   # the other sleep row
+  expect_false(dec$ok)
+  expect_match(dec$reason, "already running")
+  expect_true(Q$queue_can_launch(state, sched[3L, ], args)$ok)
+})
+
+## ── 5. the state file ─────────────────────────────────────────────────
+
+test_that("the state round-trips through the csv", {
+  path <- file.path(withr::local_tempdir(), "q", "state.csv")
+  sched <- fake_schedule(6)
+  sched$status[6L] <- "skipped"
+  state <- Q$queue_state_new(sched)
+  state$status[1:2] <- c("running", "done")
+  state$tries[1:2] <- c(1L, 2L)
+  state$exit[2L] <- 0L
+  state$started[1L] <- "2026-09-20 10:00:00"
+  Q$queue_state_write(state, path)
+  expect_true(file.exists(path))
+  back <- Q$queue_state_read(path)
+  expect_equal(names(back), Q$LB_QUEUE_STATE_COLS)
+  expect_equal(back$status, state$status)
+  expect_equal(back$tries, state$tries)
+  expect_equal(back$row_k, state$row_k)
+  expect_equal(back$workers, state$workers)
+  expect_equal(back$claim_cpu_min, state$claim_cpu_min)
+  expect_equal(back$exit, state$exit)
+  expect_equal(back$started, state$started)
+  ## The write is atomic: no temp file is left behind next to it.
+  expect_length(list.files(dirname(path)), 1L)
+})
+
+test_that("a saved state is merged into a freshly planned schedule", {
+  sched <- fake_schedule(5)
+  saved <- Q$queue_state_new(sched)
+  saved$status <- c("done", "running", "pending", "failed", "partial")
+  saved$tries  <- c(1L, 1L, 0L, 2L, 3L)
+  fresh <- Q$queue_state_new(sched)
+  m <- Q$queue_state_merge(fresh, saved)
+  expect_equal(m$status, saved$status)
+  expect_equal(m$tries, saved$tries)
+  ## A row the manifest now skips does not come back as running ...
+  sched2 <- sched
+  sched2$status[2L] <- "skipped"
+  m2 <- Q$queue_state_merge(Q$queue_state_new(sched2), saved)
+  expect_equal(m2$status[2L], "skipped")
+  ## ... but a skipped row that already finished keeps `done`.
+  sched3 <- sched
+  sched3$status[1L] <- "skipped"
+  expect_equal(Q$queue_state_merge(Q$queue_state_new(sched3), saved)$status[1L],
+               "done")
+  ## A corrupt status is re-queued, not trusted.
+  bad <- saved
+  bad$status[3L] <- "weird"
+  expect_equal(Q$queue_state_merge(Q$queue_state_new(sched), bad)$status[3L],
+               "pending")
+  ## A row the saved state never saw starts pending.
+  m4 <- Q$queue_state_merge(Q$queue_state_new(fake_schedule(6)), saved)
+  expect_equal(m4$status[6L], "pending")
+})
+
+test_that("q_progress counts assembled per-rep files, not IJ sidecars", {
+  ## The glob `<cell>_rep*.rds` also matches `<cell>_rep001_ij.rds`; a
+  ## count based on it reports more than 100/100 for an `ij` row.
+  d <- new_tempdir()
+  root <- file.path(d, "refs")
+  cell <- "pupil_sigma_group"
+  dir <- Q$queue_resume_dir(root, cell, 4000L, "ij")
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  for (r in 1:3) {
+    saveRDS(1, file.path(dir, sprintf("%s_rep%03d.rds", cell, r)))
+    saveRDS(1, file.path(dir, sprintf("%s_rep%03d_ij.rds", cell, r)))
+  }
+  ## a fold checkpoint directory must not count either
+  dir.create(file.path(dir, sprintf("%s_rep004_folds", cell)))
+  saveRDS(1, file.path(dir, sprintf("%s_rep004_folds", cell), "fold0001.rds"))
+  expect_equal(Q$q_progress(root, cell, 4000L, "ij"), 3L)
+})
+
+test_that("a merge keeps the launched resources of a row that was launched", {
+  ## Assume a restarted queue takes the planned 150 workers for each
+  ## running master and not the 24 it launched with. It then counts 550
+  ## of 120 workers in use and never launches again.
+  sched <- fake_schedule(5)
+  saved <- Q$queue_state_new(sched)
+  saved$status <- c("done", "running", "pending", "failed", "partial")
+  plan_w <- saved$workers
+  saved$workers[c(1L, 2L, 4L, 5L)] <- 24L
+  saved$claim_cpu_min[c(1L, 2L, 4L, 5L)] <- 24 * 4 * 1440
+  saved$time[2L] <- "24:00:00"
+  m <- Q$queue_state_merge(Q$queue_state_new(sched), saved)
+  expect_equal(m$workers[c(1L, 2L, 4L, 5L)], rep(24L, 4L))
+  expect_equal(m$claim_cpu_min[c(1L, 2L, 4L, 5L)], rep(24 * 4 * 1440, 4L))
+  expect_equal(m$time[2L], "24:00:00")
+  ## A pending row takes the plan: it has not been launched yet.
+  expect_equal(m$workers[3L], plan_w[3L])
+  ## The running row now counts as 24 workers for the next launch.
+  run_w <- sum(m$workers[m$status %in% "running"])
+  expect_equal(run_w, 24L)
+})
+
+## ── 6. exit codes drive the re-queue ──────────────────────────────────
+
+test_that("exit 2 is re-queued with tries + 1 until --max-tries", {
+  ## exit 2 = PARTIAL: nothing failed, reps are missing. A resume re-uses
+  ## every fold checkpoint on disk, so it is fast.
+  a <- Q$queue_on_finish(tries = 0L, exit = 2L, max_tries = 3L)
+  expect_equal(a$status, "pending")
+  expect_equal(a$tries, 1L)
+  b <- Q$queue_on_finish(tries = 1L, exit = 2L, max_tries = 3L)
+  expect_equal(b$status, "pending")
+  expect_equal(b$tries, 2L)
+  ## The third finish exhausts --max-tries and the row is terminal.
+  d <- Q$queue_on_finish(tries = 2L, exit = 2L, max_tries = 3L)
+  expect_equal(d$status, "partial")
+  expect_equal(d$tries, 3L)
+})
+
+test_that("exit 1 is retried once and then failed; exit 0 is done", {
+  ## exit 1 = BROKEN. Retrying more than once uses allocation on the
+  ## same defect, so the second failure stops and the user reads the log.
+  one <- Q$queue_on_finish(tries = 0L, exit = 1L, max_tries = 3L)
+  expect_equal(one$status, "pending")
+  expect_equal(one$tries, 1L)
+  two <- Q$queue_on_finish(tries = one$tries, exit = 1L, max_tries = 3L)
+  expect_equal(two$status, "failed")
+  expect_equal(two$tries, 2L)
+  ## A missing EXIT= line (killed master, truncated log) is treated the
+  ## same way, not as success.
+  expect_equal(Q$queue_on_finish(0L, NA_integer_, 3L)$status, "pending")
+  expect_equal(Q$queue_on_finish(1L, NA_integer_, 3L)$status, "failed")
+  expect_equal(Q$queue_on_finish(0L, 0L, 3L)$status, "done")
+  expect_equal(Q$queue_on_finish(2L, 0L, 3L)$status, "done")
+})
+
+test_that("the finish step reads tmux and the EXIT line", {
+  args <- Q$queue_parse_args(c("--max-tries", "3"))
+  sched <- fake_schedule(3)
+  state <- Q$queue_state_new(sched)
+  state$status <- c("running", "running", "pending")
+  logdir <- withr::local_tempdir()
+  state$log <- file.path(logdir, sprintf("sweep_%s.log", state$session))
+  writeLines(c("== run_sweep", "some output", "EXIT=0"), state$log[1L])
+  writeLines(c("== run_sweep", "INCOMPLETE: 40 rep(s) missing", "EXIT=2"),
+             state$log[2L])
+  out <- Q$queue_step_finish(state, args, alive = function(...) FALSE,
+                             exit_of = Q$q_log_exit, log_fn = quiet)
+  expect_equal(out$status[1L], "done")
+  expect_equal(out$exit[1L], 0L)
+  expect_equal(out$status[2L], "pending")      # partial -> resume
+  expect_equal(out$tries[2L], 1L)
+  expect_true(all(nzchar(out$finished[1:2])))
+  ## A log whose last EXIT line is the one of the newest attempt is used.
+  cat("EXIT=1\n", file = state$log[1L], append = TRUE)
+  expect_equal(Q$q_log_exit(state$log[1L]), 1L)
+  expect_true(is.na(Q$q_log_exit(file.path(logdir, "absent.log"))))
+})
+
+test_that("a restart adopts the masters that are still running", {
+  args <- Q$queue_parse_args(c("--max-tries", "3"))
+  sched <- fake_schedule(3)
+  state <- Q$queue_state_new(sched)
+  state$status <- c("running", "running", "done")
+  state$tries <- c(1L, 1L, 1L)
+  ## tmux still has row 1, not row 2; row 2's log says it finished.
+  logdir <- withr::local_tempdir()
+  state$log <- file.path(logdir, sprintf("sweep_%s.log", state$session))
+  writeLines("EXIT=0", state$log[2L])
+  alive <- function(session) identical(session, state$session[1L])
+  out <- Q$queue_step_finish(state, args, alive = alive,
+                             exit_of = Q$q_log_exit, log_fn = quiet)
+  expect_equal(out$status, c("running", "done", "done"))
+  expect_equal(out$tries[1L], 1L)              # adopted, not counted again
+  expect_equal(out$tries[2L], 2L)
+  ## And the launch step uses a running session instead of starting a
+  ## second master for the same row.
+  st <- Q$queue_state_new(sched)
+  st2 <- Q$queue_step_launch(st, sched, args, "exec", poll = 1L,
+                             alive = function(s) identical(s, sched$session[1L]),
+                             launch = function(...)
+                               stop("must not launch an adopted row"),
+                             sleep_fn = no_sleep, log_fn = quiet)
+  expect_equal(st2$status[1L], "running")
+})
+
+## ── 7. the launch command line ────────────────────────────────────────
+
+test_that("the launcher command carries the manifest row and the tag", {
+  args <- Q$queue_parse_args(c("--cmdstan-isc", "/scratch/cmdstan-laisc"))
+  sched <- fake_schedule(1)
+  lc <- Q$queue_launch_cmd(sched[1L, ], 40L, args, EXEC)
+  expect_match(lc$cmd, "run_sweep_launch\\.sh$")
+  expect_equal(lc$args[1:2], c(sched$session[1L], "--"))
+  a <- lc$args
+  expect_true(all(c("--manifest-row", "1", "--tag", "slow",
+                    "--job-name", sched$session[1L], "--workers", "40",
+                    "--time", "12:00:00", "--site", "cluster") %in% a))
+  ## The row runs its own `reps`: the queue passes no rep count.
+  expect_false("--reps" %in% a)
+  ## The patched CmdStan goes only to the rows that need it.
+  expect_false("--cmdstan" %in% a)
+  isc <- sched
+  isc$needs_isc <- TRUE
+  expect_true("--cmdstan" %in% Q$queue_launch_cmd(isc[1L, ], 40L, args, EXEC)$args)
+})
+
+test_that("--sig-figs is passed only on rows whose manifest sets it", {
+  args <- Q$queue_parse_args(character(0))
+  sched <- fake_schedule(1)
+  ## A schedule without the column passes nothing.
+  expect_false("--sig-figs" %in% Q$queue_launch_cmd(sched[1L, ], 40L, args, EXEC)$args)
+  sched$sig_figs <- NA_integer_
+  expect_false("--sig-figs" %in% Q$queue_launch_cmd(sched[1L, ], 40L, args, EXEC)$args)
+  sched$sig_figs <- 18L
+  a <- Q$queue_launch_cmd(sched[1L, ], 40L, args, EXEC)$args
+  expect_equal(a[match("--sig-figs", a) + 1L], "18")
+})
+
+test_that("the real schedule carries sig_figs 18 on the pupil_group intmm row only", {
+  skip_if_not(file.exists(MANIFEST))
+  s <- schedule_once()
+  hit <- s[!is.na(s$sig_figs), , drop = FALSE]
+  expect_equal(nrow(hit), 1L)
+  expect_equal(hit$cell, "pupil_group")
+  expect_equal(hit$tag, "intmm")
+  expect_equal(hit$sig_figs, 18L)
+})
+
+test_that("--batch-size is passed only for a row the queue sized", {
+  args <- Q$queue_parse_args(character(0))
+  sched <- fake_schedule(1)
+  ## `batch_arg = NA` is "let the master's own rule decide". An
+  ## all_folds row and a fast row are both that case, and neither may
+  ## receive a flag that could split the rep.
+  expect_false("--batch-size" %in%
+                 Q$queue_launch_cmd(sched[1L, ], 40L, args, EXEC)$args)
+  sized <- sched
+  sized$batch_arg <- 7L
+  a <- Q$queue_launch_cmd(sized[1L, ], 40L, args, EXEC)$args
+  expect_true("--batch-size" %in% a)
+  expect_equal(a[[match("--batch-size", a) + 1L]], "7")
+  ## A schedule without the two batch columns passes no flag either.
+  old <- sched[, setdiff(names(sched), c("batch", "batch_arg")), drop = FALSE]
+  expect_false("--batch-size" %in%
+                 Q$queue_launch_cmd(old[1L, ], 40L, args, EXEC)$args)
+})
+
+test_that("a launcher refusal leaves the row pending", {
+  ## run_sweep_launch.sh exits 3 (session exists) or 4 (another master
+  ## holds the cell). Neither is an error of the queue: the row waits.
+  args <- Q$queue_parse_args(c("--state", file.path(withr::local_tempdir(),
+                                                    "state.csv")))
+  sched <- fake_schedule(2)
+  state <- Q$queue_state_new(sched)
+  out <- Q$queue_step_launch(state, sched, args, "exec", poll = 1L,
+                             alive = function(...) FALSE,
+                             launch = function(...)
+                               list(ok = FALSE, status = 4L, output = "overlap"),
+                             sleep_fn = no_sleep, log_fn = quiet)
+  expect_true(all(out$status == "pending"))
+  ## A launcher that throws does not stop the queue either.
+  out2 <- Q$queue_step_launch(state, sched, args, "exec", poll = 1L,
+                              alive = function(...) FALSE,
+                              launch = function(...) stop("ssh died"),
+                              sleep_fn = no_sleep, log_fn = quiet)
+  expect_true(all(out2$status == "pending"))
+})
+
+## ── 8. the summary ────────────────────────────────────────────────────
+
+test_that("summary.md reports the counts, the running rows and the failures", {
+  args <- Q$queue_parse_args(character(0))
+  sched <- fake_schedule(4)
+  state <- Q$queue_state_new(sched)
+  state$status <- c("running", "done", "failed", "pending")
+  state$started[1L] <- format(Sys.time() - 3600, "%Y-%m-%d %H:%M:%S")
+  md <- Q$queue_summary_md(state, args,
+                           progress = stats::setNames(c(25L, 100L, 0L, 0L),
+                                                      state$session))
+  expect_true(any(grepl("^# loobench sweep queue", md)))
+  expect_true(any(grepl("\\| running \\| 1 \\|", md)))
+  expect_true(any(grepl(state$session[1L], md, fixed = TRUE)))
+  expect_true(any(grepl("25/100", md, fixed = TRUE)))   # progress
+  expect_true(any(grepl("Needs a human", md)))
+  expect_true(any(grepl(state$session[3L], md, fixed = TRUE)))
+})
+
+## ── 9. the manifest columns the queue depends on ──────────────────────
+
+test_that("every manifest tag is unique within (cell, S)", {
+  skip_if_not(file.exists(MANIFEST))
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  ## The public column contract (inst/manifest/README.md).
+  expect_identical(names(man), c("cell", "class", "fold_kind", "methods", "tag",
+                                 "ij_mcse", "sig_figs", "S", "reps", "est_worker_h",
+                                 "role", "notes"))
+  expect_true(all(nzchar(man$tag)))
+  ## This is the purpose of the column: resume_dir_for() is
+  ## <root>/<cell>/S<S>[_<tag>] and the fold checkpoints inside are named
+  ## per (cell, rep, fold), so two rows of one (cell, S) without
+  ## distinct tags would overwrite each other's checkpoints.
+  expect_equal(anyDuplicated(man[c("cell", "S", "tag")]), 0L)
+  ## Tags are directory and session components.
+  expect_true(all(grepl("^[a-z0-9]{2,6}$", man$tag)))
+})
+
+test_that("the manifest marks 24 IJ rows, and pupil_sigma_group ref is not one", {
+  skip_if_not(file.exists(MANIFEST))
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  expect_true("ij_mcse" %in% names(man))
+  expect_type(man$ij_mcse, "logical")
+  expect_false(anyNA(man$ij_mcse))
+  expect_equal(sum(man$ij_mcse), 24L)
+  ## The column and the tag are two forms of one value.
+  expect_identical(man$ij_mcse, man$tag == "ij")
+  ## Every IJ row is `cvbridge` alone at S = 4000, which is what the
+  ## `--ij-mcse` config patch (`cvbridge$ij_mcse`) can act on.
+  ij <- man[man$ij_mcse, , drop = FALSE]
+  expect_true(all(ij$methods == "cvbridge"))
+  expect_true(all(ij$S == 4000L))
+  expect_true(all(ij$role == "method"))
+  expect_equal(anyDuplicated(ij$cell), 0L)
+
+  ## The pupil_sigma_group reference at S = 16000 is a normal batched
+  ## reference row, not an IJ row: the column says so, and nothing else
+  ## is read.
+  ref <- man[man$cell == "pupil_sigma_group" & man$tag == "ref" &
+               man$S == 16000, , drop = FALSE]
+  expect_identical(nrow(ref), 1L)
+  expect_false(ref$ij_mcse)
+  expect_false(Q$queue_row_ij_mcse(ref))
+  expect_false(Q$queue_row_all_folds(ref, "cvbridge_marg"))
+  ## And an IJ row is read as one through the column alone.
+  expect_true(Q$queue_row_ij_mcse(ij[1L, , drop = FALSE]))
+  expect_true(Q$queue_row_all_folds(ij[1L, , drop = FALSE], "cvbridge"))
+})
+
+test_that("a manifest without the ij_mcse column is refused, not guessed", {
+  skip_if_not(file.exists(MANIFEST))
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  old <- man[man$tag == "ij", setdiff(names(man), "ij_mcse"), drop = FALSE]
+  ## A FALSE without an error would launch 24 rows without `--ij-mcse`.
+  ## Each rep would then split into eight tasks, and `run_task()` would
+  ## refuse each one after the daemon pool started.
+  expect_error(Q$queue_row_ij_mcse(old[1L, , drop = FALSE]), "ij_mcse")
+  expect_error(Q$queue_row_ij_mcse(old[1L, , drop = FALSE]),
+               "shipped inst/manifest/sweeps.csv", fixed = TRUE)
+  expect_error(Q$queue_row_all_folds(old[1L, , drop = FALSE], "cvbridge"),
+               "ij_mcse")
+})
+
+test_that("the schedule passes --ij-mcse on exactly the IJ rows", {
+  skip_if_not(file.exists(MANIFEST))
+  s <- schedule_once()
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  man$row_k <- seq_len(nrow(man))
+  expect_identical(s$ij_mcse, man$ij_mcse[match(s$row_k, man$row_k)])
+  expect_equal(sum(s$ij_mcse), 24L)
+  ## An IJ row is an all_folds row: one task per rep, no --batch-size.
+  expect_true(all(s$all_folds[s$ij_mcse]))
+  expect_true(all(is.na(s$batch_arg[s$ij_mcse])))
+  expect_true(all(s$n_tasks[s$ij_mcse] == s$reps[s$ij_mcse]))
+
+  args <- Q$queue_parse_args(c("--queue", MANIFEST))
+  has_flag <- vapply(seq_len(nrow(s)), function(i)
+    "--ij-mcse" %in% Q$queue_launch_cmd(s[i, , drop = FALSE], 40L, args,
+                                        EXEC)$args, logical(1))
+  expect_identical(has_flag, s$ij_mcse)
+
+  ## The launch line of one IJ row, in full: the flag is there, the
+  ## batch flag is not, and the row still carries its manifest row
+  ## number and tag.
+  i <- which(s$ij_mcse)[1L]
+  a <- Q$queue_launch_cmd(s[i, , drop = FALSE], 40L, args, EXEC)$args
+  expect_true(all(c("--manifest-row", as.character(s$row_k[i]),
+                    "--ij-mcse", "--tag", "ij") %in% a))
+  expect_false("--batch-size" %in% a)
+})
+
+test_that("pupil_sigma_group ref is planned as a batched reference row", {
+  skip_if_not(file.exists(MANIFEST))
+  s <- schedule_once()
+  ref <- s[s$cell == "pupil_sigma_group" & s$tag == "ref" & s$S == 16000, ,
+           drop = FALSE]
+  expect_identical(nrow(ref), 1L)
+  ## An all_folds plan would make one task of every fold of the rep
+  ## (~9 h at S = 16000) instead of the sized batches below.
+  expect_false(ref$ij_mcse)
+  expect_false(ref$all_folds)
+  expect_false(is.na(ref$batch_arg))
+  expect_lt(ref$batch, ref$n_folds)
+  expect_equal(ref$n_tasks, ceiling(ref$n_folds / ref$batch) * ref$reps)
+  ## It is still a reference row at S = 16000, so the 24 h floor holds.
+  expect_equal(ref$time, "24:00:00")
+  ## Its IJ sibling is the row that runs one task per rep.
+  ij <- s[s$cell == "pupil_sigma_group" & s$tag == "ij", , drop = FALSE]
+  expect_true(ij$ij_mcse)
+  expect_equal(ij$n_tasks, ij$reps)
+})
+
+test_that("est_worker_h is finite and positive on every row", {
+  skip_if_not(file.exists(MANIFEST))
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  expect_true("est_worker_h" %in% names(man))
+  expect_true(all(is.finite(man$est_worker_h)))
+  expect_true(all(man$est_worker_h > 0))
+  ## The known shape of the cost: the ISC rows and the verbagg reference
+  ## dominate, and the whole queue is thousands of worker-hours.
+  expect_gt(sum(man$est_worker_h), 5000)
+  expect_equal(man$cell[which.max(man$est_worker_h)], "verbagg_group")
+})

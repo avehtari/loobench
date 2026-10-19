@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# run_queue_launch.sh --- detached tmux launcher for exec/run_queue.R on
+# Cluster, plus its status and stop modes.
+#
+# usage:
+#   run_queue_launch.sh [-- <run_queue.R args...>]
+#   run_queue_launch.sh status
+#   run_queue_launch.sh stop [--confirm]
+#
+# The queue is one R process that runs for a long time. It launches
+# run_sweep.R masters, waits for them and writes state.csv. It must
+# continue after the ssh connection closes, so it runs inside tmux and
+# never behind a bare `&` (a process behind a bare `&` stops when the
+# connection closes). If a closing connection kills the queue, its
+# masters become orphans and its state file is stale. The next start
+# then launches again rows that are already
+# running.
+#
+# One queue at a time: the session name is fixed (`lbqueue`) and the
+# launcher refuses when it exists. Two queues would read one state file
+# and double-submit every row.
+#
+# `stop` kills the queue only. It does not stop the running masters and
+# their SLURM daemons, for two reasons:
+#   * cancelling many daemons at once causes task failures through
+#     the squeue-lag race;
+#   * a master that keeps running keeps writing fold checkpoints, and a
+#     restarted queue adopts it (`tmux has-session` + the EXIT= line).
+# To stop one master use `make sweep-kill SESSION=<q...> CONFIRM=1`.
+
+set -u -o pipefail
+
+# The package tree: LOOBENCH_DIR, else the tree that holds this script,
+# so that a launch from a test tree runs in that tree.
+LOOBENCH_DIR="${LOOBENCH_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+MODULES="${LOOBENCH_MODULES:-cluster/2025.1-gcc scicomp-r-env fftw/3.3.10}"
+SESSION="${LOOBENCH_QUEUE_SESSION:-lbqueue}"
+STATE_DIR="${LOOBENCH_QUEUE_DIR:-refs_loobench/_queue}"
+SUMMARY="$LOOBENCH_DIR/$STATE_DIR/summary.md"
+STATE="$LOOBENCH_DIR/$STATE_DIR/state.csv"
+
+# The queue is the R process that runs the file. A shell whose command
+# line names the file is not the queue (a pattern that matches a wrapper
+# shell kills the wrapper). Only R writes `--file=`. The leading `[-]`
+# stops the getopt of pgrep from reading the pattern as an option (the
+# same reason as in run_sweep_launch.sh).
+QUEUE_PATTERN='[-]-file=[^ ]*run_queue[.]R'
+
+die() { echo "run_queue_launch.sh: $*" >&2; exit 2; }
+
+usage() { sed -n '3,9p' "$0"; exit 2; }
+
+queue_pids() {
+  local pid comm
+  for pid in $(pgrep -u "$USER" -f "$QUEUE_PATTERN" 2>/dev/null); do
+    [ "$pid" = "$$" ] && continue
+    comm=$(ps -o comm= -p "$pid" 2>/dev/null | tr -d ' ')
+    case "$comm" in
+      R|Rscript|exec) echo "$pid" ;;
+    esac
+  done
+}
+
+# The queue processes that use this state file. Two queues with two
+# state files (for example the default queue and a second queue with
+# session `lbqueue_ij`, `LOOBENCH_QUEUE_DIR=refs_loobench/_queue_ij`) can
+# run at the same time. Only a second queue on the same state file
+# double-submits.
+queue_pids_mine() {
+  local pid args
+  for pid in $(queue_pids); do
+    args=$(ps -o args= -p "$pid" 2>/dev/null)
+    case " $args " in
+      *" --state $STATE_DIR/state.csv "*|*" --state $STATE "*) echo "$pid" ;;
+    esac
+  done
+}
+
+latest_log() {
+  ls -1t "$LOOBENCH_DIR"/logs/queue_*.log 2>/dev/null | head -1
+}
+
+# ── status mode ───────────────────────────────────────────────────────
+status_mode() {
+  echo "== session =="
+  if tmux has-session -t "=$SESSION" 2>/dev/null; then
+    echo "  $SESSION (running)"
+  else
+    echo "  $SESSION (absent)"
+  fi
+  echo "  queue pid(s): $(queue_pids | tr '\n' ' ')"
+  echo
+  echo "== $SUMMARY =="
+  if [ -f "$SUMMARY" ]; then
+    cat "$SUMMARY"
+  else
+    echo "  (no summary yet; the first poll writes it)"
+  fi
+  echo
+  local log
+  log=$(latest_log)
+  if [ -n "${log:-}" ]; then
+    echo "== tail -20 $log =="
+    tail -20 "$log" | tr '\r' '\n' | tail -20
+  else
+    echo "== no logs/queue_*.log yet =="
+  fi
+  echo
+  echo "state : $STATE"
+  echo "more  : make runs-status   # the masters the queue started"
+}
+
+# ── stop mode ─────────────────────────────────────────────────────────
+stop_mode() {
+  local confirm=${1:-}
+  echo "== would stop the QUEUE only (masters and SLURM jobs are left alone) =="
+  if tmux has-session -t "=$SESSION" 2>/dev/null; then
+    echo "  tmux session : $SESSION (running)"
+  else
+    echo "  tmux session : $SESSION (absent)"
+  fi
+  local pids others
+  pids=$(queue_pids_mine | tr '\n' ' ')
+  others=$(queue_pids | tr '\n' ' ')
+  echo "  queue pid(s) : ${pids:-(none)}   (on $STATE_DIR/state.csv)"
+  [ -n "${others// /}" ] && echo "  all queue pids: $others   (only the ones above are stopped)"
+  echo "  masters      : $(pgrep -u "$USER" -f '[-]-file=[^ ]*run_sweep[.]R' 2>/dev/null | wc -l) run_sweep.R process(es), untouched"
+
+  if [ "$confirm" != "--confirm" ]; then
+    echo
+    echo "dry run. Re-run with --confirm to stop the queue:"
+    echo "  exec/run_queue_launch.sh stop --confirm"
+    return 0
+  fi
+
+  echo
+  echo "== stopping =="
+  # TERM, not KILL: the loop writes state.csv atomically and a clean
+  # exit leaves the file consistent. A restart loses no work in either case.
+  if [ -n "${pids// /}" ]; then
+    # shellcheck disable=SC2086
+    kill -TERM $pids && echo "sent TERM to $pids"
+    sleep 5
+  fi
+  tmux kill-session -t "=$SESSION" 2>/dev/null && echo "tmux session $SESSION killed"
+  echo "queue processes left: $(queue_pids | wc -l)"
+  echo "masters still running (by design): $(pgrep -u "$USER" -f '[-]-file=[^ ]*run_sweep[.]R' 2>/dev/null | wc -l)"
+  echo "restart with: exec/run_queue_launch.sh -- <same args>"
+}
+
+# ── argument handling ─────────────────────────────────────────────────
+case "${1:-}" in
+  status) status_mode; exit 0 ;;
+  stop)   shift; stop_mode "${1:-}"; exit $? ;;
+  -h|--help) usage ;;
+esac
+
+if [ $# -ge 1 ]; then
+  [ "$1" = "--" ] || die "queue arguments must follow '--'"
+  shift
+fi
+QUEUE_ARGS=("$@")
+
+command -v tmux >/dev/null 2>&1 || die "tmux is not on the PATH"
+[ -d "$LOOBENCH_DIR" ] || die "LOOBENCH_DIR does not exist: $LOOBENCH_DIR"
+[ -f "$LOOBENCH_DIR/exec/run_queue.R" ] \
+  || die "$LOOBENCH_DIR/exec/run_queue.R not found (run 'make deploy' first)"
+[ -f "$LOOBENCH_DIR/exec/run_sweep_launch.sh" ] \
+  || die "$LOOBENCH_DIR/exec/run_sweep_launch.sh not found (run 'make deploy' first)"
+
+# ── guard: one queue only ─────────────────────────────────────────────
+if tmux has-session -t "=$SESSION" 2>/dev/null; then
+  echo "run_queue_launch.sh: tmux session '$SESSION' already exists." >&2
+  echo "  attach : tmux attach -t $SESSION" >&2
+  echo "  status : exec/run_queue_launch.sh status" >&2
+  echo "  stop   : exec/run_queue_launch.sh stop --confirm" >&2
+  exit 3
+fi
+RUNNING=$(queue_pids_mine | tr '\n' ' ')
+if [ -n "${RUNNING// /}" ]; then
+  echo "run_queue_launch.sh: a run_queue.R process already uses $STATE_DIR/state.csv (pid $RUNNING)." >&2
+  echo "  Two queues on one state.csv double-submit every row." >&2
+  echo "  stop it first: exec/run_queue_launch.sh stop --confirm" >&2
+  exit 4
+fi
+OTHERS=$(queue_pids | tr '\n' ' ')
+if [ -n "${OTHERS// /}" ]; then
+  echo "note: other run_queue.R process(es) run on a different state file (pid $OTHERS); their worker caps add up."
+fi
+case " ${QUEUE_ARGS[*]} " in
+  *" --state "*)
+    case " ${QUEUE_ARGS[*]} " in
+      *" --state $STATE_DIR/state.csv "*) ;;
+      *) die "the --state argument must be $STATE_DIR/state.csv (LOOBENCH_QUEUE_DIR=$STATE_DIR); the guard compares that path" ;;
+    esac ;;
+esac
+
+# ── launch ────────────────────────────────────────────────────────────
+mkdir -p "$LOOBENCH_DIR/logs" "$LOOBENCH_DIR/$STATE_DIR"
+LOG="logs/queue_$(date +%Y%m%d_%H%M%S).log"
+
+# Populate MODULEPATH (a non-login shell skips /etc/profile) and load the
+# canonical module set before tmux, so a new tmux server inherits the
+# environment. The same preamble runs inside the session.
+# Without it `tmux new-session -d` from a single `ssh '...'` fails with
+# `command not found: Rscript`.
+set +u
+# shellcheck disable=SC1091
+source /etc/profile
+if type module >/dev/null 2>&1; then
+  module --ignore_cache load $MODULES
+  set -u
+elif [ "${LOOBENCH_SKIP_MODULES:-0}" = "1" ]; then
+  set -u
+  echo "note: LOOBENCH_SKIP_MODULES=1, no module environment loaded" >&2
+else
+  set -u
+  die "no 'module' command: this launcher runs on the Cluster login node.
+  From the local machine use: make queue-launch
+  For a plan without a cluster:  make queue-dry-run
+  To override on a site without modules: LOOBENCH_SKIP_MODULES=1"
+fi
+
+ARGS_Q=""
+[ ${#QUEUE_ARGS[@]} -gt 0 ] && ARGS_Q=$(printf ' %q' "${QUEUE_ARGS[@]}")
+LOG_Q=$(printf %q "$LOG")
+# A session of a running tmux server gets the environment of the server,
+# not of this shell. The launcher therefore passes the write guard
+# explicitly (lb_config(): directories that loobench must not write into).
+PROTECT_EXPORT=""
+if [ -n "${LOOBENCH_PROTECTED_ROOTS:-}" ]; then
+  PROTECT_EXPORT="export LOOBENCH_PROTECTED_ROOTS=$(printf %q "$LOOBENCH_PROTECTED_ROOTS"); "
+fi
+INNER="set -o pipefail; source /etc/profile; module --ignore_cache load $MODULES; \
+cd $(printf %q "$LOOBENCH_DIR") || exit 1; \
+${PROTECT_EXPORT}export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1; \
+echo \"== run_queue $SESSION on \$(hostname) \$(date)\" | tee -a $LOG_Q; \
+Rscript exec/run_queue.R$ARGS_Q 2>&1 | tee -a $LOG_Q; rc=\$?; \
+echo \"EXIT=\$rc\" | tee -a $LOG_Q"
+
+tmux new-session -d -s "$SESSION" bash -c "$INNER" || die "tmux new-session failed"
+sleep 1
+tmux has-session -t "=$SESSION" 2>/dev/null \
+  || die "the tmux session stopped at once; read $LOOBENCH_DIR/$LOG"
+
+echo "launched run_queue.R in tmux session '$SESSION'"
+echo "  args    : ${QUEUE_ARGS[*]:-(defaults)}"
+echo "  attach  : ssh login.cluster.example -t 'tmux attach -t $SESSION'"
+echo "  log     : $LOOBENCH_DIR/$LOG"
+echo "  state   : $STATE"
+echo "  summary : $SUMMARY"
+echo "  status  : make queue-status     # summary.md + log tail"
+echo "  masters : make runs-status      # what the queue started"
+echo "  stop    : make queue-stop CONFIRM=1   # stops the queue, not the masters"

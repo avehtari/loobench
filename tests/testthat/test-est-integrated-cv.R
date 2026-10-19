@@ -1,0 +1,151 @@
+## test-est-integrated-cv.R --- integrated brute force and integrated
+## MixIS (R/est_integrated_cv.R). No CmdStan: the memo is the documented
+## injection point, so the tests put the fold refit, the mixture fit and
+## the integrated matrices there and no fit or generated-quantities pass
+## runs.
+
+SAMP_INT <- list(chains = 4L, iter_sampling = 50L)   # S = 200
+
+## Put a value in the memo: `memo_get()` stores what `compute` returns.
+inject <- function(memo, key, value) invisible(memo_get(memo, key, function() value))
+
+int_matrix <- function(S, nf, seed) {
+  set.seed(seed)
+  matrix(stats::rnorm(S * nf, mean = -20, sd = 1.5), S, nf)
+}
+
+test_that("brute_int_<mode> is log mean exp of the fold's integrated column", {
+  spec <- resolve_model("sleep_group")
+  nf <- 18L
+  m <- int_matrix(200L, nf, 1)
+  memo <- memo_new()
+  inject(memo, "fold_refit_3", list(fit = "live", meta = list(rep_id = 1L)))
+  inject(memo, "int_gq_fold3_an", m)
+  out <- est_brute_int_an(adapter_for("brms"), spec, NULL, 3L,
+                                list(), 1L, SAMP_INT, memo)
+  expect_identical(names(out), method_columns("brute_int_an"))
+  expect_equal(out$elpd_brute_int_an,
+               matrixStats::logSumExp(m[, 3]) - log(200))
+  ## The same five statistics as plain brute force on the same vector.
+  st <- .lb_bf_vector_stats(m[, 3], 4L)
+  expect_equal(out$mcse_brute_int_an, st$mcse)
+  expect_equal(out$k_brute_int_an, st$k)
+  ## The truncGPD shape: the k of the audit flag rule (`AUDIT.md` §3.2).
+  expect_equal(out$k_truncgpd_brute_int_an, st$k_truncgpd)
+  expect_true(is.finite(out$k_truncgpd_brute_int_an))
+})
+
+test_that("brute_int refuses a mode the cell does not support", {
+  memo <- memo_new()
+  inject(memo, "fold_refit_1", list(fit = "live"))
+  expect_error(est_brute_int_la(adapter_for("brms"), "sleep_group", NULL,
+                                      1L, list(), 1L, SAMP_INT, memo))
+})
+
+test_that("brute_marg reads the fold's column of the marginal fold fit", {
+  spec <- resolve_model("pupil_group")
+  m <- int_matrix(200L, 20L, 2)
+  memo <- memo_new()
+  inject(memo, "marginal_fold5", list(fit = "live", log_lik_g = m))
+  out <- est_brute_marg(adapter_for("brms"), spec, NULL, 5L, list(),
+                               1L, SAMP_INT, memo)
+  expect_equal(out$elpd_brute_marg,
+               matrixStats::logSumExp(m[, 5]) - log(200))
+  expect_identical(names(out), method_columns("brute_marg"))
+  ## No bound: the physical pair has `y_max = Inf` and is the audit
+  ## predictor (negative, a downward Jensen bias); the hybrid pair is NA.
+  st <- .lb_bf_vector_stats(m[, 5], 4L)
+  expect_equal(out$bias_jensen_truncgpd_brute_marg, st$bias_truncgpd)
+  expect_lte(out$bias_jensen_truncgpd_brute_marg, 0)
+  expect_true(is.na(out$bias_jensen_truncgpd_brute_marg_hybrid))
+  expect_equal(out$k_truncgpd_brute_marg, st$k_truncgpd)
+  ## A fit made by cvbridge_marg or mlbridge_marg in the same task is
+  ## reused.
+  memo2 <- memo_new()
+  inject(memo2, "marginal_fit_fold5", list(fit = "live", log_lik_g = m))
+  out2 <- est_brute_marg(adapter_for("brms"), spec, NULL, 5L, list(),
+                                1L, SAMP_INT, memo2)
+  expect_identical(out2, out)
+})
+
+test_that("mixis_int_<mode> is the MixIS closed form on the integrated matrix", {
+  spec <- resolve_model("sleep_group")
+  nf <- 18L
+  m <- int_matrix(200L, nf, 3)
+  memo <- memo_new()
+  inject(memo, "mixture_fit", list(fit = "live", meta = list(rep_id = 1L)))
+  inject(memo, "int_gq_mix_an", m)
+  out <- est_mixis_int_an(adapter_for("brms"), spec, NULL, 4L, list(), 1L,
+                          SAMP_INT, memo)
+  expect_identical(names(out), method_columns("mixis_int_an"))
+  want <- .lb_mixis_terms(m, NULL)$elpd[4]
+  expect_equal(out$elpd_mixis_int_an, want)
+  ## The conditional `mixis` of the same rep has its own core and is not
+  ## overwritten by the integrated one.
+  expect_true(memo_has(memo, "mixis_core_int_an"))
+  expect_false(memo_has(memo, "mixis_core"))
+})
+
+test_that("mixis_bal_int_<mode> uses the balanced pilot alpha and the balanced fit", {
+  spec <- resolve_model("sleep_group")
+  nf <- 18L
+  m <- int_matrix(200L, nf, 4)
+  pilot <- seq(-30, -20, length.out = nf)
+  memo <- memo_new()
+  inject(memo, "psis_pilot_elpd", pilot)
+  inject(memo, "mixture_fit_bal", list(fit = "live", meta = list(rep_id = 1L)))
+  inject(memo, "int_gq_mix_bal_an", m)
+  out <- est_mixis_bal_int_an(adapter_for("brms"), spec, NULL, 2L, list(), 1L,
+                              SAMP_INT, memo)
+  la <- log(.lb_mixis_balanced_alpha(pilot))
+  expect_equal(out$elpd_mixis_bal_int_an, .lb_mixis_terms(m, la)$elpd[2])
+})
+
+test_that("a balanced fit made with another alpha stops the estimator", {
+  ## The weights must use the alpha of the Stan target that produced the
+  ## draws. `fit_mixture()` records it in `meta$alpha`.
+  spec <- resolve_model("sleep_group")
+  nf <- 18L
+  m <- int_matrix(200L, nf, 4)
+  pilot <- seq(-30, -20, length.out = nf)
+  a <- .lb_mixis_balanced_alpha(pilot)
+  run <- function(fit_alpha) {
+    memo <- memo_new()
+    inject(memo, "psis_pilot_elpd", pilot)
+    inject(memo, "mixture_fit_bal",
+           list(fit = "live", meta = list(rep_id = 1L, alpha = fit_alpha)))
+    inject(memo, "int_gq_mix_bal_an", m)
+    est_mixis_bal_int_an(adapter_for("brms"), spec, NULL, 2L, list(), 1L,
+                         SAMP_INT, memo)
+  }
+  expect_equal(run(a)$elpd_mixis_bal_int_an,
+               .lb_mixis_terms(m, log(a))$elpd[2])
+  expect_error(run(rev(a)), "another alpha")
+  expect_error(run(a[-1]), "another alpha")
+
+  ## A mismatch drops the cached fit, so that a retry refits it.
+  slot <- "mix_bal:sleep_group"
+  withr::defer(if (exists(slot, envir = .lb_rep_fit_cache, inherits = FALSE))
+                 rm(list = slot, envir = .lb_rep_fit_cache))
+  assign(slot, list(key = "1|x", value = "stale"), envir = .lb_rep_fit_cache)
+  expect_error(.lb_mixis_check_alpha(list(meta = list(alpha = rev(a))), a, spec,
+                                     1L, "est_test"), "another alpha")
+  expect_false(exists(slot, envir = .lb_rep_fit_cache, inherits = FALSE))
+  ## Without a recorded alpha the bundle is taken as it is.
+  expect_true(.lb_mixis_check_alpha(list(meta = list(rep_id = 1L)), a, spec,
+                                    1L, "est_test"))
+})
+
+test_that("the integrated ids resolve only on cells with the mode", {
+  expect_true("mixis_int_an" %in% resolve_methods("headline", resolve_model("sleep_group")))
+  expect_false("mixis_int_qu" %in% resolve_methods("headline", resolve_model("sleep_group")))
+  gb <- resolve_methods("headline", resolve_model("gcse_bb_group"))
+  expect_true(all(c("mixis_int_qu", "mixis_int_la", "brute_int_qu") %in% gb))
+  expect_false("mixis_int_an" %in% gb)
+  ## LOO cells: the integrated MixIS and brute-force ids are LOGO only;
+  ## the integrated PSIS ids run with the mode of the cell.
+  hl <- resolve_methods("headline", resolve_model("sleep"))
+  expect_false(any(grepl("^(mixis|mixis_bal|brute)_int_(an|qu|la)$|^brute_marg$", hl)))
+  expect_true(all(c("psis_int_an", "psis_mm_int_an") %in% hl))
+  expect_false(any(c("psis_int_qu", "psis_int_la") %in% hl))
+})

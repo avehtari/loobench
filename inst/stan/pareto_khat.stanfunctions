@@ -1,0 +1,230 @@
+// pareto_khat.stanfunctions
+//
+// Pareto-k (generalized Pareto shape) estimation inside Stan, matching
+// posterior::pareto_khat().  Use it in `generated quantities` when weights
+// computed in Stan need an importance-sampling diagnostic.  An example is
+// the inner IS correction of the embedded-Laplace marginal in the
+// `*_group_la_isc_gq_ext.stan` models.
+//
+// Implemented after the posterior R package:
+//   R/gpd.R            gpdfit()          -- Zhang & Stephens (2009) profile
+//                                           likelihood + weakly informative
+//                                           prior on k
+//   R/pareto_smooth.R  ps_tail()         -- tail selection and exceedances
+//                      ps_tail_length()  -- tail size from ndraws and r_eff
+//                      pareto_khat()     -- smooth_draws = FALSE, so the left
+//                                           and right tails are independent
+//
+// Usage:
+//   functions {
+//   #include pareto_khat.stanfunctions
+//   }
+// with the file's directory passed to cmdstanr's `include_paths`.
+//
+// Two differences from the R code; normal use does not reach either:
+//   1. grid points whose profile log-likelihood is not finite get zero
+//      weight, so that one NaN does not make the whole sum NaN (R uses
+//      NA propagation and a final is.na() check);
+//   2. failures return not_a_number() instead of NA/Inf.
+//
+// Cost: the profile likelihood is an M x n_tail double loop with
+// M = min_grid_pts + floor(sqrt(n_tail)), so ~50 x 60 = 3000 log1p
+// evaluations for a 400-draw sample. This is small relative to a Laplace
+// solve, but the total grows when a caller runs it per (draw, group).
+
+// Tail length from the number of draws and the relative efficiency.
+// posterior::ps_tail_length(); Appendix H of Vehtari et al. (2024).
+int ps_tail_length(data int ndraws, data real r_eff) {
+  if (ndraws * r_eff > 225) {
+    return to_int(floor(3 * sqrt(ndraws / r_eff)));
+  } else {
+    return to_int(floor(ndraws / 5.0));
+  }
+}
+
+// Fit the generalized Pareto distribution to `x_sorted`, which must be
+// sorted ascending and non-negative (the excesses over the tail cutoff;
+// a tail value equal to the cutoff gives 0, and log1p(-theta * 0) = 0).
+// The largest value must be positive: the callers return NaN for a
+// constant tail. Returns [k, sigma]; [NaN, NaN] if the sample is
+// unsuitable, including when at least a quarter of the values equal the
+// minimum (`xstar == x_sorted[1]`). posterior::gpdfit() with sort_x = FALSE.
+vector gpd_fit(vector x_sorted, data int min_grid_pts, data int wip) {
+  int N = num_elements(x_sorted);
+  real prior = 3.0;
+  int M = min_grid_pts + to_int(floor(sqrt(N)));
+  // first quartile of the sample
+  real xstar = x_sorted[to_int(floor(N / 4.0 + 0.5))];
+  vector[2] na = [not_a_number(), not_a_number()]';
+
+  // if the first quartile is not above the minimum, the sample is far from
+  // generalized Pareto and the fit is not attempted
+  if (!(xstar > x_sorted[1])) {
+    return na;
+  }
+
+  vector[M] theta;
+  vector[M] k_grid;
+  vector[M] l_theta;
+  for (j in 1 : M) {
+    theta[j] = 1.0 / x_sorted[N]
+               + (1 - sqrt(M * 1.0 / (j - 0.5))) / prior / xstar;
+    k_grid[j] = mean(log1p(-theta[j] * x_sorted));
+    real ratio = -theta[j] / k_grid[j];
+    // profile log-likelihood, N * (log(-theta / k) - k - 1)
+    l_theta[j] = ratio > 0 ? N * (log(ratio) - k_grid[j] - 1)
+                           : negative_infinity();
+  }
+  if (max(l_theta) == negative_infinity()) {
+    return na;
+  }
+
+  vector[M] w_theta = exp(l_theta - log_sum_exp(l_theta));
+  real theta_hat = dot_product(theta, w_theta);
+  real k_hat = mean(log1p(-theta_hat * x_sorted));
+  real sigma_hat = -k_hat / theta_hat;
+
+  // weakly informative Gaussian prior on k centered at 0.5, which stabilizes
+  // the estimate at small sample size (Vehtari et al., 2024)
+  if (wip) {
+    k_hat = (k_hat * N + 0.5 * 10) / (N + 10);
+  }
+  if (is_nan(k_hat)) {
+    return na;
+  }
+  return [k_hat, sigma_hat]';
+}
+
+// Fit the GPD to the upper tail of `x` and return [k, sigma].
+// posterior::ps_tail(tail = "right", smooth_draws = FALSE).
+vector gpd_fit_tail(vector x, data int ndraws_tail, data int min_grid_pts,
+                    data int wip) {
+  int S = num_elements(x);
+  vector[2] na = [not_a_number(), not_a_number()]';
+  if (ndraws_tail < 5 || ndraws_tail >= S) {
+    return na;
+  }
+  vector[S] s = sort_asc(x);
+  vector[ndraws_tail] x_tail = s[S - ndraws_tail + 1 : S];
+  // constant tail: nothing to fit
+  if (x_tail[ndraws_tail] <= x_tail[1]) {
+    return na;
+  }
+  // largest value not in the tail; tail values equal to it give zero
+  // excesses, which are in the support of the generalized Pareto
+  // distribution (posterior::ps_tail(), no offset at a tied cutoff)
+  real cutoff = s[S - ndraws_tail];
+  return gpd_fit(x_tail - cutoff, min_grid_pts, wip);
+}
+
+// Pareto-k of the upper tail of `x`.
+real pareto_khat_right(vector x, data int ndraws_tail,
+                       data int min_grid_pts) {
+  return gpd_fit_tail(x, ndraws_tail, min_grid_pts, 1)[1];
+}
+
+// Pareto-k of `x`, both tails, taking the larger of the two.
+// posterior::pareto_khat(tail = "both").
+real pareto_khat_both(vector x, data int ndraws_tail,
+                      data int min_grid_pts) {
+  int S = num_elements(x);
+  int n_tail = ndraws_tail;
+  // both tails must fit within the sample
+  if (n_tail > S %/% 2) {
+    n_tail = S %/% 2;
+  }
+  real k_right = gpd_fit_tail(x, n_tail, min_grid_pts, 1)[1];
+  real k_left = gpd_fit_tail(-x, n_tail, min_grid_pts, 1)[1];
+  if (is_nan(k_left) && is_nan(k_right)) {
+    return not_a_number();
+  }
+  if (is_nan(k_left)) {
+    return k_right;
+  }
+  if (is_nan(k_right)) {
+    return k_left;
+  }
+  return max([k_left, k_right]');
+}
+
+// Generalized Pareto quantile function, posterior::qgeneralized_pareto().
+real gpd_qf(real p, real mu, real sigma, real k) {
+  if (abs(k) < 1e-15) {
+    return mu - sigma * log1m(p);
+  }
+  return mu + sigma * expm1(-k * log1m(p)) / k;
+}
+
+// Pareto-smooth importance weights supplied on the log scale, as
+// posterior::pareto_smooth(are_log_weights = TRUE, tail = "right").  The
+// expected order statistics of the fitted generalized Pareto replace the
+// largest weights.  This bounds their influence and adds a small bias.
+// Smoothing also makes the reported Pareto-k the diagnostic of the
+// estimator in use.
+//
+// Returns a vector of length S + 1: the smoothed log weights followed by
+// Pareto-k.  If the fit fails, the weights stay unchanged and Pareto-k is
+// NaN.  `r_eff` is the relative efficiency of the draws (1 for the
+// independent or randomized-QMC draws generated inside GQ).
+vector pareto_smooth_log_weights(vector log_w, data real r_eff,
+                                 data int min_grid_pts) {
+  int S = num_elements(log_w);
+  int ndraws_tail = ps_tail_length(S, r_eff);
+  vector[S + 1] out;
+  out[1 : S] = log_w;
+  out[S + 1] = not_a_number();
+  if (ndraws_tail < 5 || ndraws_tail >= S) {
+    return out;
+  }
+  real lw_max = max(log_w);
+  vector[S] lw = log_w - lw_max;              // shift for safe exponentiation
+  array[S] int ord = sort_indices_asc(lw);
+  vector[S] s = lw[ord];
+  vector[ndraws_tail] lw_tail = s[S - ndraws_tail + 1 : S];
+  if (lw_tail[ndraws_tail] <= lw_tail[1]) {
+    return out;
+  }
+  // largest value not in the tail; no offset at a tied cutoff
+  real cutoff = s[S - ndraws_tail];
+  real max_tail = lw_tail[ndraws_tail];       // truncation point, log scale
+  vector[2] fit = gpd_fit(exp(lw_tail) - exp(cutoff), min_grid_pts, 1);
+  real k = fit[1];
+  real sigma = fit[2];
+  out[S + 1] = k;
+  if (is_nan(k) || is_inf(k) || is_nan(sigma) || !(sigma > 0)) {
+    return out;                               // no smoothing, weights as-is
+  }
+  vector[S] smoothed = lw;
+  for (i in 1 : ndraws_tail) {
+    real q = gpd_qf((i - 0.5) / ndraws_tail, exp(cutoff), sigma, k);
+    // truncate at the largest raw draw, as posterior does
+    smoothed[ord[S - ndraws_tail + i]] = fmin(log(q), max_tail);
+  }
+  out[1 : S] = smoothed + lw_max;
+  return out;
+}
+
+// Pareto-k of importance weights supplied on the log scale.
+// posterior::pareto_khat(are_log_weights = TRUE): the values are shifted by
+// their maximum before exponentiating, and only the right tail is diagnosed.
+// `r_eff` is the relative efficiency of the draws; use 1 for independent
+// draws, as produced by an RNG inside generated quantities.
+real pareto_khat_log_weights(vector log_w, data real r_eff,
+                             data int min_grid_pts) {
+  int S = num_elements(log_w);
+  int ndraws_tail = ps_tail_length(S, r_eff);
+  vector[2] na = [not_a_number(), not_a_number()]';
+  if (ndraws_tail < 5 || ndraws_tail >= S) {
+    return not_a_number();
+  }
+  // shift for safe exponentiation, exactly as posterior does
+  vector[S] s = sort_asc(log_w - max(log_w));
+  vector[ndraws_tail] lw_tail = s[S - ndraws_tail + 1 : S];
+  if (lw_tail[ndraws_tail] <= lw_tail[1]) {
+    return not_a_number();
+  }
+  // largest value not in the tail; no offset at a tied cutoff
+  real cutoff = s[S - ndraws_tail];
+  // exponentiate the tail and the cutoff, then fit on the exceedances
+  return gpd_fit(exp(lw_tail) - exp(cutoff), min_grid_pts, 1)[1];
+}

@@ -1,0 +1,9 @@
+^plan$
+^tools$
+^refs_loobench
+^.*\.Rproj$
+^\.Rproj\.user$
+^AGENTS\.md$
+^Makefile$
+^tests/fixtures$
+^validation$

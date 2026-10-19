@@ -1,0 +1,94 @@
+// t_proposal.stanfunctions
+//
+// Multivariate Student-t importance proposal for the embedded-Laplace IS
+// correction (Geyer 1992; Evans & Swartz 1995): replace q = N(mu*, Sigma*)
+// by t_nu(mu*, Sigma*), keeping the mode and the Hessian-based scale from
+// `laplace_latent_solve`.  The heavier tail bounds f/q.  This should
+// reduce the inner Pareto-k.  It also smooths the integrand that QMC
+// integrates; this program uses it for that reason.
+//
+// Draw:  theta = mu + L z sqrt(nu / w),  z ~ N(0, I_d),  w ~ chi^2_nu
+// so with y = L^-1 (theta - mu) = z sqrt(nu / w),
+//
+//   log q_t(theta) = lgamma((nu+d)/2) - lgamma(nu/2) - (d/2) log(nu pi)
+//                    - sum(log diag L) - ((nu+d)/2) log1p(||y||^2 / nu).
+//
+// For QMC the chi^2 draw must come from an inverse CDF, and Stan has no
+// gamma/chi-square quantile function, hence `chi_square_qf` below.
+
+// Quantile function of the chi-square distribution: safeguarded Newton on
+// the regularized incomplete gamma, always kept inside a bracket so it
+// falls back to bisection when a Newton step leaves the bracket.
+//
+// Plain Newton is not enough. In the far lower tail (u <= 1e-4 at nu = 4-7)
+// the density underflows, the Newton step becomes very large and the
+// iterate diverges: without the bracket, relative errors reach 1e23. The
+// start is Wilson-Hilferty in the bulk and the small-argument series
+// P(a, y) ~ y^a e^-y / (a Gamma(a)) in the lower tail.
+real chi_square_qf(real u_raw, real nu) {
+  real u = fmin(fmax(u_raw, 1e-300), 1 - 1e-16);
+  real a = nu / 2;
+  real x;
+  // closed forms, no iteration: chi^2_2 is Exponential(1/2) and chi^2_1 is
+  // the square of a standard normal. t_2 and t_1 (Cauchy) proposals
+  // therefore need no iteration, which matters under QMC where the quantile
+  // is on the critical path.
+  if (nu == 2) {
+    return -2 * log1m(u);
+  }
+  if (nu == 1) {
+    return square(inv_Phi(0.5 * (1 + u)));
+  }
+  if (u < 1e-3) {
+    // invert the small-argument series for P(a, y), y = x / 2
+    x = 2 * exp((log(u) + lgamma(a) + log(a)) / a);
+  } else {
+    real c = 2.0 / (9 * nu);
+    x = nu * pow(fmax(1 - c + inv_Phi(u) * sqrt(c), 1e-6), 3);
+  }
+  if (!(x > 0)) {
+    x = 1e-12;
+  }
+
+  // bracket the root: gamma_p(a, lo/2) <= u <= gamma_p(a, hi/2)
+  real lo = 0;
+  real hi = x;
+  int guard = 0;
+  while (gamma_p(a, hi / 2) < u && guard < 200) {
+    lo = hi;
+    hi *= 2;
+    guard += 1;
+  }
+  x = fmin(fmax(x, lo), hi);
+
+  for (it in 1 : 100) {
+    real p = gamma_p(a, x / 2);
+    if (p < u) {
+      lo = x;
+    } else {
+      hi = x;
+    }
+    real dens = exp(chi_square_lpdf(x | nu));
+    real x_new = dens > 0 ? x - (p - u) / dens : 0.5 * (lo + hi);
+    // reject any Newton step that leaves the bracket, then bisect
+    if (!(x_new > lo && x_new < hi)) {
+      x_new = 0.5 * (lo + hi);
+    }
+    if (abs(x_new - x) <= 1e-14 * fmax(1e-12, x)) {
+      x = x_new;
+      break;
+    }
+    x = x_new;
+  }
+  return x;
+}
+
+// log density of the multivariate t proposal at a point specified through
+// its generating pieces: `z` (the standard normal part), `w` (the chi^2
+// part) and `log_det_L` = sum(log diag L) of the scale-matrix Cholesky.
+real mvt_proposal_lpdf(vector z, real w, real nu, real log_det_L) {
+  int d = num_elements(z);
+  real r2 = dot_self(z) * nu / w;   // ||L^-1 (theta - mu)||^2
+  return lgamma((nu + d) / 2) - lgamma(nu / 2) - 0.5 * d * log(nu * pi())
+         - log_det_L - 0.5 * (nu + d) * log1p(r2 / nu);
+}

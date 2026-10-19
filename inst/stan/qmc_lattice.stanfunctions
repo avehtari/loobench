@@ -1,0 +1,163 @@
+// qmc_lattice.stanfunctions
+//
+// Randomly shifted rank-1 lattice points, mapped to standard normal draws,
+// for quasi-Monte Carlo importance sampling inside `generated quantities`.
+//
+//   u_i = frac(i * g / n + Delta),  i = 0 .. n-1,  Delta ~ U[0,1)^d
+//   z_i = inv_Phi(u_i)              (optionally after a tent transform)
+//
+// The shift (Cranley-Patterson randomization) makes the estimator unbiased
+// and keeps the point set a lattice, so the QMC accuracy is preserved. One
+// independent shift per call keeps errors independent across the cells the
+// caller loops over.
+//
+// The tent (baker) transform x -> 1 - |2x - 1| periodizes the integrand,
+// which is what a lattice rule uses; for smooth integrands it raises the
+// convergence rate towards O(n^-2). It is a transform, not a randomization.
+//
+// `gen` must be a generating vector constructed for this exact `n`; see
+// `cbc_lattice_gen()` below (CBC in the weighted unanchored Sobolev space).
+// For n = 2^m the components must be odd. n = 256, d = 5 gives
+// g = {1, 75, 95, 35, 113}.
+//
+// Sobol' nets are not an option here: Stan has no bitwise operators, so
+// neither the generation nor the digital-shift randomization can be done
+// in-model.
+
+// n x d matrix of randomly shifted lattice points in (0, 1).
+matrix rqmc_uniform(data int n, data array[] int gen, vector shift,
+                    data int tent) {
+  int d = num_elements(shift);
+  matrix[n, d] U;
+  for (i in 1 : n) {
+    for (j in 1 : d) {
+      // integer modular arithmetic keeps i * g_j / n exact
+      int m = ((i - 1) * gen[j]) % n;
+      real u = m * 1.0 / n + shift[j];
+      u -= floor(u);
+      if (tent) {
+        u = 1 - abs(2 * u - 1);
+      }
+      // keep strictly inside (0, 1) so inverse CDFs stay finite
+      U[i, j] = fmin(fmax(u, 1e-12), 1 - 1e-12);
+    }
+  }
+  return U;
+}
+
+// The same points mapped through the normal inverse CDF.
+matrix rqmc_std_normal(data int n, data array[] int gen, vector shift,
+                       data int tent) {
+  return inv_Phi(rqmc_uniform(n, gen, shift, tent));
+}
+
+// ── Construction-free median lattices ──────────────────────
+//
+// Goda and L'Ecuyer (2022): instead of a CBC vector tuned to one (n, d)
+// and one set of interaction weights, draw R generating vectors uniformly
+// at random and take the median of the R estimates.  Pan (2026) shows the
+// median keeps RMSE O(n^-alpha-1/2+eps) given R >= log2(n) replicates.
+//
+// The purpose here is portability, and the method does not improve
+// accuracy.  It removes the need for one generating vector per (n, d).  That need is the main obstacle to
+// QMC on gcse_bb (d = 2) and bangladesh (d = 3).  It has a cost: R
+// replicates cost R x n evaluations.  Owen (2026) states that at a fixed
+// budget nR, a large n and a small R give a smaller error, because the
+// rate in R is only the Monte Carlo rate.  The qmc_mode = 4 setting
+// measures whether the construction-free method stays useful at that cost.
+//
+// The generating vector is a real vector, not array[] int, so that an RNG
+// inside generated quantities can produce it: `to_int` takes a data-only
+// argument, and RNG output is not data.  The modular arithmetic stays
+// exact: (i-1) * g_j < n^2 <= 2^22 for the n used here, which is in the
+// range of exactly representable doubles.
+
+// ── In-model CBC construction ───────────────────────────────────────────
+//
+// Brute-force component-by-component (CBC) construction of the rank-1
+// generating vector: minimize the
+// shift-averaged worst-case error in the weighted unanchored Sobolev
+// space,
+//
+//   e^2(g) = -1 + (1/n) sum_i prod_j [1 + gamma^j B2({i g_j / n})],
+//   B2(x)  = x^2 - x + 1/6,
+//
+// candidates ascending odd (n = 2^m => coprime with n), strict < so the
+// search selects the first minimum.  Do not change either rule: a change gives another
+// vector, so another point set and other estimates.  gamma = 1 is the
+// setting that the sweeps use.  Cost O(d n^2 / 2): ~12k
+// flops at n = 64, ~50M (under 1 s) at n = 4096; runs once in transformed
+// data.  The FFT-fast CBC of Nuyens and Cools (2006) matters only for n
+// in the many thousands and is not used.
+array[] int cbc_lattice_gen(data int n, data int d, data real gamma_w) {
+  array[d] int g = rep_array(1, d);
+  vector[n] acc = rep_vector(1.0, n);
+  real gj = 1.0;
+  for (j in 1 : d) {
+    gj *= gamma_w;                       // gamma^j, as in the R script
+    int best = 1;
+    vector[n] best_term = acc;
+    if (j == 1) {
+      // Exact shortcut (no approximation): for the first component
+      // {i * a mod n} is a permutation of {i} for every coprime a.  Thus
+      // e^2 is identical for all candidates, and floating-point
+      // summation-order noise would select the result (for example
+      // g_1 = 3 at n = 256).  Fix g_1 = 1, the convention.
+      for (i in 1 : n) {
+        real u = (i - 1) * 1.0 / n;
+        best_term[i] = acc[i] * (1 + gj * (u * u - u + 1.0 / 6.0));
+      }
+    } else {
+      real best_e2 = positive_infinity();
+      for (ci in 1 : (n %/% 2)) {
+        int a = 2 * ci - 1;              // 1, 3, ..., n-1
+        vector[n] term;
+        for (i in 1 : n) {
+          int m = ((i - 1) * a) % n;     // exact integer arithmetic
+          real u = m * 1.0 / n;
+          term[i] = acc[i] * (1 + gj * (u * u - u + 1.0 / 6.0));
+        }
+        real val = -1 + mean(term);
+        if (val < best_e2) {
+          best_e2 = val;
+          best = a;
+          best_term = term;
+        }
+      }
+    }
+    g[j] = best;
+    acc = best_term;
+  }
+  return g;
+}
+
+// Random generating vector for n = 2^m: g_1 = 1, the rest odd (hence
+// coprime with n) and uniform on {1, 3, ..., n-1}.
+vector random_lattice_gen_rng(data int n, data int d) {
+  vector[d] g;
+  g[1] = 1;
+  for (j in 2 : d) {
+    // floor(U * n/2) in {0, ..., n/2 - 1}  ->  2k + 1 in {1, 3, ..., n-1}
+    g[j] = 2 * floor(uniform_rng(0, 1) * (n / 2.0)) + 1;
+  }
+  return g;
+}
+
+// rqmc_uniform for a real-valued generating vector.  Identical output to
+// rqmc_uniform when `gen` holds the same integers.
+matrix rqmc_uniform_rg(data int n, vector gen, vector shift, data int tent) {
+  int d = num_elements(shift);
+  matrix[n, d] U;
+  for (i in 1 : n) {
+    for (j in 1 : d) {
+      real m = fmod((i - 1) * gen[j], n * 1.0);
+      real u = m / n + shift[j];
+      u -= floor(u);
+      if (tent) {
+        u = 1 - abs(2 * u - 1);
+      }
+      U[i, j] = fmin(fmax(u, 1e-12), 1 - 1e-12);
+    }
+  }
+  return U;
+}

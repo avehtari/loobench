@@ -1,0 +1,34 @@
+Package: loobench
+Title: Benchmark of Cross-Validation Estimators for Bayesian LOO and LOGO
+Version: 0.0.0.9000
+Authors@R:
+    person("Aki", "Vehtari", , "Aki.Vehtari@aalto.fi", role = c("aut", "cre"))
+Description: Re-runs the cross-validation method comparison behind the
+    cv_diagnostics case study from a checked-in manifest: PSIS-LOO, moment
+    matching, mixture importance sampling, bridge sampling, brute-force
+    refits and integrated variants are scored against per-cell reference
+    estimators on a fixed set of model by data cells, for both
+    leave-one-out and leave-one-group-out folds.
+License: GPL (>= 3)
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+Imports:
+    brms,
+    cmdstanr,
+    jsonlite,
+    loo,
+    matrixStats,
+    mirai,
+    posterior
+Suggests:
+    devtools,
+    iwmm,
+    pkgload,
+    testthat (>= 3.0.0),
+    withr
+Remotes:
+    stan-dev/cmdstanr,
+    topipa/iwmm
+Config/testthat/edition: 3
+SystemRequirements: CmdStan
+Config/roxygen2/version: 8.0.0

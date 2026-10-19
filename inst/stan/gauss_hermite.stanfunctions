@@ -1,0 +1,98 @@
+/* ── Physicists Gauss-Hermite rule: nodes + closed-form log weights ──
+   Generic; no model-specific content.  Used by
+   `sleep_t_brms_integrate_loo_gh.stan`.
+
+   Do not compute the weights from eigenvectors.  The textbook
+   Golub-Welsch method takes w_k from the first component of the k-th
+   eigenvector of the Jacobi matrix.  For the outer nodes those
+   components are ~1e-40 and are rounding noise, so the rule loses
+   accuracy as n grows, without an error.  Measured by the moment test
+   sum_k w_k x_k^(2m) = Gamma(m+1/2), exact for m <= n-1:
+
+     n     eigenvector rel.err at m=n-1     this recurrence
+     40              2.8e-14                     4.3e-14
+     60              1.6e-02                     0.0e+00
+     80              4.2e-01                     1.7e-13
+    120              1.0e+00                     5.7e-14
+
+   In Stan the eigenvector weights make the log_lik error increase with
+   node count: 9.4e-04 nat at n=40, 13.6 at n=60, 41.5 at n=80 (nabiximols).
+   `sum(w) == sqrt(pi)` stays correct to 1e-15 at every n above.  The
+   outer weights are too small to change the sum, so this test cannot
+   detect the error.  The moment test at m = n-1 multiplies each weight
+   by x^(2(n-1)), so it detects wrong weights on the outer nodes.
+
+   The defect affects only rules that re-center their nodes (moment
+   matching, adaptive placement).  Re-centering moves a node with a
+   noise weight into the region that carries mass.  A fixed
+   prior-scaled rule puts those nodes where the integrand is
+   exp(-huge), so the error has no effect.  On pupil_sigma
+   at n = 64 / 256 / 2048, the measured |Δ| is 0.0.
+   ────────────────────────────────────────────────────────────────── */
+
+/* log |H_m(x)| for the physicists Hermite polynomial, by the recurrence
+   H_0 = 1, H_1 = 2x, H_{k+1} = 2x H_k - 2k H_{k-1}, carrying an explicit
+   log-scale so intermediates cannot overflow (H_119(10) ~ 1e180). */
+real log_hermite_abs(real x, int m) {
+  if (m == 0) {
+    return 0.0;
+  }
+  real hm1 = 1.0;
+  real h = 2 * x;
+  real ls = 0.0;
+  for (k in 1 : (m - 1)) {
+    real hn = 2 * x * h - 2 * k * hm1;
+    hm1 = h;
+    h = hn;
+    if (abs(h) > 1e100) {
+      h *= 1e-100;
+      hm1 *= 1e-100;
+      ls += 100 * log(10.0);
+    }
+  }
+  return ls + log(abs(h));
+}
+
+/* Physicists Gauss-Hermite rule of order n.  Nodes are the eigenvalues
+   of the symmetric Jacobi matrix (accurate at every n); LOG-weights come
+   from w_k = 2^(n-1) n! sqrt(pi) / (n^2 H_{n-1}(x_k)^2), in log space.
+   Pure data.  Returns [x | log w] as n x 2. */
+matrix gh_rule(int n) {
+  matrix[n, n] J = rep_matrix(0.0, n, n);
+  for (i in 1 : (n - 1)) {
+    real bsub = sqrt(i / 2.0);
+    J[i, i + 1] = bsub;
+    J[i + 1, i] = bsub;
+  }
+  matrix[n, 2] out;
+  out[ : , 1] = eigenvalues_sym(J);
+  real lc = (n - 1) * log(2.0) + lgamma(n + 1) + 0.5 * log(pi())
+            - 2 * log(n);
+  for (k in 1 : n) {
+    out[k, 2] = lc - 2 * log_hermite_abs(out[k, 1], n - 1);
+  }
+  return out;
+}
+
+/* Check, to run once in transformed data.  Checks the physicists
+   normalization and that the rule integrates x^(2(n-1)) exp(-x^2)
+   exactly.  Only the second test detects noise weights on the outer
+   nodes.  Returns 1 on success. */
+int gh_rule_ok(data vector gh_x, data vector gh_lw, data real tol) {
+  int n = num_elements(gh_x);
+  if (abs(log_sum_exp(gh_lw) - 0.5 * log(pi())) > 1e-10) {
+    reject("gh_rule: weights must log-sum-exp to 0.5*log(pi) ",
+           "(physicists convention)");
+  }
+  int m = n - 1;
+  vector[n] tm;
+  for (k in 1 : n) {
+    tm[k] = gh_lw[k] + 2 * m * log(abs(gh_x[k]));
+  }
+  real rel = abs(exp(log_sum_exp(tm) - lgamma(m + 0.5)) - 1);
+  if (rel > tol) {
+    reject("gh_rule: moment test failed at m = n-1, rel err ", rel,
+           " -- the weights are numerical noise, not a quadrature rule");
+  }
+  return 1;
+}

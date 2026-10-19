@@ -1,0 +1,518 @@
+# loobench
+
+Benchmark of cross-validation estimators for Bayesian leave-one-out
+(LOO) and leave-one-group-out (LOGO) cross-validation.
+
+## What loobench is
+
+`loobench` is an R package that compares estimators of the expected
+log predictive density (elpd) for LOO and LOGO cross-validation.  The
+estimators include PSIS-LOO, moment matching, mixture importance
+sampling, brute-force refits, bridge sampling and integrated variants.
+A cell is one model with one data set.  A rep is one independent
+replication of the whole cell, with new MCMC seeds for every fit.  For
+each cell, a sweep runs each estimator on many reps.  The audit
+compares each estimator with the reference estimator of the cell.  It
+writes one table with bias, SD, MCSE and diagnostic correctness per
+(cell, S, method).
+
+| registry          | file                   | content                                       |
+|-------------------|------------------------|-----------------------------------------------|
+| `MODEL_REGISTRY`  | `R/registry_models.R`  | 27 cells: 8 brms LOO, 12 brms LOGO, 7 Stan LOO |
+| `METHOD_REGISTRY` | `R/registry_methods.R` | 30 ids: 28 estimators, 1 composite, 1 derived |
+
+- The estimator families are `psis` (1 estimator), `mm` (1), `mixis`
+  (2), `bridge` (2), `brute` (2) and `integrated` (20).
+- The composite `cvbridge_mm` combines the columns of `cvbridge` and
+  `cvbridge_mmall` with a rule when loobench assembles the per-rep
+  file.
+- The derived audit row `brute_mmraw` is `brute_mm` without the
+  post-MM check.  The audit scores it from the columns that `brute_mm`
+  writes.  `run_sweep()` does not run it.
+- A method id has the form
+  `<estimator>[_<variant>][_<rescue>][_<integration>]`, for example
+  `psis_mm_int_an` or `cvbridge_marg` (`GLOSSARY.md`).  The cell gives
+  the fold kind.
+- 24 cells declare a reference method.  The three `verbagg_m*_group`
+  cells declare none, so the audit does not score them.
+- List the ids in R with `registry_ids()`, `method_ids("estimator")`,
+  `method_ids("composite")` and `method_ids("derived")`.
+- loobench reads a result file that uses the other ids of the id map
+  under the current ids (`method_id_map()`, `GLOSSARY.md` §6).
+
+## Documentation
+
+| document | content |
+|---|---|
+| `USER_GUIDE.md` | run loobench on your own model: files, cells file, check, sweep, audit |
+| `METHODS.md` | every estimator: definition, MCSE, diagnostics, composite rules |
+| `REFERENCES.md` | reference per cell, canonical S, reference accuracy and drift |
+| `AUDIT.md` | per-rep aggregation, `%flag` rules, verdict rules, `diag_OK` |
+| `GLOSSARY.md` | terms, per-fold column names, audit columns, settings |
+| `MODELS_METHODS_MATRIX.md` | which methods each cell supports and the audit scores |
+
+## Install
+
+`loobench` is an R package.  `DESCRIPTION` lists the dependencies:
+
+- Imports: `brms`, `cmdstanr`, `jsonlite`, `loo`, `matrixStats`,
+  `mirai`, `posterior`.
+- Suggests: `devtools`, `iwmm`, `testthat` (>= 3.0.0), `withr`.
+- Remotes: `stan-dev/cmdstanr` and `topipa/iwmm`.
+- System requirement: CmdStan.  Install it with
+  `cmdstanr::install_cmdstan()`.
+
+The bridge methods use the package's own code (the Meng-Wong
+iteration of `R/est_bridge.R` and the normal-proposal bridge of
+`R/bridge_normal.R`); they need no `bridgesampling`.
+
+The method `brute_mm` needs `iwmm` (`topipa/iwmm` on GitHub).  Keep a
+source checkout of it at `IWMM_DIR` (see "Settings").  The sweeps use iwmm commit `e53ea0f`:
+topipa/iwmm main `f005221` plus the two fixes of the split step in the
+pull requests topipa/iwmm#20 and topipa/iwmm#21.  Each
+`_sweep_manifest.json` records the commit of every checkout in
+`dev_deps`.  On a deployed copy, that commit comes from the stamp file
+`.lb_source_sha`, which `make deploy-deps` writes after a verified
+rsync.
+
+Work from a source checkout.  In R, start in the repository root and
+load the package with `devtools::load_all(".")`.  The scripts in
+`exec/` load it with `devtools::load_all(".", quiet = TRUE)` and then
+call `lb_load_dev_deps()`.  That function loads the source checkouts of
+`posterior` and `iwmm` from `POSTERIOR_DIR` and `IWMM_DIR`.  It skips
+a directory that does
+not exist and then uses the installed package.  Run all commands from
+the repository root.
+
+## Data sources
+
+The data files in `inst/extdata/` come from these sources.  The
+model-specific files are prepared versions of the original data.
+
+| files | source |
+|---|---|
+| `sleep_brms`, `sleep_t_brms` | `lme4::sleepstudy` (Belenky et al. 2003) |
+| `roaches_*`, `roachdata.csv`, `phase2a` | `rstanarm::roaches` (Gelman and Hill 2007) |
+| `verbagg_*` | `lme4::VerbAgg` |
+| `gcse_n_brms`, `gcse_bb_brms` | `mlmRev::Gcsemv` |
+| `bangladesh_brms` | `rethinking::bangladesh` |
+| `student_r2d2_brms` | UCI Student Performance (Cortez and Silva 2008), CC BY 4.0 |
+| `voice_brms` | UCI LSVT Voice Rehabilitation (Tsanas et al. 2014), CC BY 4.0 |
+| `pupil_brms`, `pupil_sigma_brms` | `bcogsci::df_pupil_complete` |
+| `nabiximols_brms` | Lintzeris et al. (2019) clinical trial, shared with permission |
+| `Mh_*`, `Mtbh_*`, `Mth_*`, `lsat_*`, `mcycle_gp-accel_gp` | posteriordb |
+| `exp3_fixed_data`, `phase3` | simulated (Paananen et al. 2021, experiment 3) |
+
+## Layout
+
+| path                    | content                                                        |
+|-------------------------|----------------------------------------------------------------|
+| `R/adapter*.R`          | one adapter per model class (`brms`, `stan`) and integrated fits |
+| `R/sweep.R`             | `run_sweep()` and `plan_sweep()`; body in `R/sweep_*.R`        |
+| `R/audit_build.R`       | `build_audit()`                                                |
+| `R/check_cell.R`        | `check_cell()`                                                 |
+| `R/registry_user.R`     | cells outside the package: `read_cells()`                      |
+| `R/fit.R`, `R/worker.R` | model fitting and the one worker, `run_task()`                 |
+| `R/est_*.R`             | the estimator modules, one per method family                   |
+| `R/registry_*.R`        | `MODEL_REGISTRY` and `METHOD_REGISTRY`                         |
+| `R/master.R`, `R/cluster.R` | task dispatch and the SLURM / local daemon setup           |
+| `R/audit.R`, `R/audit_report.R` | the audit table and the markdown report                |
+| `R/config.R`, `R/io.R`  | settings (`lb_config()`) and output paths                      |
+| `R/id_alias.R`          | the read-time id map (`GLOSSARY.md` §6)                        |
+| `exec/`                 | command-line scripts and their `.sbatch` wrappers              |
+| `inst/stan/`            | Stan programs and `.stanfunctions` include files               |
+| `inst/extdata/`         | cell data (`.rds`, `.csv`)                                     |
+| `inst/manifest/`        | asset and sweep tables, the id map tables, and their README    |
+| `Makefile`, `mk/*.mk`   | deploy, test, smoke-test, sweep and audit targets              |
+| `tests/testthat/`       | unit tests                                                     |
+
+`make help` lists every Makefile target with a one-line description.
+
+## Add a cell
+
+A cell is one `model_entry()` in `MODEL_REGISTRY`
+(`R/registry_models.R`).  `?model_entry` documents every field.
+
+1. Put the cell data in `inst/extdata/`.
+   - `class = "brms"`: an `.rds` list with `$data` (a data frame),
+     `$formula`, `$prior`, and `$family` or `$family_name`.  A family
+     in `brms_log_lik_fun()` (`R/adapter_brms.R`) uses the R
+     log-likelihood.  Any other brms family uses `log_lik` in the
+     generated quantities of a copy of the base program (USER_GUIDE.md
+     section 4).
+   - `class = "stan"`: an `.rds` Stan data list that contains a
+     `weights` vector of length `N`.
+2. Put the base Stan program in `inst/stan/`.  A fold sets the weight
+   of each held-out observation to 0, so the program must use a weights
+   vector in the likelihood.  The Stan cells declare
+   `vector<lower=0>[N] weights`, use
+   `target += dot_product(weights, log_lik_vec)` and return `log_lik`
+   in generated quantities.
+3. Add optional Stan programs in `programs`, named by role
+   (`METHOD_PROGRAM_ROLES`):
+   - `mixis`: the mixture program of the MixIS methods.  With it,
+     `adapter_opts$mixis_mode` defaults to `"separate_stan"`.
+   - `int`: the integrate-loo program (generated quantities only) of
+     the `*_int_<m>` methods.  A cell with it must declare
+     `integration`; a LOO cell declares one mode.
+   - `isc`: the ISC shell of `psis_int_la_isc`.
+   - `marg`: a fitted marginal model (`psis_marg` on a LOO cell;
+     `brute_marg`, `mlbridge_marg`, `cvbridge_marg` on a LOGO cell).
+
+   A method that needs a role runs only on a cell that declares it.
+4. Add the entry.  Example, an existing LOGO cell:
+
+   ```r
+   sleep_group = model_entry(
+     id = "sleep_group", class = "brms", fold_kind = "logo",
+     family = "gaussian", group_col = "Subject",
+     data = "extdata/sleep_brms.rds", stan = "stan/sleep_brms_w.stan",
+     integration = "an",
+     programs = list(mixis = "stan/sleep_group_wm.stan",
+                     int   = "stan/sleep_brms_integrate_loo.stan"),
+     resources = RESOURCES_DEFAULT,
+     reference = ref_entry("cvbridge_mm"),
+     notes = "sleep LOGO; 18 subjects = 18 folds."
+   ),
+   ```
+
+   - `fold_kind = "logo"` needs `group_col`.
+   - `reference = ref_entry(<method id>)` sets the reference method at
+     S = 16000.  Use `reference = NULL` when the cell has no reference.
+   - `methods_supported` is `"all"` or a vector of method ids.
+   - `resources` is a list with `mem`, `time` and `cpus`: the memory,
+     wall time and cores of one daemon, also for a local run.  Use one
+     of `RESOURCES_SMALL` (16G, 6 h, 2 cores), `RESOURCES_DEFAULT`
+     (16G, 12 h, 4 cores) and `RESOURCES_LARGE` (32G, 12 h, 4 cores),
+     or a list of your own.
+   - A renamed field or role name stops with a message that gives the
+     current name (`GLOSSARY.md` §6).
+   - `sampling` overrides `SAMPLING_DEFAULTS`; `adapter_opts` holds
+     the cell-specific options that the adapters read.
+5. Add a row for each new file to `inst/manifest/data_files.csv` and
+   `inst/manifest/stan_files.csv`.  `tests/testthat/test-registry.R`
+   checks that each registry file has a row.  The same test file
+   checks the cell counts per class and fold kind; update these counts.
+6. Run the registry tests, then the full suite:
+
+   ```sh
+   Rscript -e 'devtools::load_all(".", quiet = TRUE)
+     testthat::test_dir("tests/testthat", filter = "registry")'
+   make test
+   ```
+
+7. Check the cell (next subsection).
+8. Run a smoke test of the new cell (next section) before a full sweep.
+
+### Check a cell
+
+`check_cell()` checks a cell before its first sweep. The result prints
+one line for each check, with the fix for each failure:
+
+```r
+r <- check_cell("sleep_group")              # compiles and fits nothing
+r <- check_cell("sleep_group", fit = TRUE)  # also compiles and runs short fits
+r$ok; r$checks; r$methods
+```
+
+- With `fit = FALSE` (the default) it checks the registry entry, the
+  files, the data and the declarations of the Stan programs, and
+  returns the method table (which methods can run on the cell, and
+  why not).
+- With `fit = TRUE` it also compiles every program and runs short fits
+  (cmdstanr arguments `chains = 4`, `iter_warmup = 200`,
+  `iter_sampling = 50` by default, so S = 200 draws). It checks that:
+  - a zero weight removes exactly the fold's log-likelihood;
+  - the mixture program with `mixis = 0` has the target of the base
+    program;
+  - its `mixis = 1` term is `log_sum_exp(-log_lik)` over the folds;
+  - the balanced patch weights fold `j` with `alpha_j`;
+  - the integrate-loo program gives one finite value per fold.
+
+  Run it on a machine where Stan models compile in reasonable time.
+- From the command line, `exec/check_cell.R` calls the same function
+  (`--cell a,b`, `--cells-file F`, `--fit`, `--S N`; exit status 0 all
+  passed, 1 a check failed, 2 usage error), and
+  `exec/check_cell.sbatch` runs it as a Cluster job.
+
+A cell can also be outside the package, in a cells file: an R file
+that assigns a list of `model_entry()` results to `cells`. Read it in R
+with `my <- read_cells("cells.R")` and pass the entries as the cell
+argument, for example `check_cell(my$mymodel)`; the scripts take
+`--cells-file` (`run_sweep.R`, `build_audit.R`, `check_cell.R`). File
+paths in its entries are absolute or relative to the cells file. Such
+a cell needs no file in `inst/`, no registry edit, no manifest row and
+no test change; only the content rules of steps 1 to 3 apply.
+
+## Run a sweep
+
+`run_sweep()` runs a sweep from R.  It resolves cells and methods,
+dispatches the tasks to `mirai` daemons and assembles one per-rep file
+for each rep.  `plan_sweep()` takes the same arguments and shows what
+`run_sweep()` would run: cells, fold counts, methods, S, tasks and
+SLURM sizing.  It writes nothing and fits nothing.
+
+```r
+plan_sweep("sleep", methods = "headline")
+res <- run_sweep("sleep", methods = "headline", smoke = TRUE)  # smoke test
+res <- run_sweep("sleep", methods = "headline", workers = 4)
+res$status          # "complete", "partial" or "failed"
+as.data.frame(res)  # reps done and output directory per cell
+```
+
+- `cells` takes built-in ids, `model_entry()` objects, or the list
+  from `read_cells()`.
+- `methods` takes method ids, `"headline"` (every estimator that is
+  valid on the cell) or `"reference"` (the reference method of the
+  cell, at its reference S of 16000).
+- The sampler arguments are those of cmdstanr `$sample()`: `chains`
+  (default 4), `iter_warmup` (1000), `iter_sampling` (1000),
+  `adapt_delta`, `max_treedepth`, `sig_figs`, and other arguments
+  through `...` (for example `metric = "dense_e"`).  An argument that
+  you do not give keeps the value of the cell.  The draw count is
+  `S = chains * iter_sampling`.
+- The sweep manifest records the sampler settings.  A resume into a
+  directory that holds output of other sampler settings stops.  Give
+  each sampler setting its own `tag`.
+- `reps` defaults to 100.  Fewer reps need `allow_reduced_reps = TRUE`.
+- `smoke = TRUE` runs 1 rep at S = 400, only the first fold batch,
+  and checks the columns of the per-rep file.
+- `site = "local"` (the default) runs the daemons on this machine.
+  `workers` sets their number; the default is the task count, up to
+  150.  `site = "cluster"` (a built-in site file) submits SLURM daemons
+  (next subsection).  On another SLURM cluster, give a site entry:
+  `site = read_site("site.R")` (`USER_GUIDE.md` section 10.1).
+- `run_sweep()` returns when the dispatch ends.  It skips the reps that
+  are on disk, so the same call resumes a sweep.
+- The daemons load the package from the same source checkout as the
+  R session.
+- `?run_sweep` documents every argument.
+
+Run a smoke test (`smoke = TRUE`) before every full sweep.
+
+### From the command line
+
+`exec/run_sweep.R` calls the same planner and the same body.
+
+```sh
+Rscript exec/run_sweep.R --models <ids|all> --methods <ids|headline|reference> \
+  --S 4000 --reps 100 [--tag <suffix>] [--root refs_loobench] [--site cluster|local | --site-file F] \
+  [--workers N] [--time HH:MM:SS] [--mem 8G] [--cpus 4] [--job-name J] [--test] [--dry-run]
+```
+
+| `run_sweep()` argument         | `exec/run_sweep.R` flag                   |
+|--------------------------------|-------------------------------------------|
+| `cells`                        | `--models a,b`, `--cells-file F`          |
+| `chains * iter_sampling`       | `--S` (with the chains of the cell)       |
+| `smoke = TRUE`                 | `--test` (also gives `--site local`)      |
+| `dry_run = TRUE`               | `--dry-run`                               |
+| `allow_reduced_reps = TRUE`    | `--allow-reduced-reps`                    |
+| other arguments                | same name with `--`, `-` for `_`          |
+
+- `chains`, `iter_warmup`, `iter_sampling`, `adapt_delta`,
+  `max_treedepth` and `...` have no flag.
+- `--dry-run` prints the plan and writes the sweep manifest to a
+  temporary directory.
+- `Rscript exec/run_sweep.R --help` prints all flags.  Exit status: 0
+  complete, 1 failed, 2 partial (run the same command again to resume).
+
+```sh
+Rscript exec/run_sweep.R --models sleep --methods psis --test
+Rscript exec/run_sweep.R --models sleep --methods headline --site local --workers 4
+```
+
+### On a SLURM cluster
+
+A sweep runs on a cluster in one of two modes.
+
+1. Master on the login node, daemons as SLURM jobs (Cluster).  Give
+   `site = "cluster"` (`--site cluster`).  The R session is the master:
+   it submits the daemons and must keep running until the sweep ends.
+   Run it in a detached tmux session on the login node, for example
+   `Rscript -e 'devtools::load_all("."); run_sweep(...)'`.  The
+   compute nodes must reach the login node over TCP.  `make sweep`
+   starts this mode from the local machine (below).
+2. Master and daemons in one allocation.  The job runs the master with
+   local daemons (`--site local`), each with 4 cores.  Use this mode
+   where the cluster limits the number of jobs per user.
+   `sweep_job_script(site, sweep_args, workers, mem, time, file =)`
+   writes the job script from a site: it asks for `4 * workers + 1`
+   cores (one for the master) and runs `exec/run_sweep.R` with the
+   sweep flags (`USER_GUIDE.md` section 10).  Submit it with
+   `sbatch --parsable`.
+
+The Makefile targets work from the local machine.  They use these
+Makefile variables: `CLUSTER` (default `login.cluster.example`), `CLUSTER_DIR`
+(package root on the cluster, relative to `$HOME`), `REFS_ROOT`,
+`SCRATCH_BASE`, and `CMDSTAN` (an optional CmdStan path on the
+cluster).  `sweep-test` and `audit-table-cluster` submit through the
+script in `DEPLOY_SUBMIT`, which is not part of this package.
+
+| target                         | action                                                   |
+|--------------------------------|----------------------------------------------------------|
+| `make setup-remote`            | one time: put `$(REFS_ROOT)` on scratch, through a symlink |
+| `make deploy`                  | rsync the package to the cluster, then compare md5 sums  |
+| `make deploy-deps`             | rsync the `posterior` and `iwmm` checkouts |
+| `make sweep-test ARGS="..."`   | `run_sweep.R ARGS --test --site local` as one sbatch job |
+| `make sweep-test-log`          | print the log of the last `sweep-test`                   |
+| `make sweep ARGS="..."`        | deploy, then start the master in a tmux session          |
+| `make runs-status`             | table of the running sweeps                              |
+| `make sweep-kill SESSION=...`  | stop a master and its daemons (`CONFIRM=1` to act)       |
+| `make fetch-results`           | copy the per-rep files and sweep manifests back          |
+| `make prune-daemon-logs`       | list old daemon-log directories (`CONFIRM=1` deletes)    |
+
+Order of work:
+
+```sh
+make sweep-test ARGS="--models sleep --methods headline"
+make sweep-test-log
+make runs-status
+make sweep ARGS="--models sleep --methods headline --S 4000 --reps 100"
+```
+
+`make sweep` runs `exec/run_sweep_launch.sh <session> -- <args>` on
+the cluster.  The launcher starts the master in a detached tmux
+session, so the master continues when the SSH connection closes.  It
+refuses to start when another master runs on an overlapping cell.
+Stop a sweep with `make sweep-kill` or
+`exec/run_sweep_launch.sh kill <session> [<job-name>] --confirm`.
+
+In mode 1 each SLURM daemon writes its stdout and stderr to
+`logs/daemons/<job-name>/<jobid>.out` below the package root
+(`LOOBENCH_DAEMON_LOG_DIR`).  The master log gives one line for each
+failed task try, with the first 200 characters of the error.  The
+daemon log has the full output, for example the compiler messages of
+a failed Stan compile.  Find the job id of a task with `sacct`, or
+search the directory with `grep -l`.  The directories stay on `/home`,
+because `/scratch` has a file-count quota.  `make prune-daemon-logs`
+lists the directories older than 30 days; `CONFIRM=1` deletes them.
+In mode 2, and with `--site local`, the daemons write to the master's
+output instead, so the sbatch log holds both.
+
+### Output
+
+The results root is `REFS_ROOT` (default `refs_loobench`), or
+`--root`.  Each (cell, S, tag) has one sweep directory:
+
+```
+<root>/<cell>/S<S>[_<tag>]/_sweep_manifest.json
+<root>/<cell>/S<S>[_<tag>]/<cell>_rep<NNN>.rds
+```
+
+`_sweep_manifest.json` records the resolved arguments and the git
+SHA.  The sweep deletes the checkpoint directory of each rep when it
+assembles the per-rep file, unless you give `--keep-ckpts`.
+
+## Build the audit
+
+`build_audit()` builds the audit from R.  It calls `audit_table()` and
+`audit_report_md()`, and with `drift = TRUE` also `reference_drift()`.
+
+```r
+a <- build_audit(root = "refs_loobench", drift = TRUE)
+a                   # status, row count, files written
+tab <- as.data.frame(a)   # the audit table
+summary(a)          # scored and skipped cells
+```
+
+- `cells = NULL` (the default) scores every built-in cell that
+  declares a reference.  Give ids, `model_entry()` objects or the list
+  from `read_cells()` to score other cells.  A cell without a
+  reference is skipped.
+- `S` is the method draw count (default 4000); `ref_S` is the
+  reference draw count (default 16000).
+- `dry_run = TRUE` builds the table and writes it to a temporary
+  directory.
+- `?build_audit` documents every argument.
+
+`exec/build_audit.R` calls `build_audit()`.  Its flags have the
+argument names with `--` and `-` for `_`:
+
+```sh
+Rscript exec/build_audit.R [--root DIR] [--out DIR] [--cells a,b] [--cells-file F] \
+  [--methods a,b] [--S 4000] [--ref-S 16000] [--drift] [--md FILE] [--dry-run] [--quiet]
+```
+
+It writes these files to `out` (default: the root):
+
+| file                        | content                                             |
+|-----------------------------|-----------------------------------------------------|
+| `audit_table.rds`           | the audit table                                     |
+| `audit_report.md`           | the table as a markdown report, LOO and LOGO        |
+| `reference_drift_table.rds` | with `--drift`: reference SD at S = 4000 vs 16000   |
+
+Exit status: 0 when every requested cell has rows, 2 when the audit
+skips a cell, 1 when the table is empty.
+
+| target                     | action                                                      |
+|----------------------------|-------------------------------------------------------------|
+| `make audit-table`         | build the audit on this machine from `ROOT` into `OUT`      |
+| `make audit-table-cluster` | build the audit as one sbatch job, into `$(REFS_ROOT)/_audit` |
+| `make fetch-audit OUT=dir` | copy the three audit files from the cluster to `dir`        |
+| `make audit-table-show`    | print `$(OUT)/audit_report.md`                              |
+| `make audit-table-help`    | print the flags of `exec/build_audit.R`                     |
+
+The audit targets take `ROOT`, `OUT`, `S`, `CELLS_AUDIT`,
+`METHODS_AUDIT`, `MD`, `DRIFT=1` and `DRY=1`.  Use
+`audit-table-cluster` when the results are on the cluster: the build
+reads thousands of per-rep files.
+
+One row of `audit_table.rds` is one (cell, method) at one method S.
+It names the reference that the audit scored the row against (`ref`, as
+`<method id>@S<S>`, and `ref_S`).  It gives the bias, SD, standard
+error and RMSE of the cell-total elpd over the reps (`tot_bias`,
+`tot_sd`, `tot_se`, `tot_rmse`), and the mean MCSE (`tot_mcse`).  It
+also gives the percentage of flagged folds (`pct_flagged`), a
+`verdict` (`OK`, `high-sd`, `borderline`, `BAD`) and `diag_OK`.
+`diag_OK` tells whether the diagnostics flagged a bad estimate; `NO`
+means no flag and `abs(bias) >= 2`.  `?audit_table` and `?verdict`
+give the rules.
+
+## Use the audit downstream
+
+A downstream analysis or notebook reads `audit_table.rds`, and
+`reference_drift_table.rds` when it needs the drift, from one audit
+directory with `readRDS()`.  The table has a `provenance`
+attribute with the results root, the build time and the arguments.
+Copy the audit directory with `make fetch-audit OUT=<dir>`.
+
+## Tests
+
+```sh
+make test
+```
+
+`make test` loads the package with `devtools::load_all()` and runs
+`testthat::test_dir("tests/testthat", reporter = "summary")`.
+`make audit-table-test` runs only the audit tests.
+
+## Settings
+
+`lb_config()` (`R/config.R`) reads these environment variables:
+
+| variable             | default                           | use                          |
+|----------------------|-----------------------------------|------------------------------|
+| `REFS_ROOT`          | `refs_loobench`                   | the results root             |
+| `CLUSTER_DIR`         | `~/src/loobench`                 | package root on the cluster  |
+| `LOOBENCH_SITE`      | `local`                           | `local` or a built-in site   |
+| `LOOBENCH_SITE_FILE` | empty                             | a site file (`read_site()`) |
+| `POSTERIOR_DIR`      | `~/src/posterior`                | `posterior` source           |
+| `IWMM_DIR`           | `~/src/iwmm`                     | `iwmm` source                |
+| `LOOBENCH_PROTECTED_ROOTS` | empty                       | `:`-separated directories that loobench never writes into |
+| `LOOBENCH_DAEMON_LOG_DIR`  | `logs/daemons`              | SLURM daemon logs; `""` turns them off |
+
+`exec/run_sweep.R` takes the site from `--site` or `--site-file`
+(not both).  Without them it uses `LOOBENCH_SITE_FILE` or
+`LOOBENCH_SITE` (both set is an error), else `local`.  `--test` uses
+`local` unless you give a site flag.  A local sweep can have no chosen
+site: no site flag and no site variable (in R, no `site =`).  On a
+machine that looks like a cluster login node, such a sweep stops
+before it writes anything.  A machine looks like a login node when
+`sbatch` is on the PATH and the process is not inside a SLURM job.
+Give `--site local` (`site = "local"`) to run there on purpose.
+`exec/run_sweep_launch.sh` (the tmux launcher behind `make sweep`)
+always passes a site: the `--site` or `--site-file` in its arguments,
+else `LOOBENCH_SITE_FILE` as an absolute `--site-file`, else
+`LOOBENCH_SITE`, else `cluster`.  The daemons
+get the values of `lb_config()`, including `IWMM_DIR`, in their job
+environment.

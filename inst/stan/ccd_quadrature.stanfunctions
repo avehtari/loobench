@@ -1,0 +1,522 @@
+// ccd_quadrature.stanfunctions
+//
+// CCD (central composite design) integration rule, following GPstuff's
+// gp_ia.m (`int_method = 'CCD'`), i.e. the INLA scheme of Rue, Martino and
+// Chopin (2009) §6.5.
+//
+// The rule, in the standardized coordinate z (theta = mode + A z, A A' =
+// Sigma): one center point, 2^ii resolution-V factorial points at
+// f0 * (+-1, ..., +-1), and 2d star points at f0 * (+-sqrt(d)) e_i, so that
+// every non-center node lies on the sphere of radius f0*sqrt(d).  With
+// omega_0 = 1 - 1/f0^2 and omega_k = 1/(m f0^2) it integrates the standard
+// normal exactly in mass and in all second moments:
+//
+//   int h(z) N(z | 0, I) dz  ~=  sum_k omega_k h(z_k).
+//
+// Use in an IS-correction (ISC) generated quantities block.  The inner IS
+// estimator of the `*_group_la_isc_gq_ext.stan` models is
+//
+//   logw[s] = log f(theta_s) - log q(theta_s),  theta_s = mu_g + L_g z_s
+//   log_lik_g_isc = log_sum_exp(logw) - log(M_IS)
+//
+// The CCD version keeps `logw` untouched and changes only the point set and
+// the averaging:
+//
+//   matrix[np, M_1] Z = ccd_nodes(M_1, f0);        // np = ccd_n_points(M_1)
+//   vector[np] omega  = ccd_weights(M_1, f0);
+//   ...
+//   theta = mu_g + L_g * Z[k]';                    // same log q as before
+//   log_lik_g_isc = ccd_log_integral(logw, omega);
+//
+// Build Z and omega once in `transformed data`: they do not depend on the
+// draw or the group.  np = 27 for M_1 = 5 against M_IS = 400 or 1600.
+//
+// Note on the factor A.  gp_ia uses the eigen factor A = V sqrt(D) of
+// Sigma, which puts the star points on the principal axes.  The Cholesky
+// factor L_g is also valid (any A with A A' = Sigma gives the same rule
+// for a Gaussian integrand), but it orients the design differently.
+// The two rules therefore differ at the non-Gaussian order that the
+// correction targets.  `ccd_sqrt_cov_sym` gives gp_ia's choice; passing
+// L_g directly is faster.
+
+// ── Walsh indices (Sanchez and Sanchez 2005) ────────────────────────────
+// Column indices into the Sylvester Hadamard matrix giving a resolution-V
+// fractional factorial.  Verbatim from gp_ia.m.
+array[] int ccd_walsh_table() {
+  return {1, 2, 4, 8, 15, 16, 32, 51, 64, 85, 106, 128, 150, 171, 219, 237,
+          247, 256, 279, 297, 455, 512, 537, 557, 597, 643, 803, 863, 898,
+          1024, 1051, 1070, 1112, 1169, 1333, 1345, 1620, 1866, 2048,
+          2076, 2085, 2158, 2372, 2456, 2618, 2800, 2873, 3127, 3284,
+          3483, 3557, 3763, 4096, 4125, 4135, 4176, 4435, 4459, 4469,
+          4497, 4752, 5255, 5732, 5801, 5915, 6100, 6369, 6907, 7069,
+          8192, 8263, 8351, 8422, 8458, 8571, 8750, 8858, 9124, 9314,
+          9500, 10026, 10455, 10556, 11778, 11885, 11984, 13548, 14007,
+          14514, 14965, 15125, 15554, 16384, 16457, 16517, 16609,
+          16771, 16853, 17022, 17453, 17891, 18073, 18562, 18980,
+          19030, 19932, 20075, 20745, 21544, 22633, 23200, 24167,
+          25700, 26360, 26591, 26776, 28443, 28905, 29577, 32705};
+}
+
+// (-1)^popcount(a AND b): the closed form of gp_ia's Sylvester recursion
+// H0 = [H0 H0; H0 -H0], evaluated one entry at a time because Stan has no
+// bitwise operators and the full matrix is 2^ii x 2^ii.
+int ccd_walsh_sign(int a, int b) {
+  int x = a;
+  int y = b;
+  int parity = 0;
+  while (x > 0 && y > 0) {
+    if (x % 2 == 1 && y % 2 == 1) {
+      parity = 1 - parity;
+    }
+    x = x %/% 2;
+    y = y %/% 2;
+  }
+  return parity == 0 ? 1 : -1;
+}
+
+// Largest d for which the full 2^d factorial is the default: 531 design
+// points at d = 9.
+//
+// The full design is centrally symmetric and the resolution-V fraction is
+// not, so the full one gives exactly zero for every odd moment.  With the
+// fraction, resolution V permits a 5-letter word (at d = 5 the generator is
+// E = ABCD), and E[z1 z2 z3 z4 z5] comes out at +1.183 instead of 0.
+// This error prevents the cc5 weighting from being degree-5 exact.
+// Below d = 5 the two designs are the same: the Walsh columns are the
+// powers of two there, i.e. the full factorial.
+//
+// `design`: 0 = auto (full up to 9), 1 = force full, 2 = force fractional.
+int ccd_full_max() {
+  return 9;
+}
+
+int ccd_use_full(data int d, data int design) {
+  return design == 1 || (design == 0 && d <= ccd_full_max());
+}
+
+// Column index into the Sylvester matrix for factor j.  The full factorial
+// is the Walsh design at the powers of two: column 2^(j-1) picks out
+// bit j of the row index, so both designs share one code path.
+int ccd_column(data int j, data int full) {
+  if (full) {
+    int c = 1;
+    for (k in 2 : j) {
+      c *= 2;
+    }
+    return c;
+  }
+  return ccd_walsh_table()[j];
+}
+
+// Number of factorial runs: 2^d for the full design, 2^ii for the fraction.
+int ccd_n_factorial(data int d, data int design) {
+  array[15] int breaks = {1, 2, 3, 4, 6, 7, 9, 12, 18, 22, 30, 39, 53, 70, 93};
+  int ii = 0;
+  int n = 1;
+  if (d < 1 || d > 120) {
+    reject("ccd: dimension must be in 1..120, got ", d);
+  }
+  if (ccd_use_full(d, design)) {
+    ii = d;
+  } else {
+    for (k in 1 : 15) {
+      if (d >= breaks[k]) {
+        ii += 1;
+      }
+    }
+  }
+  for (k in 1 : ii) {
+    n *= 2;
+  }
+  return n;
+}
+
+// Total number of design points: center + factorial + star.
+int ccd_n_points(data int d, data int design) {
+  return 1 + ccd_n_factorial(d, design) + 2 * d;
+}
+
+// ── Design ──────────────────────────────────────────────────────────────
+
+// Unit design in gp_ia's row order: center, 2^ii factorial (+-1), 2d star
+// (+-sqrt(d) on one axis).  Every non-center row has squared norm d.
+matrix ccd_unit_design(data int d, data int design) {
+  int m_f = ccd_n_factorial(d, design);
+  int np = 1 + m_f + 2 * d;
+  int full = ccd_use_full(d, design);
+  matrix[np, d] P = rep_matrix(0.0, np, d);
+  for (i in 1 : m_f) {
+    for (j in 1 : d) {
+      P[1 + i, j] = ccd_walsh_sign(i - 1, ccd_column(j, full));
+    }
+  }
+  for (j in 1 : d) {
+    P[1 + m_f + 2 * j - 1, j] = sqrt(d * 1.0);
+    P[1 + m_f + 2 * j, j] = -sqrt(d * 1.0);
+  }
+  return P;
+}
+
+// The nodes actually used when `autoscale` is off: f0 * unit design.
+matrix ccd_nodes(data int d, data real f0, data int design) {
+  return f0 * ccd_unit_design(d, design);
+}
+
+// ── Product Gauss-Hermite, the better rule at small d ───────────────────
+//
+// A composite design avoids the G^d cost.  Below about d = 4 the G^d cost
+// is small, and a product rule is better than the composite design.  G^d
+// points are exact for every monomial of per-coordinate degree <= 2G - 1,
+// against the composite design's total degree 4 (fraction) or 5 (full).
+// Unlike the composite design, the product rule gains accuracy as G increases.
+//
+//   G^d:  d=1  d=2  d=3  d=4
+//   G=5     5   25  125  625
+//   G=7     7   49  343 2401
+
+int gh_n_points(data int d, data int G) {
+  int n = 1;
+  for (j in 1 : d) {
+    n *= G;
+  }
+  return n;
+}
+
+// G x 2 matrix of (node, weight) for the STANDARD NORMAL (probabilists'
+// scaling, weights sum to 1), by Golub-Welsch on the Jacobi matrix of the
+// probabilists' Hermite family: diagonal 0, off-diagonal sqrt(k).
+// Use it only for G <= 40. The weights come from eigenvector components,
+// which are rounding noise for the outer nodes at larger G: in the moment
+// test sum_k w_k x_k^(2(G-1)) the relative error is about 1e-14 up to
+// G = 40 and 1.6e-2 at G = 60. For larger G, use the recurrence of
+// `gauss_hermite.stanfunctions`.
+matrix gh_nodes_weights(data int G) {
+  matrix[G, 2] out;
+  matrix[G, G] J = rep_matrix(0.0, G, G);
+  if (G == 1) {
+    out[1, 1] = 0;
+    out[1, 2] = 1;
+    return out;
+  }
+  for (k in 1 : G - 1) {
+    J[k, k + 1] = sqrt(k * 1.0);
+    J[k + 1, k] = sqrt(k * 1.0);
+  }
+  vector[G] lam = eigenvalues_sym(J);
+  matrix[G, G] V = eigenvectors_sym(J);
+  for (k in 1 : G) {
+    out[k, 1] = lam[k];
+    out[k, 2] = square(V[1, k]);
+  }
+  return out;
+}
+
+// G^d x d matrix of product-rule nodes, first coordinate varying fastest.
+matrix gh_product_nodes(data int d, data int G) {
+  int np = gh_n_points(d, G);
+  matrix[G, 2] nw = gh_nodes_weights(G);
+  matrix[np, d] Z;
+  for (i in 1 : np) {
+    int rem = i - 1;
+    for (j in 1 : d) {
+      Z[i, j] = nw[rem % G + 1, 1];
+      rem = rem %/% G;
+    }
+  }
+  return Z;
+}
+
+vector gh_product_weights(data int d, data int G) {
+  int np = gh_n_points(d, G);
+  matrix[G, 2] nw = gh_nodes_weights(G);
+  vector[np] w;
+  for (i in 1 : np) {
+    int rem = i - 1;
+    real acc = 1;
+    for (j in 1 : d) {
+      acc *= nw[rem % G + 1, 2];
+      rem = rem %/% G;
+    }
+    w[i] = acc;
+  }
+  return w;
+}
+
+// ── Weights ─────────────────────────────────────────────────────────────
+
+// gp_ia's weights, renormalized to sum to one:
+//   omega_0 = 1 - 1/f0^2,  omega_k = 1/(m f0^2),  m = np - 1.
+// (gp_ia carries them as delta_k = omega_k / N(z_k | 0, I) with delta_0 = 1,
+// which is the same rule up to a constant that cancels in its normalized
+// P_TH but not in a normalizing constant.)
+vector ccd_weights(data int d, data real f0, data int design) {
+  int np = ccd_n_points(d, design);
+  vector[np] omega;
+  omega[1] = 1 - 1 / square(f0);
+  for (k in 2 : np) {
+    omega[k] = 1.0 / ((np - 1) * square(f0));
+  }
+  return omega;
+}
+
+// Generalization to nodes that do NOT share a radius (i.e. after
+// `autoscale`): omega_k ∝ 1/||z_k||^2, which preserves
+// sum_k omega_k ||z_k||^2 = d.  Identical to ccd_weights on an unscaled
+// design.  The center weight can go negative for a strongly stretched
+// design; ccd_log_integral handles that.
+vector ccd_weights_radius(matrix z) {
+  int np = rows(z);
+  int d = cols(z);
+  vector[np] omega;
+  real acc = 0;
+  for (k in 2 : np) {
+    omega[k] = (d * 1.0 / (np - 1)) / dot_self(z[k]');
+    acc += omega[k];
+  }
+  omega[1] = 1 - acc;
+  return omega;
+}
+
+// ── Extension, not in gp_ia.m: the degree-4-exact ("cc5") variant ───────
+// Same point set, radius sqrt(d + 2) and two weight classes, fixed by also
+// requiring E[z_i^4] = 3 and E[z_i^2 z_j^2] = 1 (the plain rule gets both
+// wrong because it forces one weight for all non-center points).  At d = 1
+// it is the 3-point Gauss-Hermite rule.
+real cc5_f0(data int d) {
+  return sqrt((d + 2.0) / d);
+}
+
+vector cc5_weights(data int d, data int design) {
+  int m_f = ccd_n_factorial(d, design);
+  int np = 1 + m_f + 2 * d;
+  vector[np] omega;
+  omega[1] = 2.0 / (d + 2);
+  for (k in 1 : m_f) {
+    omega[1 + k] = square(d * 1.0 / (d + 2)) / m_f;
+  }
+  for (k in 1 : 2 * d) {
+    omega[1 + m_f + k] = 1.0 / square(d + 2.0);
+  }
+  return omega;
+}
+
+// ── Autoscale (gp_ia's `autoscale = 'on'` and `'full'`) ─────────────────
+//
+// The target is probed at sqrt(2) standard deviations from the mode; a
+// Gaussian drops by exactly 1 log unit there, so t = sqrt(1/(l0 - lt)) is 1
+// for a Gaussian, > 1 in a flatter direction and < 1 in a sharper one.
+// Stan cannot take the caller's log-density as a closure here, so this is a
+// two-phase API: get the probe points, evaluate the target at them, then
+// apply the scalings.
+//
+//   matrix[2 * d, d] Zp = ccd_probe_axes(d);          // 'on'
+//   for (k in 1:2*d) lp[k] = log_target(mode + A * Zp[k]');
+//   vector[2 * d] t = ccd_scale_factors(lp, lp0);
+//   matrix[np, d] Z = ccd_apply_scale_axes(ccd_unit_design(d), t, f0);
+//
+// Cost: 2d extra target evaluations for 'on', np - 1 for 'full'.
+
+// Probe points for 'on', in gp_ia's order (axis 1 +, axis 1 -, axis 2 +, ...)
+matrix ccd_probe_axes(data int d) {
+  matrix[2 * d, d] P = rep_matrix(0.0, 2 * d, d);
+  for (i in 1 : d) {
+    P[2 * i - 1, i] = sqrt(2.0);
+    P[2 * i, i] = -sqrt(2.0);
+  }
+  return P;
+}
+
+// Probe points for 'full': the non-center design rows pulled to radius
+// sqrt(2).  Row k here is design row k + 1.
+matrix ccd_probe_full(matrix design) {
+  int d = cols(design);
+  return sqrt(2.0) / sqrt(d * 1.0) * design[2 : rows(design)];
+}
+
+// t = sqrt(1/(l0 - lt)), with gp_ia's fallback (t = 1 if the target did not
+// drop) and clamping to [0.1, 10].
+// The name must not end in `_lp`: Stan would then treat it as a
+// target-modifying function and cmdstanr's expose_functions() could not
+// wrap it (it fails on the injected `accumulator<double>` argument).
+vector ccd_scale_factors(vector lp_probe, real lp0) {
+  int n = num_elements(lp_probe);
+  vector[n] t;
+  for (k in 1 : n) {
+    real drop = lp0 - lp_probe[k];
+    real tk = drop > 0 ? sqrt(1 / drop) : 1;
+    if (is_nan(tk) || is_inf(tk)) {
+      tk = 1;
+    }
+    t[k] = fmin(fmax(tk, 0.1), 10.0);
+  }
+  return t;
+}
+
+// Coordinate i of each point is scaled by the t of the signed half-axis it
+// lies on.  This is a split-normal stretch of the design.
+matrix ccd_apply_scale_axes(matrix design, vector t_axes, real f0) {
+  int np = rows(design);
+  int d = cols(design);
+  matrix[np, d] Z = design;
+  for (k in 1 : np) {
+    for (i in 1 : d) {
+      if (design[k, i] > 0) {
+        Z[k, i] = f0 * t_axes[2 * i - 1] * design[k, i];
+      } else if (design[k, i] < 0) {
+        Z[k, i] = f0 * t_axes[2 * i] * design[k, i];
+      } else {
+        Z[k, i] = 0;
+      }
+    }
+  }
+  return Z;
+}
+
+// One scaling per design point ('full').  `t_points` has np - 1 entries.
+matrix ccd_apply_scale_full(matrix design, vector t_points, real f0) {
+  int np = rows(design);
+  matrix[np, cols(design)] Z = design;
+  Z[1] = rep_row_vector(0.0, cols(design));
+  for (k in 2 : np) {
+    Z[k] = f0 * t_points[k - 1] * design[k];
+  }
+  return Z;
+}
+
+// ── Split proposals: half-mass vs two-piece ─────────────────────────────
+//
+// Both take the SAME stretch factors from `ccd_scale_factors` and differ
+// only in how the two half-axes are joined.  `t` is interleaved:
+// t[2j-1] scales the positive half of coordinate j, t[2j] the negative.
+//
+// HALF-MASS (gp_ia's):
+//   z ~ N(0, I), u_j = t_j^{sign(z_j)} z_j.  Mass 1/2 each side, so the
+//   density jumps by t_neg/t_pos at the mode, and so does f/q.  Fast and
+//   accurate under Monte Carlo.  A lattice rule needs a smooth integrand,
+//   so the jump makes it less accurate.
+//   log q contribution: -sum_j log(s_j).
+//
+// TWO-PIECE (this block): the classical continuous split normal,
+//   f(x) = 2/(s_neg + s_pos) * phi(x / s_branch),
+//   mass s_j/(s_neg + s_pos) on side j.  Continuous at the mode, so f/q
+//   has a kink, not a jump.  It is drawn by inverse CDF from one
+//   uniform per coordinate, as a lattice rule requires.
+//   log q contribution: sum_j log(2 / (s_neg_j + s_pos_j)).
+//
+// Within an orthant both are Gaussian with scale diag(s), so both compose
+// with the Student-t scale mixture the same way the unsplit proposal does:
+// keep mvt_proposal_lpdf as-is and add the contribution above.  Both reduce
+// to the unsplit proposal exactly when s_neg = s_pos.
+// Measured (d = 5, n = 512, 20 cells):
+// median lattice gain 3.46x two-piece vs 2.88x half-mass, but the
+// two-piece under a normal proposal has a large outlier cell (max sd
+// 0.085 vs median 0.004); t(7) removes it for both.
+
+// The split matters only for a proposal density.  The CCD stretch
+// (ccd_apply_scale_axes) relocates quadrature NODES; no density enters the
+// ratio there, the weights come from the design, and the continuity
+// question does not arise.  Do not "fix" the CCD path to match this one.
+real two_piece_normal_qf(real u_raw, real s_neg, real s_pos) {
+  // callers may pass Phi(z), which underflows to 0 for z < -37
+  real u = fmin(fmax(u_raw, 1e-300), 1 - 1e-16);
+  real p_neg = s_neg / (s_neg + s_pos);
+  if (u < p_neg) {
+    return s_neg * inv_Phi(fmin(u / (2 * p_neg), 1 - 1e-16));
+  }
+  return s_pos * inv_Phi(fmax(1 - (1 - u) / (2 * (1 - p_neg)), 1e-16));
+}
+
+// n x d matrix of two-piece draws from an n x (>= d) uniform point set.
+matrix two_piece_normal_draws(matrix u, vector t) {
+  int n = rows(u);
+  int d = num_elements(t) %/% 2;
+  matrix[n, d] x;
+  for (j in 1 : d) {
+    for (i in 1 : n) {
+      x[i, j] = two_piece_normal_qf(u[i, j], t[2 * j], t[2 * j - 1]);
+    }
+  }
+  return x;
+}
+
+// sum_j log(2 / (s_neg_j + s_pos_j)): the two-piece contribution to log q,
+// replacing the half-mass split's -sum_j log(s_j).
+real two_piece_log_norm(vector t) {
+  int d = num_elements(t) %/% 2;
+  real acc = 0;
+  for (j in 1 : d) {
+    acc += log(2.0) - log(t[2 * j - 1] + t[2 * j]);
+  }
+  return acc;
+}
+
+// The branch scale applied to each drawn coordinate, so the caller can
+// recover z = x / s and reuse the unsplit log-density expressions.
+matrix two_piece_branch_scale(matrix x, vector t) {
+  int n = rows(x);
+  int d = cols(x);
+  matrix[n, d] s;
+  for (j in 1 : d) {
+    for (i in 1 : n) {
+      s[i, j] = x[i, j] < 0 ? t[2 * j] : t[2 * j - 1];
+    }
+  }
+  return s;
+}
+
+// ── Mapping and estimators ──────────────────────────────────────────────
+
+// gp_ia's factor A = V sqrt(D) from the eigendecomposition of Sigma, so
+// that theta = mode + A z.  Pass Sigma = multiply_lower_tri_self_transpose
+// (L_g) to reproduce gp_ia when only a Cholesky factor is available.
+matrix ccd_sqrt_cov_sym(matrix sigma) {
+  int d = rows(sigma);
+  vector[d] lambda = eigenvalues_sym(sigma);
+  matrix[d, d] V = eigenvectors_sym(sigma);
+  return V * diag_matrix(sqrt(fmax(lambda, rep_vector(0.0, d))));
+}
+
+// np x d matrix of design points in parameter space.
+matrix ccd_theta(matrix z, vector mode, matrix a) {
+  return rep_matrix(mode', rows(z)) + z * a';
+}
+
+// log N(z_k | 0, I) at each node.
+vector ccd_log_phi(matrix z) {
+  int np = rows(z);
+  int d = cols(z);
+  vector[np] lp;
+  for (k in 1 : np) {
+    lp[k] = -0.5 * dot_self(z[k]') - 0.5 * d * log(2 * pi());
+  }
+  return lp;
+}
+
+// log sum_k omega_k exp(logw_k), where logw_k = log f(theta_k) - log q(theta_k)
+// and q = N(mode, A A').  Direct replacement for the inner IS estimator
+// `log_sum_exp(logw) - log(M_IS)`.  Written on the natural scale rather than
+// as log_sum_exp(log(omega) + logw) so that negative weights (possible for
+// ccd_weights_radius on a stretched design) are handled.
+real ccd_log_integral(vector logw, vector omega) {
+  real mx = max(logw);
+  real s = dot_product(omega, exp(logw - mx));
+  if (s <= 0) {
+    reject("ccd_log_integral: non-positive quadrature sum ", s);
+  }
+  return mx + log(s);
+}
+
+// Same, when the caller has log f(theta_k) rather than the log ratio.
+real ccd_log_integral_target(vector log_target, matrix z, vector omega,
+                             real log_det_a) {
+  return ccd_log_integral(log_target - ccd_log_phi(z) + log_det_a, omega);
+}
+
+// gp_ia's normalized design-point weights P_TH, for posterior expectations
+// E[f] ~= sum_k P_TH_k f(theta_k).  Equivalent to gp_ia's
+// `p_th = exp(p_th - max) .* delta; P_TH = p_th / sum(p_th)`, without the
+// PSIS and pruning steps (which gp_ia reaches only at >= 200 points).
+vector ccd_p_th(vector logw, vector omega) {
+  vector[num_elements(logw)] p = omega .* exp(logw - max(logw));
+  return p / sum(p);
+}

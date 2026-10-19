@@ -1,0 +1,55 @@
+# R / package build
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+*.Rcheck/
+/src/*.o
+/src/*.so
+/src/*.dll
+/doc/
+/Meta/
+
+# CmdStan compiled executables (extensionless siblings of *.stan) and caches
+inst/stan/**/*
+!inst/stan/**/
+!inst/stan/**/*.stan
+!inst/stan/**/*.stanfunctions
+.isc_models/
+*.hpp
+
+# cell data ships with the package (overrides the global *.rds ignore)
+!inst/extdata/*.rds
+!inst/extdata/*.csv
+# the data of the example user project ships with the package
+!inst/examples/*/data/*.rds
+
+# stored expected values of the regression tests (small; must be tracked)
+!tests/testthat/_expected/*.rds
+
+# audit snapshots of the private validation layer (small, user 2026-10-04)
+!validation/audit/**/*.rds
+!validation/audit/*.rds
+
+# sweep outputs and fetched results
+/refs_loobench/
+/refs_loobench
+
+# large gate-1 fixtures (fetched via `make fetch-fixtures`)
+tests/fixtures/*.rds
+!tests/fixtures/README.md
+
+# local agent instructions
+/AGENTS.md
+/CLAUDE.md
+
+# testthat artifacts, cluster logs
+tests/testthat/_problems/
+tests/testthat/testthat-problems.rds
+/logs/
+
+# editor / OS
+*~
+\#*\#
+.#*
+.DS_Store

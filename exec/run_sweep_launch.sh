@@ -1,0 +1,343 @@
+#!/usr/bin/env bash
+# run_sweep_launch.sh --- detached tmux launcher for exec/run_sweep.R on
+# Cluster, and the matching safe kill.
+#
+# usage:
+#   run_sweep_launch.sh <session-name> -- <run_sweep.R args...>
+#   run_sweep_launch.sh kill <session-name> [<job-name>] [--confirm]
+#
+# Why tmux and never a bare `&`: the mirai master must continue after
+# the ssh connection closes. A master started with `&` stops when the
+# connection closes; its SLURM daemons become orphans and the per-rep
+# files are left half-written.
+#
+# Before it starts anything the launcher refuses when
+#   * a tmux session of the same name exists, or
+#   * a run_sweep.R master is already running on a cell that overlaps
+#     the requested `--models` (`~/bin/cluster_audit.sh check run_sweep`
+#     plus a per-cell comparison).
+# The second test stops a duplicate launch: two masters on one (cell, S)
+# cell double-submit daemons and race on the same checkpoint directory.
+#
+# The module preamble must be identical to the daemon preamble in
+# `R/cluster.R`. Without it a `tmux new-session -d` spawned from a single
+# `ssh '...'` fails at once with `command not found: Rscript`.
+
+set -u -o pipefail
+
+# The package tree: LOOBENCH_DIR, else the tree that holds this script,
+# so that a launch from a test tree runs in that tree.
+LOOBENCH_DIR="${LOOBENCH_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+CLUSTER_AUDIT="${CLUSTER_AUDIT:-$HOME/bin/cluster_audit.sh}"
+MODULES="${LOOBENCH_MODULES:-cluster/2025.1-gcc scicomp-r-env fftw/3.3.10}"
+
+# The master is the R process that runs the file. A shell whose command
+# line contains "run_sweep.R" is not the master (a pattern that matches
+# a wrapper kills the wrapper). Only R writes `--file=`, and
+# `master_pids` also requires the process to be R.
+#
+# The leading `[-]` is necessary. getopt reads a `pgrep -f` pattern that
+# starts with `--` as an option, and pgrep stops with an error. With
+# stderr redirected, the guard then finds no master and reports
+# nothing. A test with a fake master shows this behavior.
+MASTER_PATTERN='[-]-file=[^ ]*run_sweep[.]R'
+
+die() { echo "run_sweep_launch.sh: $*" >&2; exit 2; }
+
+usage() { sed -n '3,7p' "$0"; exit 2; }
+
+# PIDs of real run_sweep.R masters (R processes only, never this script).
+master_pids() {
+  local pid comm
+  for pid in $(pgrep -u "$USER" -f "$MASTER_PATTERN" 2>/dev/null); do
+    [ "$pid" = "$$" ] && continue
+    comm=$(ps -o comm= -p "$pid" 2>/dev/null | tr -d ' ')
+    case "$comm" in
+      R|Rscript|exec) echo "$pid" ;;
+    esac
+  done
+}
+
+# "<pid> <command line>" for each master.
+master_lines() {
+  local pid
+  for pid in $(master_pids); do
+    echo "$pid $(ps -o args= -p "$pid" 2>/dev/null)"
+  done
+}
+
+# Normalize a cell list: `+` is the sbatch --export separator, `,` the
+# shell one; run_sweep.R accepts both.
+norm_cells() { echo "${1//+/,}"; }
+
+# Value of `--models` in a command line ("" when absent).
+models_of() {
+  echo "$1" \
+    | grep -oE -- '--models[= ]+[^ ]+' \
+    | head -1 \
+    | sed -E 's/^--models[= ]+//'
+}
+
+# Does cell list $1 intersect cell list $2? "all" intersects everything.
+cells_overlap() {
+  local want=$1 have=$2 x
+  { [ -z "$want" ] || [ -z "$have" ]; } && return 1
+  { [ "$want" = "all" ] || [ "$have" = "all" ]; } && return 0
+  local IFS=','
+  for x in $want; do
+    case ",$have," in *",$x,"*) return 0 ;; esac
+  done
+  return 1
+}
+
+# ── kill mode ─────────────────────────────────────────────────────────
+# Prints what it would kill, and acts only with --confirm. Three steps in
+# this order: kill the master,
+# verify that it stopped, then cancel its daemons by job name in groups of
+# at most 20, with 30 s between groups. A bulk cancel races the 5-30 s
+# lag of squeue, and the master then cancels daemons that just started
+# work. This mode does not change the sweep directory.
+
+kill_mode() {
+  local session=${1:-} jobname=${2:-} confirm=${3:-}
+  [ -n "$session" ] || die "kill needs a session name"
+  [ -n "$jobname" ] && [ "$jobname" != "--confirm" ] || jobname="$session"
+  [ "${2:-}" = "--confirm" ] && confirm="--confirm"
+
+  local n_jobs
+  n_jobs=$(squeue -u "$USER" -n "$jobname" --noheader 2>/dev/null | wc -l)
+
+  echo "== would kill =="
+  echo "-- tmux session --"
+  if tmux has-session -t "=$session" 2>/dev/null; then
+    echo "  $session (running)"
+  else
+    echo "  $session (absent)"
+  fi
+  # Only the masters of this job name. The command line of each master
+  # has `--job-name <jobname>`. A kill of every run_sweep.R master would
+  # also stop the other sweeps of the queue.
+  local mine
+  mine=$(master_lines | grep -E -- "--job-name[= ]+$jobname( |$)" || true)
+  echo "-- run_sweep.R masters with --job-name $jobname --"
+  [ -n "$mine" ] && echo "$mine" | sed 's/^/  /'
+  [ -z "$mine" ] && echo "  (none)"
+  local others
+  others=$(master_lines | grep -vE -- "--job-name[= ]+$jobname( |$)" || true)
+  [ -n "$others" ] && echo "-- other masters (left alone) --" \
+    && echo "$others" | sed 's/^/  /'
+  echo "-- SLURM jobs named $jobname --"
+  echo "  $n_jobs job(s)"
+
+  if [ "$confirm" != "--confirm" ]; then
+    echo
+    echo "dry run. Re-run with --confirm to kill:"
+    echo "  exec/run_sweep_launch.sh kill $session $jobname --confirm"
+    return 0
+  fi
+
+  echo
+  echo "== killing =="
+  # `tmux kill-session`, never `pkill -f tmux`. The command line of the
+  # tmux server is the command that started it first, so a pattern kill
+  # can also kill every other session of this user.
+  tmux kill-session -t "=$session" 2>/dev/null && echo "tmux session $session killed"
+  local pids
+  pids=$(echo "$mine" | awk 'NF { print $1 }' | tr '\n' ' ')
+  if [ -n "${pids// /}" ]; then
+    # shellcheck disable=SC2086
+    kill -TERM $pids 2>/dev/null && echo "sent TERM to $pids"
+    sleep 5
+  fi
+  echo "masters of $jobname left: $(master_lines | grep -cE -- "--job-name[= ]+$jobname( |$)" || true)"
+  echo "masters in total       : $(master_pids | wc -l)"
+
+  local ids batch i
+  ids=$(squeue -u "$USER" -n "$jobname" --noheader -o '%i' 2>/dev/null | tr '\n' ' ')
+  if [ -z "${ids// /}" ]; then
+    echo "no SLURM jobs named $jobname"
+    return 0
+  fi
+  # shellcheck disable=SC2086
+  set -- $ids
+  while [ $# -gt 0 ]; do
+    batch=""; i=0
+    while [ $# -gt 0 ] && [ $i -lt 20 ]; do
+      batch="$batch $1"; shift; i=$((i + 1))
+    done
+    echo "scancel$batch"
+    # shellcheck disable=SC2086
+    scancel $batch || true
+    if [ $# -gt 0 ]; then echo "sleeping 30 s before the next batch"; sleep 30; fi
+  done
+  echo "remaining: $(squeue -u "$USER" -n "$jobname" --noheader 2>/dev/null | wc -l)"
+}
+
+# ── argument handling ─────────────────────────────────────────────────
+
+[ $# -ge 1 ] || usage
+if [ "$1" = "kill" ]; then
+  shift
+  kill_mode "${1:-}" "${2:-}" "${3:-}"
+  exit $?
+fi
+if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then usage; fi
+
+SESSION=$1; shift
+case "$SESSION" in
+  *[!A-Za-z0-9_.-]*) die "session name '$SESSION' has a character outside [A-Za-z0-9_.-]" ;;
+esac
+[ "${1:-}" = "--" ] || die "the session name must be followed by '--' and the run_sweep.R arguments"
+shift
+[ $# -ge 1 ] || die "no run_sweep.R arguments after '--'"
+SWEEP_ARGS=("$@")
+
+# ── site: always explicit ─────────────────────────────────────────────
+# run_sweep.R takes `LOOBENCH_SITE`, else `local`, when no --site is
+# given. A master in tmux on a login node with local daemons would run
+# the whole sweep on the login node. So the launcher passes a site: the
+# one in the arguments (`--site` or `--site-file`), else
+# `LOOBENCH_SITE_FILE` as `--site-file`, else `LOOBENCH_SITE`, else
+# `cluster`. Both variables set is an error. The site file goes on the
+# command line, because a tmux session can start with the environment
+# of the tmux server instead of this shell. A `--test` run gets no
+# site; on a login node run_sweep.R then stops (login-node guard,
+# R/sweep_cli.R). Run smoke tests as a job: `make sweep-test`.
+HAS_SITE=0
+for a in "${SWEEP_ARGS[@]}"; do
+  case "$a" in --site|--site=*|--site-file|--site-file=*|--test) HAS_SITE=1 ;; esac
+done
+if [ "$HAS_SITE" = "0" ]; then
+  if [ -n "${LOOBENCH_SITE_FILE:-}" ]; then
+    [ -z "${LOOBENCH_SITE:-}" ] \
+      || die "LOOBENCH_SITE and LOOBENCH_SITE_FILE are both set; unset one, or give --site or --site-file"
+    [ -f "$LOOBENCH_SITE_FILE" ] || die "LOOBENCH_SITE_FILE not found: $LOOBENCH_SITE_FILE"
+    # Absolute: the tmux session runs in LOOBENCH_DIR.
+    SITE_FILE_ABS="$(cd "$(dirname "$LOOBENCH_SITE_FILE")" && pwd)/$(basename "$LOOBENCH_SITE_FILE")"
+    SWEEP_ARGS+=(--site-file "$SITE_FILE_ABS")
+    echo "site: no --site in the arguments; added --site-file $SITE_FILE_ABS"
+  else
+    SWEEP_ARGS+=(--site "${LOOBENCH_SITE:-cluster}")
+    echo "site: no --site in the arguments; added --site ${LOOBENCH_SITE:-cluster}"
+  fi
+fi
+
+command -v tmux >/dev/null 2>&1 || die "tmux is not on the PATH"
+[ -d "$LOOBENCH_DIR" ] || die "LOOBENCH_DIR does not exist: $LOOBENCH_DIR"
+[ -f "$LOOBENCH_DIR/exec/run_sweep.R" ] \
+  || die "$LOOBENCH_DIR/exec/run_sweep.R not found (run 'make deploy' first)"
+
+# ── guard 1: a session of this name ────────────────────────────────────
+if tmux has-session -t "=$SESSION" 2>/dev/null; then
+  echo "run_sweep_launch.sh: tmux session '$SESSION' already exists." >&2
+  echo "  attach : tmux attach -t $SESSION" >&2
+  echo "  kill   : exec/run_sweep_launch.sh kill $SESSION <job-name> --confirm" >&2
+  exit 3
+fi
+
+# ── guard 2: another master on the same cells ─────────────────────────
+WANT_CELLS=$(norm_cells "$(models_of "${SWEEP_ARGS[*]}")")
+# The queue launches rows by --manifest-row K, not by --models. Read the
+# cell from the deployed manifest, so that the duplicate-master guard has
+# a cell to compare. Without it, the guard refuses every queue launch.
+if [ -z "$WANT_CELLS" ]; then
+  MROW=""
+  set -- ${SWEEP_ARGS[*]}
+  while [ $# -gt 0 ]; do
+    case "$1" in --manifest-row) MROW="$2"; shift 2 ;; *) shift ;; esac
+  done
+  if [ -n "$MROW" ] && [ -f inst/manifest/sweeps.csv ]; then
+    WANT_CELLS=$(awk -F',' -v k="$MROW" 'NR==k+1 {gsub(/"/,"",$1); print $1}' \
+                   inst/manifest/sweeps.csv)
+    WANT_CELLS=$(norm_cells "$WANT_CELLS")
+    [ -n "$WANT_CELLS" ] && echo "cells from manifest row $MROW: $WANT_CELLS"
+  fi
+fi
+[ -n "$WANT_CELLS" ] || die "the arguments carry neither --models nor --manifest-row"
+
+AUDIT_SAYS_BUSY=0
+if [ -x "$CLUSTER_AUDIT" ]; then
+  if "$CLUSTER_AUDIT" check run_sweep >/dev/null 2>&1; then
+    echo "audit: no run_sweep master running"
+  else
+    AUDIT_SAYS_BUSY=1
+    echo "audit: a run_sweep master is already running; comparing its cells"
+  fi
+else
+  echo "WARNING: $CLUSTER_AUDIT not found; install cluster_audit.sh in ~/bin on the cluster" >&2
+fi
+
+RUNNING=$(master_lines)
+if [ -n "$RUNNING" ]; then
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    have=$(norm_cells "$(models_of "$line")")
+    if cells_overlap "$WANT_CELLS" "$have"; then
+      echo "run_sweep_launch.sh: a master already runs cell(s) that overlap '$WANT_CELLS':" >&2
+      echo "  $line" >&2
+      echo "  make runs-status   # what is running where" >&2
+      exit 4
+    fi
+  done <<< "$RUNNING"
+  echo "note: other run_sweep masters are running, none on '$WANT_CELLS'"
+elif [ "$AUDIT_SAYS_BUSY" = "1" ]; then
+  echo "note: the audit flagged a master that this login node cannot see; check 'make runs-status'" >&2
+fi
+
+# ── launch ────────────────────────────────────────────────────────────
+mkdir -p "$LOOBENCH_DIR/logs"
+LOG="logs/sweep_${SESSION}.log"
+
+# Populate MODULEPATH (a non-login shell skips /etc/profile) and load the
+# canonical module set before tmux, so a new tmux server inherits the
+# environment. The same preamble runs inside the session, so an existing
+# server with another environment cannot break the sweep.
+# `set -u` is relaxed for the two lines: /etc/profile and the module
+# function read variables they do not always define.
+set +u
+# shellcheck disable=SC1091
+source /etc/profile
+if type module >/dev/null 2>&1; then
+  module --ignore_cache load $MODULES
+  set -u
+elif [ "${LOOBENCH_SKIP_MODULES:-0}" = "1" ]; then
+  set -u
+  echo "note: LOOBENCH_SKIP_MODULES=1, no module environment loaded" >&2
+else
+  set -u
+  # Without `module` this is not a Cluster login node, and a tmux session
+  # started here would run a real sweep on the local machine. Long jobs go
+  # to the cluster.
+  die "no 'module' command: this launcher runs on the Cluster login node.
+  From the local machine use: make sweep ARGS=\"...\"
+  To override on a site without modules: LOOBENCH_SKIP_MODULES=1"
+fi
+
+ARGS_Q=$(printf ' %q' "${SWEEP_ARGS[@]}")
+LOG_Q=$(printf %q "$LOG")
+# A session of a running tmux server gets the environment of the server,
+# not of this shell. The launcher therefore passes the write guard
+# explicitly (lb_config(): directories that loobench must not write into).
+PROTECT_EXPORT=""
+if [ -n "${LOOBENCH_PROTECTED_ROOTS:-}" ]; then
+  PROTECT_EXPORT="export LOOBENCH_PROTECTED_ROOTS=$(printf %q "$LOOBENCH_PROTECTED_ROOTS"); "
+fi
+INNER="set -o pipefail; source /etc/profile; module --ignore_cache load $MODULES; \
+cd $(printf %q "$LOOBENCH_DIR") || exit 1; \
+${PROTECT_EXPORT}export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1; \
+echo \"== run_sweep $SESSION on \$(hostname) \$(date)\" | tee -a $LOG_Q; \
+Rscript exec/run_sweep.R$ARGS_Q 2>&1 | tee -a $LOG_Q; rc=\$?; \
+echo \"EXIT=\$rc\" | tee -a $LOG_Q"
+
+tmux new-session -d -s "$SESSION" bash -c "$INNER" || die "tmux new-session failed"
+sleep 1
+tmux has-session -t "=$SESSION" 2>/dev/null \
+  || die "the tmux session stopped at once; read $LOOBENCH_DIR/$LOG"
+
+echo "launched run_sweep.R in tmux session '$SESSION'"
+echo "  args    : ${SWEEP_ARGS[*]}"
+echo "  attach  : ssh login.cluster.example -t 'tmux attach -t $SESSION'"
+echo "  log     : $LOOBENCH_DIR/$LOG"
+echo "  tail    : ssh login.cluster.example \"tail -5 $LOOBENCH_DIR/$LOG\" | tr '\\r' '\\n' | tail -5"
+echo "  status  : make runs-status"
+echo "  kill    : exec/run_sweep_launch.sh kill $SESSION <job-name> --confirm"

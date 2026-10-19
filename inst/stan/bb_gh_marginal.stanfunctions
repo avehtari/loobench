@@ -1,0 +1,79 @@
+/* bb_gh_marginal.stanfunctions: the beta-binomial varying-intercept
+   marginal by moment-matched Gauss-Hermite quadrature.
+
+     log L = log ∫ N(r | 0, sd_1) ∏_k BetaBinomial(y_k | t_k, mu_k(r) phi,
+                                                  (1 - mu_k(r)) phi) dr,
+     mu_k(r) = inv_logit(eta_k + Z_k r).
+
+   The nodes and LOG weights are the physicists' Gauss-Hermite rule
+   (`int f(x) exp(-x^2) dx`), passed in as data. Pass 1 places the nodes
+   on the prior, r_k = sqrt(2) sd_1 x_k. Each further pass moves them to
+   the quadrature's own weighted mean and sd (derivative-free moment
+   matching). This adapts the rule to the narrow likelihood peak and
+   keeps the prior-shaped tail. Two passes are enough; a third changes
+   nothing measurable.
+
+   A mode-centered rule is not used: this integrand is unimodal but not
+   log-concave, and its tails follow the prior, so a rule centered at the
+   mode with a Gaussian scale stops improving at about 5e-2 nat.
+
+   Accuracy with 80 nodes and 2 passes: |Δ log_lik| 5.2e-6, with 160
+   integrand evaluations. This is the worst case over the full data and
+   all 105 leave-one-group-out sets of nabiximols, against adaptive
+   quadrature converged to 1e-8. Do not choose the node count on the
+   full data alone: with 60 nodes the full data look accurate (7.6e-6), but one
+   leave-one-group-out set reaches 3.5e-4.
+
+   An empty subset returns 0, because ∫ N(r | 0, sd_1) dr = 1. This is
+   the leave-one-out denominator of a subject with one observation. */
+real bb_gh_logmarg(vector eta, vector Zv, array[] int y, array[] int t,
+                   real sd_1, real phi, data vector gh_x,
+                   data vector gh_lw, data int n_pass) {
+  int K = num_elements(y);
+  if (K == 0) {
+    return 0.0;
+  }
+  int n = num_elements(gh_x);
+  real sqrt2 = sqrt(2.0);
+  real m = 0.0;
+  real s = sd_1;
+  real val = negative_infinity();
+  vector[n] lt;
+  vector[n] rk;
+  real log_sd1 = log(sd_1);
+  real half_log_2pi = 0.5 * log(2 * pi());
+  real inv_sd1 = inv(sd_1);
+  for (p in 1 : n_pass) {
+    rk = m + sqrt2 * s * gh_x;
+    real log_jac = log(sqrt2 * s);
+    for (k in 1 : n) {
+      real r = rk[k];
+      /* Scalar accumulation over the few observations of one group.
+         A vectorized beta_binomial_lpmf allocates three K-vectors per
+         node and is 1.6x slower for K <= 3. */
+      real acc = 0;
+      for (o in 1 : K) {
+        /* Keep mu strictly inside (0, 1): beta_binomial_lpmf rejects a
+           zero shape, and inv_logit saturates at |eta| > ~36. */
+        real mu = fmin(fmax(inv_logit(eta[o] + Zv[o] * r), 1e-12),
+                       1 - 1e-12);
+        acc += beta_binomial_lpmf(y[o] | t[o], mu * phi, (1 - mu) * phi);
+      }
+      lt[k] = gh_lw[k] + square(gh_x[k]) + log_jac
+              - 0.5 * square(r * inv_sd1) - log_sd1 - half_log_2pi
+              + acc;
+    }
+    val = log_sum_exp(lt);
+    if (p < n_pass) {
+      vector[n] wts = exp(lt - val);
+      real mn = dot_product(wts, rk);
+      real vn = dot_product(wts, square(rk - mn));
+      if (is_nan(mn) || is_inf(mn) || is_nan(vn) || vn <= 0) {
+        break;
+      }
+      m = mn;
+      s = sqrt(vn);
+    }
+  }
+  return val;
+}
