@@ -95,7 +95,7 @@ test_that("the proposal floors the eigenvalues of a singular covariance", {
 test_that("a non-finite log marginal likelihood is retried with the next proposal seed", {
   seeds <- integer(0)
   local_mocked_bindings(.lb_normal_bridge_logml = function(bundle, ad, n_chains,
-                                                           seed, cfg = list()) {
+                                                           seed, cfg = list(), ...) {
     seeds <<- c(seeds, seed)
     if (length(seeds) == 1L) list(logml = NA_real_, mcse_logml = NA_real_,
                                   error = "not converged")
@@ -114,7 +114,7 @@ test_that("each fold bridges the full fit with its own proposal seed", {
   ## the cell total; per-fold seeds make those errors independent.
   calls <- list()
   local_mocked_bindings(.lb_normal_bridge_logml = function(bundle, ad, n_chains,
-                                                           seed, cfg = list()) {
+                                                           seed, cfg = list(), ...) {
     calls[[length(calls) + 1L]] <<- list(which = bundle$which, seed = seed)
     list(logml = if (identical(bundle$which, "full")) -100 else -110,
          mcse_logml = 0.01, error = NA_character_)
@@ -145,4 +145,127 @@ test_that("each fold bridges the full fit with its own proposal seed", {
   memo_purge_fold(memo, 2L)
   expect_false(memo_has(memo, "marginal_logml_full_fold2"))
   expect_false(memo_has(memo, "marginal_logml_fold2"))
+})
+
+# ── The hybrid (score-matching) proposal ───────────────────────────────
+
+## A Gaussian target N(mu, sig) with its scores -P (x - mu).
+bn_gauss <- function(p, rho = 0.5) {
+  sig <- rho^abs(outer(seq_len(p), seq_len(p), "-"))
+  list(mu = seq_len(p) / p, sig = sig, prec = solve(sig))
+}
+bn_draws <- function(g, n, seed) {
+  set.seed(seed)
+  sweep(matrix(stats::rnorm(n * nrow(g$sig)), n) %*% chol(g$sig), 2L, g$mu, "+")
+}
+bn_scores <- function(g, x) -sweep(x, 2L, g$mu) %*% g$prec
+## KL(N(0, a) || N(0, b)): how far a covariance estimate is from the truth.
+bn_kl <- function(a, b) {
+  m <- solve(b, a)
+  0.5 * (sum(diag(m)) - nrow(a) - as.numeric(determinant(m)$modulus))
+}
+
+test_that("the matrix geometric mean has its defining properties", {
+  a <- diag(c(4, 1, 9))
+  b <- diag(c(1, 16, 1))
+  expect_equal(.lb_geometric_mean_psd(a, b), diag(c(2, 4, 3)), tolerance = 1e-10)
+  g <- bn_gauss(4)
+  expect_equal(.lb_geometric_mean_psd(g$sig, g$sig), g$sig, tolerance = 1e-10)
+  s2 <- 2 * g$sig + diag(4)
+  ab <- .lb_geometric_mean_psd(g$sig, s2)
+  expect_equal(ab, .lb_geometric_mean_psd(s2, g$sig), tolerance = 1e-8)
+  expect_equal(ab, t(ab), tolerance = 1e-12)
+  ## A # B is the solution X of X A^(-1) X = B.
+  expect_equal(ab %*% solve(g$sig) %*% ab, s2, tolerance = 1e-8)
+})
+
+test_that("the score-matching covariance estimates the covariance", {
+  g <- bn_gauss(5)
+  x <- bn_draws(g, 20000L, 1L)
+  sc <- .lb_score_covariance(bn_scores(g, x))
+  expect_identical(sc$n_used, 20000L)
+  expect_lt(max(abs(sc$sigma - g$sig)), 0.05)
+  ## Too few finite rows: no estimate.
+  gr <- bn_scores(g, x[1:5, ])
+  expect_null(.lb_score_covariance(gr))
+  gr <- bn_scores(g, x[1:50, ])
+  gr[1:46, 1] <- NA
+  expect_null(.lb_score_covariance(gr))
+})
+
+test_that("the hybrid covariance is closer to the truth with few draws", {
+  ## p = 20 parameters, 40 proposal-fit draws: the regime the hybrid
+  ## proposal is for.
+  g <- bn_gauss(20)
+  kl <- t(vapply(1:20, function(s) {
+    x <- bn_draws(g, 40L, 100L + s)
+    smp <- .lb_normal_proposal(x, 1L, 10L)
+    hyb <- .lb_normal_proposal(x, 1L, 10L, grads = bn_scores(g, x),
+                               proposal_fit = "hybrid")
+    expect_identical(hyb$combiner, "geometric")
+    expect_identical(hyb$n_gradients_used, 40L)
+    c(bn_kl(smp$sigma, g$sig), bn_kl(hyb$sigma, g$sig))
+  }, numeric(2)))
+  expect_lt(mean(kl[, 2]), 0.5 * mean(kl[, 1]))
+})
+
+test_that("the hybrid bridge recovers the log marginal likelihood, and falls back without gradients", {
+  tg <- bn_target(21L)
+  mu <- c(0.5, -1, 2)
+  prec <- solve(matrix(c(1.0, 0.3, 0.1, 0.3, 0.8, 0.2, 0.1, 0.2, 1.4), 3L, 3L))
+  ad <- adapter_base(list(
+    unconstrain = function(bundle, draws = NULL) bundle$u,
+    log_density = function(bundle, upars) tg$lp(upars),
+    grad_log_density = function(bundle, upars)
+      -sweep(as.matrix(upars), 2L, mu) %*% prec))
+  out <- .lb_normal_bridge_logml(tg$bundle, ad, 4L, 31L, proposal_fit = "hybrid")
+  expect_identical(out$combiner, "geometric")
+  expect_identical(out$n_gradients_used, 2000L)
+  expect_lt(abs(out$logml - tg$log_z), 4 * out$mcse_logml)
+  ## Gradients that fail on every row: the sample covariance is used.
+  ad_bad <- adapter_base(list(
+    unconstrain = function(bundle, draws = NULL) bundle$u,
+    log_density = function(bundle, upars) tg$lp(upars),
+    grad_log_density = function(bundle, upars)
+      matrix(NA_real_, nrow(upars), ncol(upars))))
+  fb <- .lb_normal_bridge_logml(tg$bundle, ad_bad, 4L, 31L, proposal_fit = "hybrid")
+  expect_identical(fb$combiner, "none")
+  expect_identical(fb$logml,
+                   .lb_normal_bridge_logml(tg$bundle, ad_bad, 4L, 31L)$logml)
+})
+
+test_that("the base adapter's grad_log_density calls grad_log_prob per row", {
+  calls <- list()
+  fit <- list(grad_log_prob = function(unconstrained_variables, jacobian = TRUE) {
+    calls[[length(calls) + 1L]] <<- jacobian
+    if (unconstrained_variables[1L] > 5) stop("outside")
+    -2 * unconstrained_variables
+  })
+  u <- matrix(c(1, 2, 9, 3, 4, 5), 3L, 2L, dimnames = list(NULL, c("a", "b")))
+  g <- adapter_base()$grad_log_density(list(fit = fit), u)
+  expect_identical(dim(g), c(3L, 2L))
+  expect_identical(colnames(g), c("a", "b"))
+  expect_equal(g[1:2, ], -2 * u[1:2, ])
+  expect_true(all(is.na(g[3L, ])))
+  expect_true(all(unlist(calls)))
+  one <- adapter_base()$grad_log_density(list(fit = fit), u[, 1L, drop = FALSE])
+  expect_identical(dim(one), c(3L, 1L))
+  expect_error(adapter_base()$grad_log_density(list(fit = NULL), u), "no fit object")
+})
+
+test_that("mlbridge_marg passes proposal_fit from its config", {
+  seen <- character(0)
+  local_mocked_bindings(.lb_normal_bridge_logml = function(bundle, ad, n_chains,
+                                                           seed, cfg = list(),
+                                                           proposal_fit = "sample") {
+    seen <<- c(seen, proposal_fit)
+    list(logml = -1, mcse_logml = 0.01, error = NA_character_)
+  })
+  memo <- memo_new()
+  assign("marginal_fit_full", list(fit = TRUE), envir = memo)
+  assign("marginal_fit_fold1", list(fit = TRUE), envir = memo)
+  est_mlbridge_marg(adapter_base(), resolve_model("pupil_group"), list(fit = TRUE),
+                    1L, list(proposal_fit = "hybrid"), 1L, list(chains = 4L), memo)
+  expect_identical(seen, c("hybrid", "hybrid"))
+  expect_identical(LB_INTBRIDGE_DEFAULTS$proposal_fit, "sample")
 })

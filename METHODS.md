@@ -939,7 +939,14 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
   finite.  Cell total: RSS.
 - Diagnostics: flag: the value is not finite, OR
   `mcse_mlbridge_marg ≥ 0.3`.  No bias predictor.
-- Config: none.
+- Config: `proposal_fit = "sample"` (default, the sample covariance)
+  or `"hybrid"`: the proposal covariance is then the matrix geometric
+  mean of the sample covariance and the score-matching covariance (the
+  inverse covariance of the centred posterior gradients at the
+  proposal-fit draws; Seyboldt, Carlson and Carpenter 2026).  It
+  helps when the number of parameters is not small relative to the
+  number of proposal-fit draws.  Without gradients it falls back to
+  the sample covariance.
 - Columns: `elpd_mlbridge_marg`, `mcse_mlbridge_marg`.
 
 ### 8.12 `cvbridge_marg`
@@ -1366,6 +1373,9 @@ assembly:
 - Paananen, T., Piironen, J., Bürkner, P.-C. and Vehtari, A. (2021).
   Implicitly adaptive importance sampling.  *Statistics and
   Computing*, 31, 16.
+- Seyboldt, A., Carlson, C. and Carpenter, B. (2026).
+  Preconditioning Hamiltonian Monte Carlo by minimizing Fisher
+  divergence.  arXiv:2603.18845.
 - Silva, L. A. and Zanella, G. (2024).  Robust leave-one-out
   cross-validation for high-dimensional Bayesian models.  *Journal of
   the American Statistical Association*, 119(547), 2369–2381.

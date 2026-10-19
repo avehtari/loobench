@@ -31,4 +31,9 @@ of the full fit; a retry adds \code{seed_step}. The full fit thus gets
 independent proposal draws in each fold. One shared estimate would
 enter all \code{G} folds of a rep with the same error, and its proposal
 error would add \code{G} times to the cell total.
+
+\code{proposal_fit} is the covariance of the normal proposal of
+\code{mlbridge_marg}: \code{"sample"} (the sample covariance) or \code{"hybrid"}
+(its geometric mean with the score-matching covariance from the
+posterior gradients; \code{R/bridge_normal.R}).
 }

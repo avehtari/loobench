@@ -260,13 +260,19 @@ est_psis_marg <- function(ad, spec, full, fold, config, rep_id, sampling, memo) 
 #' enter all `G` folds of a rep with the same error, and its proposal
 #' error would add `G` times to the cell total.
 #'
+#' `proposal_fit` is the covariance of the normal proposal of
+#' `mlbridge_marg`: `"sample"` (the sample covariance) or `"hybrid"`
+#' (its geometric mean with the score-matching covariance from the
+#' posterior gradients; `R/bridge_normal.R`).
+#'
 #' @format A named list.
 #' @export
 LB_INTBRIDGE_DEFAULTS <- list(n_try_full = 3L, n_try_fold = 2L,
                               seed_step = 7777L, mm_modes = "mean",
                               mcse_gate = 0.3, gap_wide = 50,
                               bridge_seed_offset = 4242L,
-                              bridge_full_seed_offset = 2121L)
+                              bridge_full_seed_offset = 2121L,
+                              proposal_fit = "sample")
 
 ## A marginal fit with a fit retry. The retry gate is "every
 ## unconstrained draw is finite": a draw at the RE-correlation boundary
@@ -327,7 +333,9 @@ LB_INTBRIDGE_DEFAULTS <- list(n_try_full = 3L, n_try_fold = 2L,
   out <- NULL
   for (att in seq_len(max(1L, as.integer(n_try)))) {
     seed <- as.integer(base + (att - 1L) * cfg$seed_step)
-    out <- tryCatch(.lb_normal_bridge_logml(bundle, ad, n_ch, seed),
+    out <- tryCatch(.lb_normal_bridge_logml(
+                      bundle, ad, n_ch, seed,
+                      proposal_fit = cfg$proposal_fit %||% "sample"),
                     error = function(e) list(logml = NA_real_,
                                              mcse_logml = NA_real_,
                                              error = conditionMessage(e)))

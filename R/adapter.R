@@ -462,6 +462,22 @@ adapter_base <- function(overrides = list()) {
                           jacobian = TRUE))
   }
 
+  ## The gradient of the same density (with Jacobian) at each row of
+  ## `upars`: a matrix of the same dimensions. One call per row, as for
+  ## `log_density()`. A row where the call fails is NA.
+  self$grad_log_density <- function(bundle, upars) {
+    if (is.null(bundle$fit))
+      stop("grad_log_density: the bundle has no fit object (draws-only bundle)")
+    upars <- as.matrix(upars)
+    g <- t(apply(upars, 1L, function(u)
+      tryCatch(as.numeric(bundle$fit$grad_log_prob(
+                 unconstrained_variables = as.numeric(u), jacobian = TRUE)),
+               error = function(e) rep(NA_real_, ncol(upars)))))
+    if (ncol(upars) == 1L) g <- t(g)
+    dimnames(g) <- dimnames(upars)
+    g
+  }
+
   ## ── Integrated log-likelihood: placeholder ──────────────────────
 
   self$integrated_log_lik <- function(bundle, spec, fold, mode) {
