@@ -209,7 +209,7 @@ deploy-deps: ## rsync posterior + iwmm source checkouts to Cluster (~/src/…) a
 	done
 
 verify-deploy: ## compare md5 of every file under $(VERIFY_PATHS) local vs remote
-	@find $(VERIFY_PATHS) -type f ! -name '.nfs*' | LC_ALL=C sort | xargs md5sum > /tmp/loobench_local.md5
+	@find -L $(VERIFY_PATHS) -type f ! -name '.nfs*' | LC_ALL=C sort | xargs md5sum > /tmp/loobench_local.md5
 	@ssh $(CLUSTER) "cd ~/$(CLUSTER_DIR) && find $(VERIFY_PATHS) -type f ! -name '.nfs*' | LC_ALL=C sort | xargs md5sum" \
 	  > /tmp/loobench_remote.md5
 	@if diff -q /tmp/loobench_local.md5 /tmp/loobench_remote.md5 >/dev/null; then \
