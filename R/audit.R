@@ -1311,10 +1311,11 @@ verdict <- function(scores) {
 ## The `pred` arms (20-rep arms) are not listed, so they sort after every
 ## listed tag. `audit_table(arm_priority = )` puts them first for an
 ## audit of those arms only. `balp` (`mixis_bal` with its bias predictor
-## on five LOGO cells) and `intmm` (`psis_int_an` and `psis_mm_int_an`
-## on one set of fits, pupil_group) come before `fast`, so they replace
-## those columns of the `fast` arm.
-LB_ARM_PRIORITY <- c("mm", "pmm", "balp", "intmm", "slow", "fast", "bal",
+## on five LOGO cells), `mixp` (`mixis` and `mixis_bal` with their bias
+## predictors on phase2a and phase3) and `intmm` (`psis_int_an` and
+## `psis_mm_int_an` on one set of fits, pupil_group) come before `fast`
+## and `bal`, so they replace those columns of the `fast` and `bal` arms.
+LB_ARM_PRIORITY <- c("mm", "pmm", "balp", "mixp", "intmm", "slow", "fast", "bal",
                      "bfmm", "cwam", "isc", "intloo", "ref", "")
 
 ## The arm that is never preferred for scoring, whatever else exists.

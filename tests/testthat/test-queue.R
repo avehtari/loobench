@@ -119,12 +119,13 @@ test_that("the dry-run schedule is the whole manifest, minus the skipped rows", 
   s <- schedule_once()
   ## 129 base rows + 15 psis rows at S = 16000 + 5 integrated
   ## validation rows + 6 pupil re-run rows + 6 `pred` and 3 `pmm` rows
-  ## + 15 `mm` rows + 7 `balp` rows + 1 `intmm` row + 1 `mlbn` row.
-  expect_equal(nrow(s), 188L)
+  ## + 15 `mm` rows + 7 `balp` rows + 1 `intmm` row + 1 `mlbn` row
+  ## + 2 `mixp` rows.
+  expect_equal(nrow(s), 190L)
   ## The three verbagg_m* cells have no reference, so the audit cannot
   ## score their method rows; the queue skips them by default.
   expect_equal(sum(s$status == "skipped"), 3L)
-  expect_equal(sum(s$status == "pending"), 185L)
+  expect_equal(sum(s$status == "pending"), 187L)
   expect_setequal(s$cell[s$status == "skipped"],
                   c("verbagg_m1_group", "verbagg_m2_group", "verbagg_m3_group"))
   ## The rule reads the role and the registry reference only.

@@ -187,3 +187,5 @@
 "pupil_group","brms","logo","psis_int_an;psis_mm_int_an","intmm",FALSE,18,4000,100,40.38,"method","psis_int_an and psis_mm_int_an on one set of fits; the audit prefers this arm"
 "sleep_t_group","brms","logo","mixis_bal","balp",FALSE,NA,4000,100,0.6,"method","mixis_bal with the bias predictor; the audit prefers this arm"
 "pupil_group","brms","logo","mlbridge_marg","mlbn",FALSE,NA,4000,100,8.56,"method","mlbridge_marg with the package normal-proposal bridge (seeded proposal, log-scale core)"
+"phase2a","stan","loo","mixis;mixis_bal","mixp",FALSE,NA,4000,100,0.32,"method","mixis and mixis_bal with their bias predictors; the audit prefers this arm"
+"phase3","stan","loo","mixis;mixis_bal","mixp",FALSE,NA,4000,100,0.62,"method","mixis and mixis_bal with their bias predictors; the audit prefers this arm"
