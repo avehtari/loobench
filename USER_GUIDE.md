@@ -623,6 +623,14 @@ The output is in the sweep directory of each cell:
 the package versions and the commit of each development checkout.
 `GLOSSARY.md` §3 lists the columns of a per-rep file.
 
+The results are reproducible.  Every random step has a fixed seed: the
+seed of each MCMC fit is a function of the cell id, the rep id and the
+fit target (full data, fold or mixture), and the other random steps
+(Pathfinder inits, bridge proposal draws) use fixed offsets of that
+seed.  The same call with the same versions therefore gives the same
+draws and the same values, in any order of the tasks.  Reps with
+different ids are independent.  `?seed_for` gives the rule.
+
 On a SLURM cluster, run the master as section 10 shows.
 
 ### 9.1 Workers, memory and time
