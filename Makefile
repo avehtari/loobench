@@ -164,7 +164,7 @@ storage-status: ## where $(REFS_ROOT) points on Cluster, plus both quota dimensi
 	ssh $(CLUSTER) 'ls -ld $(REMOTE_REFS); df -h $(SCRATCH_BASE) 2>/dev/null | tail -n 1; quota -s 2>/dev/null | tail -n 4 || true'
 
 deploy: ## rsync the package tree to $(CLUSTER):~/$(CLUSTER_DIR), then verify
-	rsync -az --delete $(DEPLOY_EXCLUDES) ./ $(CLUSTER):~/$(CLUSTER_DIR)/
+	rsync -az --delete --copy-unsafe-links $(DEPLOY_EXCLUDES) ./ $(CLUSTER):~/$(CLUSTER_DIR)/
 	ssh $(CLUSTER) 'mkdir -p ~/$(CLUSTER_DIR)/logs'
 	ssh $(CLUSTER) 'if [ -L $(REMOTE_REFS) ]; then mkdir -p "$$(readlink $(REMOTE_REFS))"; else mkdir -p $(REMOTE_REFS); fi'
 	$(MAKE) verify-deploy VERIFY_PATHS='$(VERIFY_PATHS)'

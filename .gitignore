@@ -43,6 +43,15 @@ tests/fixtures/*.rds
 /AGENTS.md
 /CLAUDE.md
 
+# local links to files of another checkout (not part of this repository;
+# `make deploy` copies the linked files)
+/plan
+/validation
+/mk/local.mk
+/inst/sites/*
+!/inst/sites/cluster.R
+/exec/*cluster*
+
 # testthat artifacts, cluster logs
 tests/testthat/_problems/
 tests/testthat/testthat-problems.rds
