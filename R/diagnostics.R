@@ -159,11 +159,14 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
   if (!s_draws || any(!is.finite(log_lik))) return(NA_real_)
   n_ch <- as.integer(n_chains)
   if (is.na(n_ch) || n_ch < 1L || s_draws %% n_ch != 0L) n_ch <- 1L
-  elpd <- matrixStats::logSumExp(log_lik) - log(s_draws)
-  e_epd <- exp(elpd)
+  ## Rescale by the maximum: the relative variance var_epd / e_epd^2 does
+  ## not change when every likelihood value is multiplied by one
+  ## constant. Without the rescaling, exp() underflows on a fold with an
+  ## elpd below about -354 (a large LOGO group), and the result is a
+  ## wrong value, 0 or NA.
+  lik <- exp(log_lik - max(log_lik))
+  e_epd <- mean(lik)
   if (!is.finite(e_epd) || e_epd <= 0) return(NA_real_)
-  lik <- exp(log_lik)
-  if (any(!is.finite(lik))) return(NA_real_)
   r_eff <- tryCatch({
     if (n_ch > 1L)
       as.numeric(posterior::ess_mean(matrix(log_lik, s_draws %/% n_ch, n_ch))) /

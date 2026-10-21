@@ -112,6 +112,17 @@ test_that(".lb_mcse_log_mean_exp reproduces the pinned values", {
   expect_true(is.na(.lb_mcse_log_mean_exp(numeric(0), 1L)))
 })
 
+test_that(".lb_mcse_log_mean_exp does not change under a constant shift", {
+  ## A fold of a large LOGO group can have an elpd far below -354, where
+  ## exp() of the log-likelihood underflows.
+  set.seed(1L)
+  z <- stats::rnorm(4000, 0, 1.5)
+  m0 <- .lb_mcse_log_mean_exp(z, 4L)
+  for (s in c(-360, -372, -700, -2000, 700))
+    expect_equal(.lb_mcse_log_mean_exp(z + s, 4L), m0, tolerance = 1e-10,
+                 info = sprintf("shift %g", s))
+})
+
 test_that(".lb_ij_reff reproduces the pinned values", {
   set.seed(99L)
   x <- as.numeric(stats::rnorm(800))
