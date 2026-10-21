@@ -225,6 +225,7 @@ The columns of `audit_table.rds`:
 | `tot_rmse` | `sqrt(mean_r(err_r^2))` |
 | `tot_mcse` | mean over reps of the per-rep cell-total MCSE (§2.4) |
 | `mcse_source` | `sidecar`, `ij`, `total` or `rss`; joined with `+` if mixed |
+| `n_mcse_dropped_reps` | reps whose `rss` MCSE left out a fold with a finite elpd and a non-finite MCSE (§2.4) |
 | `mcse_vs_sd` | `tot_mcse / tot_sd` (§2.5) |
 | `mcse_high` | `TRUE` when `tot_mcse > 1` nat |
 | `rmse_pred` | `sqrt(tot_bias_pred^2 + tot_mcse^2)` (§2.6) |
@@ -476,6 +477,14 @@ value in that rep.
   or present but `NA` in that rep.
 - `mcse_source` joins the sources of the reps with `+` when they
   differ, for example `ij+rss`.
+- The `rss` sum uses the finite fold MCSEs only.  A fold with a finite
+  elpd and a non-finite MCSE drops out, and the rep's MCSE is then too
+  small.  `n_mcse_dropped_reps` counts such reps, and the report marks
+  the row.
+- A sweep directory can hold an MCSE patch file, `_mcse_patch.rds`
+  (`?load_sweep`).  It fills fold MCSE values that are not finite or
+  are 0, from refits with the same seeds.  A finite stored value
+  stays.
 
 Reason for the cell-total sources: the `rss` source assumes that the
 fold errors are independent.  Every PSIS-type estimator reweights the
@@ -1056,6 +1065,7 @@ registry order.  A cell block has:
 | `[2]` | `brute`, `brute_mm` | the brute-force flag columns (§3.2) |
 | `[3]` | `mlbridge_marg` | the two-term rule of `mlbridge_marg` (§3.2) |
 | `[4]` | rows with `mcse_source = rss` | `mcse` is the per-fold RSS (§2.4) |
+| `[5]` | rows with `n_mcse_dropped_reps` > 0 | the RSS left out folds with a non-finite MCSE (§2.4) |
 
 A reading order for one cell:
 

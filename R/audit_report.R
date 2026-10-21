@@ -98,7 +98,15 @@
                   "not a cell total. The method declares no cell-total ",
                   "MCSE column, or the column is all-NA in every rep. ",
                   "The RSS drops the positive cross-fold covariance, so ",
-                  "`mcse/sd` can read low.")))
+                  "`mcse/sd` can read low.")),
+  list(
+    test = function(tab) {
+      v <- suppressWarnings(as.numeric(tab$n_mcse_dropped_reps))
+      !is.na(v) & v > 0
+    },
+    text = paste0("In some reps a fold with a finite elpd has a non-finite ",
+                  "MCSE (`n_mcse_dropped_reps` > 0). The RSS leaves that ",
+                  "fold out, so `mcse` understates the cell-total MCSE.")))
 
 ## The marker string of each row, plus the marker ids the body uses.
 #' @noRd

@@ -298,6 +298,46 @@
 
 # ── 1. load_sweep ──────────────────────────────────────────────────────
 
+## The MCSE patch file of a sweep directory, `_mcse_patch.rds`: a
+## data.frame with `rep_id`, `fold`, `column` and `value`. It replaces
+## fold MCSE values that a sweep could not compute and that a later run
+## recomputed from refits with the same seeds (the per-draw
+## log-likelihood is not stored, so a per-rep file cannot be repaired
+## in place). Only `mcse_*` columns can be patched, and only a value that
+## is not finite or is 0 in the per-rep file; a finite stored value
+## stays. The number of replaced values is the attribute
+## `mcse_patched`.
+.LB_MCSE_PATCH_FILE <- "_mcse_patch.rds"
+
+#' @noRd
+.lb_apply_mcse_patch <- function(df, dir) {
+  attr(df, "mcse_patched") <- 0L
+  p_file <- file.path(dir, .LB_MCSE_PATCH_FILE)
+  if (!file.exists(p_file)) return(df)
+  p <- readRDS(p_file)
+  need <- c("rep_id", "fold", "column", "value")
+  if (!is.data.frame(p) || !all(need %in% names(p)))
+    stop(sprintf("load_sweep(%s): %s must be a data.frame with columns %s",
+                 dir, .LB_MCSE_PATCH_FILE, paste(need, collapse = ", ")))
+  bad_col <- setdiff(unique(p$column), grep("^mcse_", names(df), value = TRUE))
+  if (length(bad_col))
+    stop(sprintf("load_sweep(%s): %s names column(s) that are not mcse_ columns of the sweep: %s",
+                 dir, .LB_MCSE_PATCH_FILE, paste(bad_col, collapse = ", ")))
+  key_df <- paste(df$rep_id, df$fold)
+  n <- 0L
+  for (i in seq_len(nrow(p))) {
+    j <- match(paste(as.integer(p$rep_id[i]), as.integer(p$fold[i])), key_df)
+    if (is.na(j)) next
+    old <- df[[p$column[i]]][j]
+    if (!is.finite(old) || old == 0) {
+      df[[p$column[i]]][j] <- as.numeric(p$value[i])
+      n <- n + 1L
+    }
+  }
+  attr(df, "mcse_patched") <- n
+  df
+}
+
 #' Read every per-rep file of one sweep directory
 #'
 #' Reads `<cell>_rep<NNN>.rds` (the files [assemble_per_rep()] writes,
@@ -323,9 +363,17 @@
 #' quadrature sum over folds, which inflates it by `sqrt(n_folds)`.
 #' [aggregate_per_rep()] reads the attribute by default.
 #'
+#' # The MCSE patch file
+#'
+#' An optional `_mcse_patch.rds` (columns `rep_id`, `fold`, `column`,
+#' `value`) replaces fold MCSE values (`mcse_*` columns) that are not
+#' finite or are 0 in the per-rep files, for example values recomputed
+#' later from refits with the same seeds. A finite stored value stays.
+#'
 #' @param dir A sweep directory, normally from [resume_dir_for()].
 #' @return A data.frame of every fold row of every rep, with attributes
-#'   `ij` (named list of sidecars), `dir`, `cell`, `S` and `n_files`.
+#'   `ij` (named list of sidecars), `dir`, `cell`, `S`, `n_files` and
+#'   `mcse_patched` (the number of patched values).
 #' @export
 #' @examples
 #' d <- file.path(tempdir(), "sleep", "S400")
@@ -391,6 +439,7 @@ load_sweep <- function(dir) {
   parts <- lapply(parts, function(d) d[, ref_nm, drop = FALSE])
   df <- do.call(rbind, parts)
   df <- df[order(df$rep_id, df$fold), , drop = FALSE]
+  df <- .lb_apply_mcse_patch(df, dir)
   rownames(df) <- NULL
 
   side <- sort(list.files(dir, pattern = "^.+_rep[0-9]+_ij\\.rds$",
@@ -798,9 +847,15 @@ compose_hybrids <- function(df, spec = NULL) {
   }
   m <- .lb_method_mcse(d, method)
   if (is.null(m)) return(list(value = NA_real_, source = NA_character_))
+  ## A fold with a finite elpd and a non-finite MCSE drops out of the
+  ## RSS, which then understates the cell-total MCSE. `n_dropped` counts
+  ## such folds, so the audit can show them.
+  e <- .lb_num_col(d, .lb_elpd_col(method))
+  n_dropped <- sum(is.finite(e) & !is.finite(m))
   m <- m[is.finite(m)]
-  if (!length(m)) return(list(value = NA_real_, source = NA_character_))
-  list(value = sqrt(sum(m^2)), source = "rss")
+  if (!length(m)) return(list(value = NA_real_, source = NA_character_,
+                              n_dropped = n_dropped))
+  list(value = sqrt(sum(m^2)), source = "rss", n_dropped = n_dropped)
 }
 
 #' One row per rep: cell total, cell-total MCSE, flag rate
@@ -846,9 +901,10 @@ compose_hybrids <- function(df, spec = NULL) {
 #' @param ij Named list of IJ sidecars keyed by rep id; defaults to
 #'   `attr(df, "ij")`.
 #' @return A data.frame with `rep_id`, `total`, `mcse_total`,
-#'   `mcse_source`, `n_folds`, `pct_flagged` (within that rep) and
-#'   `bias_pred`, plus the attributes `method`, `elpd_col` and
-#'   `n_folds_expected`.
+#'   `mcse_source`, `n_mcse_dropped` (folds with a finite elpd and a
+#'   non-finite MCSE, left out of an `"rss"` total), `n_folds`,
+#'   `pct_flagged` (within that rep) and `bias_pred`, plus the
+#'   attributes `method`, `elpd_col` and `n_folds_expected`.
 #' @export
 #' @examples
 #' d <- data.frame(rep_id = 1L, fold = 1:2, elpd_psis = c(-1, -2),
@@ -910,6 +966,7 @@ aggregate_per_rep <- function(df, method, n_folds_expected = NULL,
                total = if (all(ok)) sum(e) else NA_real_,
                mcse_total = mc$value,
                mcse_source = mc$source %||% NA_character_,
+               n_mcse_dropped = as.integer(mc$n_dropped %||% 0L),
                n_folds = sum(ok),
                pct_flagged = .lb_flag_rate(d, method, hostile = FALSE)$pct,
                bias_pred = bp,
@@ -1073,6 +1130,10 @@ score_vs_reference <- function(agg, ref) {
     ## An independent self-certification flag, not part of the verdict.
     mcse_high = isTRUE(is.finite(mcse) && mcse > .LB_SIGNAL_NAT),
     mcse_source = if (length(src)) paste(src, collapse = "+") else NA_character_,
+    ## Reps whose RSS MCSE left out a fold with a finite elpd and a
+    ## non-finite MCSE: their `mcse` understates the cell-total MCSE.
+    n_mcse_dropped_reps = if ("n_mcse_dropped" %in% names(agg))
+      sum(agg$n_mcse_dropped[keep] > 0L, na.rm = TRUE) else 0L,
     pct_flagged = if (length(pf)) mean(pf) else NA_real_,
     bias_pred = bias_pred,
     ## The predicted RMSE from the method's own bias predictor and MCSE.
@@ -1472,6 +1533,7 @@ LB_ARM_LAST <- "ij"
       tot_bias = sc$bias, tot_bias_pred = sc$bias_pred,
       tot_sd = sc$sd, tot_se = sc$se, tot_rmse = sc$rmse,
       tot_mcse = sc$mcse, mcse_source = sc$mcse_source,
+      n_mcse_dropped_reps = sc$n_mcse_dropped_reps,
       mcse_vs_sd = sc$mcse_sd_ratio, mcse_high = sc$mcse_high,
       rmse_pred = sc$rmse_pred, pct_flagged = sc$pct_flagged,
       flag_rule = fr$rule %||% NA_character_,
@@ -1658,6 +1720,7 @@ audit_table <- function(root = lb_config()$refs_root,
       n_reps = as.integer(sc$n_reps), n_folds = as.integer(sc$n_folds),
       elpd = sc$bias, elpd_se = sc$se, tot_sd = sc$sd,
       tot_mcse = sc$mcse, mcse_source = sc$mcse_source,
+      n_mcse_dropped_reps = sc$n_mcse_dropped_reps,
       mcse_vs_sd = sc$mcse_sd_ratio, mcse_high = sc$mcse_high,
       tot_bias_pred = sc$bias_pred, rmse_pred = sc$rmse_pred,
       pct_flagged = fr$pct,

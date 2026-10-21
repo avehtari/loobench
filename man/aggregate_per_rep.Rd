@@ -20,9 +20,10 @@ from \code{df}.}
 }
 \value{
 A data.frame with \code{rep_id}, \code{total}, \code{mcse_total},
-\code{mcse_source}, \code{n_folds}, \code{pct_flagged} (within that rep) and
-\code{bias_pred}, plus the attributes \code{method}, \code{elpd_col} and
-\code{n_folds_expected}.
+\code{mcse_source}, \code{n_mcse_dropped} (folds with a finite elpd and a
+non-finite MCSE, left out of an \code{"rss"} total), \code{n_folds},
+\code{pct_flagged} (within that rep) and \code{bias_pred}, plus the
+attributes \code{method}, \code{elpd_col} and \code{n_folds_expected}.
 }
 \description{
 The per-rep half of the per-rep aggregation (AUDIT.md).

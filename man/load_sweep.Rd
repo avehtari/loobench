@@ -11,7 +11,8 @@ load_sweep(dir)
 }
 \value{
 A data.frame of every fold row of every rep, with attributes
-\code{ij} (named list of sidecars), \code{dir}, \code{cell}, \code{S} and \code{n_files}.
+\code{ij} (named list of sidecars), \code{dir}, \code{cell}, \code{S}, \code{n_files} and
+\code{mcse_patched} (the number of patched values).
 }
 \description{
 Reads \verb{<cell>_rep<NNN>.rds} (the files \code{\link[=assemble_per_rep]{assemble_per_rep()}} writes,
@@ -35,6 +36,13 @@ character. The loader does not merge it into the frame as a recycled
 column: a cell-total scalar repeated on every fold row leads to a
 quadrature sum over folds, which inflates it by \code{sqrt(n_folds)}.
 \code{\link[=aggregate_per_rep]{aggregate_per_rep()}} reads the attribute by default.
+}
+
+\section{The MCSE patch file}{
+An optional \verb{_mcse_patch.rds} (columns \code{rep_id}, \code{fold}, \code{column},
+\code{value}) replaces fold MCSE values (\verb{mcse_*} columns) that are not
+finite or are 0 in the per-rep files, for example values recomputed
+later from refits with the same seeds. A finite stored value stays.
 }
 
 \examples{

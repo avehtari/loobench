@@ -334,6 +334,38 @@ test_that("aggregate_per_rep falls back to the per-fold RSS", {
   expect_identical(agg_b$mcse_source, rep("rss", 3L))
 })
 
+test_that("an NA fold MCSE is counted, and an MCSE patch file fills it", {
+  root <- audit_toy_root()
+  dir <- resume_dir_for(resolve_model("sleep"), 400L, root = root)
+  ## Rep 2, fold 3: a finite elpd with an NA MCSE, as an underflow gave.
+  f2 <- per_rep_path(dir, resolve_model("sleep"), 2L)
+  d2 <- readRDS(f2)
+  d2$mcse_psis[d2$fold == 3L] <- NA_real_
+  saveRDS(d2, f2)
+  df <- load_sweep(dir)
+  expect_identical(attr(df, "mcse_patched"), 0L)
+  agg <- aggregate_per_rep(df[, setdiff(names(df), "mcse_psis_ij")], "psis")
+  expect_identical(agg$n_mcse_dropped, c(0L, 1L, 0L))
+  ## The patch file replaces only the NA value.
+  saveRDS(data.frame(rep_id = c(2L, 1L), fold = c(3L, 1L),
+                     column = "mcse_psis", value = c(0.25, 9),
+                     stringsAsFactors = FALSE),
+          file.path(dir, "_mcse_patch.rds"))
+  dp <- load_sweep(dir)
+  expect_identical(attr(dp, "mcse_patched"), 1L)
+  expect_equal(dp$mcse_psis[dp$rep_id == 2L & dp$fold == 3L], 0.25)
+  ## A finite stored value stays (rep 1, fold 1).
+  expect_equal(dp$mcse_psis[dp$rep_id == 1L & dp$fold == 1L],
+               df$mcse_psis[df$rep_id == 1L & df$fold == 1L])
+  aggp <- aggregate_per_rep(dp[, setdiff(names(dp), "mcse_psis_ij")], "psis")
+  expect_identical(aggp$n_mcse_dropped, c(0L, 0L, 0L))
+  ## A patch of a column that is not an mcse_ column is refused.
+  saveRDS(data.frame(rep_id = 2L, fold = 3L, column = "elpd_psis", value = 0,
+                     stringsAsFactors = FALSE),
+          file.path(dir, "_mcse_patch.rds"))
+  expect_error(load_sweep(dir), "not mcse_ columns")
+})
+
 test_that("aggregate_per_rep reads the bridge cell total from the sidecar", {
   root <- audit_toy_root()
   raw <- load_sweep(resume_dir_for(resolve_model("sleep"), 400L, root = root))
@@ -846,7 +878,8 @@ test_that("audit_table gives one tagged row per (cell, method)", {
                    c("cell", "class", "fold_kind", "S", "method", "arm", "ref",
                      "ref_S", "ref_sd", "ref_n_reps", "n_reps", "n_folds",
                      "tot_bias", "tot_bias_pred", "tot_sd", "tot_se",
-                     "tot_rmse", "tot_mcse", "mcse_source", "mcse_vs_sd",
+                     "tot_rmse", "tot_mcse", "mcse_source",
+                     "n_mcse_dropped_reps", "mcse_vs_sd",
                      "mcse_high", "rmse_pred", "pct_flagged", "flag_rule",
                      "hostile_override", "sd_vs_psis",
                      "n_dangerous_brute_folds", "verdict", "diag_OK"))
