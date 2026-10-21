@@ -236,6 +236,25 @@ test_that(".lb_mcse_iwmm and .lb_iwmm_k give the stored values", {
                     "iwmm_log_expectation")
 })
 
+test_that(".lb_mcse_iwmm does not change under a constant shift", {
+  set.seed(7L)
+  s_draws <- 4000L
+  ll <- rnorm(s_draws, -2, 1.5)
+  res <- list(draws = matrix(rnorm(2L * s_draws), s_draws, 2L),
+              log_weights = rnorm(s_draws, 0, 0.3))
+  m0 <- .lb_mcse_iwmm(res, function(d) ll, 4L)
+  expect_true(is.finite(m0) && m0 > 0)
+  ## A fold with an elpd far below -354: exp() underflows without the
+  ## rescaling.
+  for (s in c(-400, -800, 300))
+    expect_equal(.lb_mcse_iwmm(res, function(d) ll + s, 4L), m0,
+                 tolerance = 1e-10, label = sprintf("shift %g", s))
+  res_w <- res
+  res_w$log_weights <- res$log_weights - 900
+  expect_equal(.lb_mcse_iwmm(res_w, function(d) ll, 4L), m0, tolerance = 1e-10)
+  expect_true(is.na(.lb_mcse_iwmm(res, function(d) c(NA, ll[-1L]), 4L)))
+})
+
 test_that("est_brute_mm gives the stored row", {
   skip_if_not_installed("iwmm")
   p <- rg_pair(S = 800L)

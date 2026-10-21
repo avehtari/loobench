@@ -762,12 +762,20 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
                    error = function(e) NULL)
     if (!is.null(sm) && length(sm) == length(log_w)) log_w <- sm
   }
-  w <- exp(log_w)
+  ## Rescale both by the maximum before exp(): the normalized weights and
+  ## the relative variance var_epd / e_epd^2 do not change when every
+  ## value is multiplied by one constant. Without the rescaling, exp()
+  ## underflows on a fold with an elpd below about -354 (a large LOGO
+  ## group), and the result is NA.
+  if (anyNA(log_g) || any(log_g == Inf) || anyNA(log_w)) return(NA_real_)
+  max_w <- max(log_w)
+  max_g <- max(log_g)
+  if (!is.finite(max_w) || !is.finite(max_g)) return(NA_real_)
+  w <- exp(log_w - max_w)
   sum_w <- sum(w)
   if (!is.finite(sum_w) || sum_w <= 0) return(NA_real_)
   w <- w / sum_w
-  g <- exp(log_g)
-  if (any(!is.finite(g))) return(NA_real_)
+  g <- exp(log_g - max_g)
   e_epd <- sum(w * g)
   if (!is.finite(e_epd) || e_epd <= 0) return(NA_real_)
   n_ch <- as.integer(n_chains)
