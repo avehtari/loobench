@@ -1,0 +1,320 @@
+## test-read-methods.R --- the methods file (`read_methods()`), the
+## rules of a user method, the `methods` argument, the `flag` field and
+## the two exported fold helpers.
+##
+## No CmdStan here: the bundle is synthetic (`fit = NULL`), with an
+## analytic log-likelihood matrix, as in `test-est-psis.R`.
+
+# ── Fixtures ───────────────────────────────────────────────────────────
+
+## A methods file in a temporary directory, removed when the test ends.
+local_methods_file <- function(lines, env = parent.frame()) {
+  f <- withr::local_tempfile(fileext = ".R", .local_envir = env)
+  writeLines(lines, f)
+  f
+}
+
+## The example method of the documentation: raw importance sampling
+## without Pareto smoothing, with the PSIS MCSE and Pareto-k of the same
+## fold vector as its diagnostics.
+IS_RAW <- c(
+  'est_is_raw <- function(ad, spec, full, fold, config, rep_id, sampling,',
+  '                       memo) {',
+  '  ll <- fold_log_lik(ad, spec, full, fold, memo)',
+  '  d <- psis_elpd_fold(ll, n_chains = fold_n_chains(sampling, full))',
+  '  m <- max(-ll)',
+  '  list(elpd_is_raw = -m - log(mean(exp(-ll - m))),',
+  '       mcse_is_raw = as.numeric(d$mcse), k_is_raw = as.numeric(d$k))',
+  '}',
+  'methods <- list(method_entry("is_raw", estimate = est_is_raw,',
+  '  columns = c("elpd_is_raw", "mcse_is_raw", "k_is_raw"),',
+  '  needs = "log_lik", flag = "k_is_raw",',
+  '  description = "Raw importance sampling, no Pareto smoothing"))')
+
+## `method_entry()` code for a user estimator, with `extra` appended to
+## the argument list.
+entry_code <- function(id, extra = "") sprintf(paste0(
+  'method_entry("%s", estimate = function(...) list(), ',
+  'columns = c("elpd_%s", "mcse_%s")%s)'), id, id, id, extra)
+
+## S draws of mu and the S x N log-likelihood of N independent normal
+## observations, plus an adapter that serves the cell data.
+user_fixture <- function(S = 400L, N = 5L, seed = 20261108L) {
+  set.seed(seed)
+  y <- stats::rnorm(N, 0, 1)
+  mu <- stats::rnorm(S, mean(y), 1 / sqrt(N))
+  ll <- vapply(seq_len(N),
+               function(i) stats::dnorm(y[i], mu, 1, log = TRUE), numeric(S))
+  draws <- posterior::as_draws_matrix(cbind(mu = mu))
+  bundle <- fit_bundle(
+    fit = NULL, model = NULL, standata = list(N = N), draws = draws,
+    log_lik = ll,
+    diag = list(init_kind = "random", n_divergent = 0,
+                n_max_treedepth = 0, min_ebfmi = 1.2),
+    meta = list(cell = "sleep", rep_id = 1L, target = "full", S = S,
+                seed = 1L))
+  list(ll = ll, bundle = bundle,
+       ad = adapter_base(list(load_data = function(spec)
+         list(data = data.frame(y = y)))))
+}
+
+# ── The user family and the flag field of method_entry() ───────────────
+
+test_that("METHOD_FAMILIES has the user family and method_entry() defaults to it", {
+  expect_true("user" %in% METHOD_FAMILIES)
+  e <- method_entry("u1", estimate = function(...) list(),
+                    columns = c("elpd_u1", "mcse_u1"))
+  expect_identical(e$family, "user")
+  ## Every built-in entry names its family.
+  fam <- vapply(METHOD_REGISTRY, function(x) x$family, character(1))
+  expect_false(any(fam == "user"))
+  expect_true(all(fam %in% METHOD_FAMILIES))
+})
+
+test_that("method_entry() takes a flag column, a flag function or NULL", {
+  mk <- function(...) method_entry(
+    "u1", estimate = function(...) list(),
+    columns = c("elpd_u1", "mcse_u1", "k_u1"), ...)
+  expect_null(mk()$flag)
+  expect_identical(mk(flag = "k_u1")$flag, "k_u1")
+  fn <- function(df) list(fired = rep(FALSE, nrow(df)),
+                          keep = rep(TRUE, nrow(df)), rule = "k_u1 > 0.7")
+  expect_identical(mk(flag = fn)$flag, fn)
+  expect_error(mk(flag = "k_other"), "is not in `columns`", fixed = TRUE)
+  expect_error(mk(flag = 1), "must be NULL, one name of `columns`", fixed = TRUE)
+  expect_error(mk(flag = c("k_u1", "elpd_u1")), "must be NULL, one name of")
+  expect_error(mk(flag = NA_character_), "must be NULL, one name of")
+  ## A built-in entry sets no flag; the audit has its own rule per id.
+  expect_null(METHOD_REGISTRY$psis$flag)
+})
+
+# ── The two exported fold helpers ──────────────────────────────────────
+
+test_that("fold_log_lik() and fold_n_chains() are the shared fold helpers", {
+  fx <- user_fixture()
+  spec <- resolve_model("sleep")
+  ll <- fold_log_lik(fx$ad, spec, fx$bundle, 2L, memo_new())
+  expect_identical(
+    ll, .lb_fold_log_lik(fx$ad, spec, fx$bundle, 2L, memo_new())$log_lik)
+  expect_length(ll, nrow(fx$ll))
+  expect_equal(as.numeric(ll), as.numeric(fx$ll[, 2L]))
+  ## `memo = NULL` is the default: no cache, same vector.
+  expect_identical(fold_log_lik(fx$ad, spec, fx$bundle, 2L), ll)
+
+  expect_identical(fold_n_chains(list(chains = 4L)), 4L)
+  expect_identical(fold_n_chains(list(chains = 4L), fx$bundle),
+                   .lb_n_chains(list(chains = 4L), fx$bundle))
+  expect_identical(fold_n_chains(), 1L)
+})
+
+# ── A valid methods file ───────────────────────────────────────────────
+
+test_that("read_methods() returns the entries of a valid file", {
+  f <- local_methods_file(IS_RAW)
+  n0 <- length(METHOD_REGISTRY)
+  my <- read_methods(f)
+  expect_identical(names(my), "is_raw")
+  expect_identical(attr(my, "file"), normalizePath(f))
+  e <- my$is_raw
+  expect_s3_class(e, "loobench_method")
+  expect_identical(e$id, "is_raw")
+  expect_identical(e$kind, "estimator")
+  expect_identical(e$family, "user")
+  expect_identical(e$columns, c("elpd_is_raw", "mcse_is_raw", "k_is_raw"))
+  expect_identical(e$needs, "log_lik")
+  expect_identical(e$flag, "k_is_raw")
+  ## A user method runs when the caller names its id.
+  expect_false(e$headline)
+  ## No session state: reading a file does not make its ids known.
+  expect_null(.lb_find_method("is_raw"))
+  expect_identical(method_ids(), names(METHOD_REGISTRY))
+  expect_length(METHOD_REGISTRY, n0)
+})
+
+test_that("the estimator of a methods file runs on a synthetic bundle", {
+  e <- read_methods(local_methods_file(IS_RAW))$is_raw
+  fx <- user_fixture()
+  out <- e$estimate(fx$ad, resolve_model("sleep"), fx$bundle, 2L, list(), 1L,
+                    list(chains = 4L), memo_new())
+  expect_identical(names(out), e$columns)
+  expect_true(all(vapply(out, function(v) is.numeric(v) && length(v) == 1L,
+                         logical(1))))
+  ll <- as.numeric(fx$ll[, 2L])
+  m <- max(-ll)
+  expect_equal(out$elpd_is_raw, -m - log(mean(exp(-ll - m))))
+  d <- psis_elpd_fold(ll, n_chains = 4L)
+  expect_equal(out$mcse_is_raw, as.numeric(d$mcse))
+  expect_equal(out$k_is_raw, as.numeric(d$k))
+})
+
+# ── The environment of the file ────────────────────────────────────────
+
+test_that("the methods file sees the shared names and no internal function", {
+  shared <- c("method_entry", "fold_log_lik", "fold_n_chains",
+              "psis_elpd_fold", "memo_get", "fold_obs", "ij_total_mcse",
+              "truncgpd_mcse")
+  expect_identical(.LB_METHOD_FILE_SHARE, shared)
+  probe <- c(
+    sprintf("shared <- c(%s)", paste(sprintf('"%s"', shared), collapse = ", ")),
+    'for (nm in shared) if (!exists(nm)) stop(sprintf("missing %s", nm))',
+    'if (!is.function(stats::sd)) stop("no stats")',
+    'if (exists("resolve_model")) stop("resolve_model is visible")',
+    'if (exists(".lb_fold_log_lik")) stop(".lb_fold_log_lik is visible")')
+  expect_identical(names(read_methods(local_methods_file(c(probe, IS_RAW)))),
+                   "is_raw")
+  ## An internal function is not visible, and the message names the file.
+  f <- local_methods_file(c("x <- .lb_fold_log_lik()", IS_RAW))
+  expect_error(read_methods(f), ".lb_fold_log_lik", fixed = TRUE)
+  expect_error(read_methods(f), basename(f), fixed = TRUE)
+})
+
+# ── One test per rule of a methods file ────────────────────────────────
+
+test_that("a methods file that breaks a rule is refused", {
+  bad <- list(
+    none     = "x <- 1",
+    empty    = "methods <- list()",
+    notentry = 'methods <- list(list(id = "a1"))',
+    notlist  = sprintf("methods <- %s", entry_code("a1")),
+    badid    = sprintf("methods <- list(%s)", entry_code("1a")),
+    dotid    = sprintf("methods <- list(%s)", entry_code("is.raw")),
+    badname  = sprintf("methods <- list(b = %s)", entry_code("a1")),
+    dup      = c(sprintf("e <- %s", entry_code("a1")), "methods <- list(e, e)"),
+    builtin  = sprintf("methods <- list(%s)", entry_code("psis")),
+    keyword  = sprintf("methods <- list(%s)", entry_code("headline")),
+    oldid    = sprintf("methods <- list(%s)", entry_code("between")),
+    composite = paste0('methods <- list(method_entry("c1", kind = "composite",',
+                       ' columns = c("elpd_c1", "mcse_c1"),',
+                       ' components = "psis", rule = function(row) 0))'),
+    derived  = paste0('methods <- list(method_entry("d1", kind = "derived",',
+                      ' columns = c("elpd_d1", "mcse_d1"),',
+                      ' components = "psis"))'),
+    family   = sprintf("methods <- list(%s)",
+                       entry_code("a1", ', family = "psis"')),
+    devdeps  = sprintf("methods <- list(%s)",
+                       entry_code("a1", ', dev_deps = "iwmm"')),
+    othercol = paste0('methods <- list(method_entry("a1",',
+                      ' estimate = function(...) list(),',
+                      ' columns = c("elpd_a1", "mcse_a1", "k_psis")))'),
+    nomcse   = paste0('methods <- list(method_entry("a1",',
+                      ' estimate = function(...) list(),',
+                      ' columns = "elpd_a1"))'),
+    error    = paste0('methods <- list(method_entry("a1",',
+                      ' estimate = function(...) list(),',
+                      ' columns = "elpd_a1", family = "nope"))'),
+    ## Package internals are not visible inside the file.
+    sandbox  = 'methods <- list(resolve_model("sleep"))')
+  pat <- c(none = "assign a list", empty = "non-empty list",
+           notentry = "not a method_entry", notlist = "wrap it in list()",
+           badid = "invalid id", dotid = "invalid id",
+           badname = "named 'b'", dup = "duplicate id",
+           builtin = "built-in methods", keyword = "selection keywords",
+           oldid = "old ids of built-in methods",
+           composite = "has kind 'composite'", derived = "has kind 'derived'",
+           family = "has family 'psis'", devdeps = "declares `dev_deps`",
+           othercol = "without its id", nomcse = "has no column mcse_a1",
+           error = "`family` must be one of", sandbox = "resolve_model")
+  for (nm in names(bad)) {
+    f <- local_methods_file(bad[[nm]])
+    expect_error(read_methods(f), pat[[nm]], fixed = TRUE, info = nm)
+    ## Every message names the file.
+    expect_error(read_methods(f), basename(f), fixed = TRUE, info = nm)
+  }
+  expect_error(read_methods(file.path(tempdir(), "no_such_methods.R")),
+               "not found")
+  expect_error(read_methods(c("a", "b")), "one file path")
+  expect_error(read_methods(""), "one file path")
+})
+
+test_that("the check names its source and refuses an entry without estimate", {
+  e <- read_methods(local_methods_file(IS_RAW))$is_raw
+  e$estimate <- NULL
+  expect_error(.lb_check_user_methods(list(e), "methods"),
+               "methods: method is_raw needs an `estimate` function",
+               fixed = TRUE)
+  ## A list element that is not an entry, named by the caller's `where`.
+  expect_error(.lb_check_user_methods(list(1), "my source"),
+               "my source: element 1 of `methods` is not a method_entry()",
+               fixed = TRUE)
+  ## The check keys the result by id and sets `headline = FALSE`.
+  e2 <- read_methods(local_methods_file(IS_RAW))$is_raw
+  e2$headline <- TRUE
+  out <- .lb_check_user_methods(list(e2), "methods")
+  expect_identical(names(out), "is_raw")
+  expect_false(out$is_raw$headline)
+})
+
+test_that("a column of a built-in method or of another user method is refused", {
+  ## `psis_ij` passes the id rules, but `mcse_psis_ij` is a `psis` column.
+  f <- local_methods_file(sprintf("methods <- list(%s)", entry_code("psis_ij")))
+  expect_error(read_methods(f), "mcse_psis_ij are also columns of another method",
+               fixed = TRUE)
+  ## Two user ids whose columns meet: `a` with `elpd_a_b`, and `a_b`.
+  a <- method_entry("a", estimate = function(...) list(),
+                    columns = c("elpd_a", "mcse_a", "elpd_a_b"))
+  ab <- method_entry("a_b", estimate = function(...) list(),
+                     columns = c("elpd_a_b", "mcse_a_b"))
+  expect_error(.lb_check_user_methods(list(a, ab), "methods"),
+               "elpd_a_b are also columns of another method", fixed = TRUE)
+})
+
+# ── The methods argument ───────────────────────────────────────────────
+
+test_that("the methods argument takes ids, keywords, entries and lists", {
+  my <- read_methods(local_methods_file(IS_RAW))
+
+  a <- .lb_methods_arg("psis")
+  expect_identical(a$ids, "psis")
+  expect_length(a$entries, 0L)
+  a <- .lb_methods_arg(c("headline", "psis"))
+  expect_identical(a$ids, c("headline", "psis"))
+  expect_length(a$entries, 0L)
+
+  a <- .lb_methods_arg(my$is_raw)
+  expect_identical(a$ids, "is_raw")
+  expect_identical(names(a$entries), "is_raw")
+  expect_identical(a$entries$is_raw, my$is_raw)
+
+  a <- .lb_methods_arg(my)
+  expect_identical(a$ids, "is_raw")
+  expect_identical(names(a$entries), "is_raw")
+
+  a <- .lb_methods_arg(list(my$is_raw, "psis", "headline"))
+  expect_identical(a$ids, c("is_raw", "psis", "headline"))
+  expect_identical(names(a$entries), "is_raw")
+
+  ## A built-in entry passed as an object is its id.
+  a <- .lb_methods_arg(METHOD_REGISTRY$psis)
+  expect_identical(a$ids, "psis")
+  expect_length(a$entries, 0L)
+
+  ## A changed copy of a built-in entry is a user entry, so its id is
+  ## refused.
+  p2 <- METHOD_REGISTRY$psis
+  p2$description <- "changed"
+  expect_error(.lb_methods_arg(p2), "built-in methods")
+
+  ## Refusals.
+  expect_error(.lb_methods_arg(c("psis", "psis")), "given twice")
+  expect_error(.lb_methods_arg(list(my$is_raw, "is_raw")), "given twice")
+  expect_error(.lb_methods_arg(list(1)),
+               "neither a method id nor a method_entry")
+  expect_error(.lb_methods_arg(42), "give method ids")
+  expect_error(.lb_methods_arg(list()), "no method given")
+  expect_error(.lb_methods_arg(character(0)), "no method given")
+  ## The name of the caller is in the message.
+  expect_error(.lb_methods_arg(42, "build_audit(methods=)"),
+               "build_audit(methods=): give method ids", fixed = TRUE)
+})
+
+test_that("an entry of a methods file registers and resolves by id", {
+  my <- read_methods(local_methods_file(IS_RAW))
+  old <- .lb_push_methods(.lb_methods_arg(my)$entries)
+  withr::defer(.lb_pop_methods(old))
+  expect_identical(.lb_find_method("is_raw")$id, "is_raw")
+  expect_identical(resolve_methods("is_raw"), "is_raw")
+  expect_identical(method_columns("is_raw"),
+                   c("elpd_is_raw", "mcse_is_raw", "k_is_raw"))
+  ## The keyword keeps the built-in methods.
+  expect_false("is_raw" %in% resolve_methods("headline", resolve_model("sleep")))
+})

@@ -11,5 +11,6 @@ METHOD_FAMILIES
 }
 \description{
 Estimator families recognized by \code{\link[=method_entry]{method_entry()}}. One family per
-estimator module in \code{R/est_*.R}.
+estimator module in \code{R/est_*.R}, plus \code{"user"} for a method that a
+methods file defines (\code{\link[=read_methods]{read_methods()}}).
 }

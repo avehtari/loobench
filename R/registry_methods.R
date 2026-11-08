@@ -10,12 +10,17 @@
 #' Method families
 #'
 #' Estimator families recognized by [method_entry()]. One family per
-#' estimator module in `R/est_*.R`.
+#' estimator module in `R/est_*.R`, plus `"user"` for a method that a
+#' methods file defines ([read_methods()]).
 #'
 #' @format Character vector.
 #' @export
 METHOD_FAMILIES <- c("psis", "mm", "mixis", "bridge", "brute",
-                     "integrated")
+                     "integrated", "user")
+
+## The method selection keywords of `resolve_methods()`. They are not
+## method ids, so a user method must not take one of these names.
+.LB_METHOD_KEYWORDS <- c("headline", "reference")
 
 #' Adapter classes
 #'
@@ -165,12 +170,19 @@ est_ref <- function(id) {
 #' @param rule Composite only: function `(row)` returning the composite
 #'   value for one assembled fold row.
 #' @param description One-line human description.
+#' @param flag Optional per-fold diagnostic rule for the audit:
+#'   `NULL` (the audit applies its own rule for the method), one name of
+#'   `columns` (the fold is flagged when that column is above the
+#'   threshold 0.7), or a function `(df)` of the per-fold frame that
+#'   returns `list(fired, keep, rule)`. `fired` and `keep` are logical
+#'   vectors with one element per row of `df`, and `rule` is a string
+#'   that names the rule in the audit report.
 #' @return A list of class `loobench_method`.
 #' @export
 #' @examples
 #' method_entry("demo", family = "psis", estimate = est_ref("demo"),
 #'              columns = c("elpd_demo", "mcse_demo"), needs = "log_lik")
-method_entry <- function(id, family,
+method_entry <- function(id, family = "user",
                          kind = c("estimator", "composite", "derived"),
                          estimate = NULL,
                          columns,
@@ -184,7 +196,8 @@ method_entry <- function(id, family,
                          headline = TRUE,
                          components = NULL,
                          rule = NULL,
-                         description = "") {
+                         description = "",
+                         flag = NULL) {
   kind <- match.arg(kind)
   cost <- match.arg(cost)
 
@@ -228,6 +241,17 @@ method_entry <- function(id, family,
                  paste(METHOD_DEV_DEPS, collapse = ", ")))
   if (!is.character(description) || length(description) != 1L)
     stop(sprintf("method_entry(%s): `description` must be a single string", id))
+  ## `flag` names the method's per-fold diagnostic for the audit. A
+  ## string must be one of the method's own columns, so the rule reads a
+  ## column that the estimator writes.
+  if (!is.null(flag) && !is.function(flag)) {
+    if (!is.character(flag) || length(flag) != 1L || is.na(flag))
+      stop(sprintf(paste0("method_entry(%s): `flag` must be NULL, one name of ",
+                          "`columns`, or a function (df)"), id))
+    if (!(flag %in% columns))
+      stop(sprintf("method_entry(%s): `flag` column %s is not in `columns` (%s)",
+                   id, flag, paste(columns, collapse = ", ")))
+  }
   if (!is.null(requires_program) &&
       (!is.character(requires_program) || length(requires_program) != 1L ||
          !(requires_program %in% METHOD_PROGRAM_ROLES)))
@@ -274,7 +298,7 @@ method_entry <- function(id, family,
                  requires_program = requires_program, cost = cost,
                  headline = headline,
                  components = components, rule = rule,
-                 description = description),
+                 description = description, flag = flag),
             class = "loobench_method")
 }
 
@@ -885,7 +909,7 @@ resolve_methods <- function(ids, spec = NULL) {
   if (!is.character(ids))
     stop("resolve_methods(): `ids` must be a character vector")
 
-  keywords <- c("headline", "reference")
+  keywords <- .LB_METHOD_KEYWORDS
   reg <- .lb_method_set()
   unknown <- setdiff(ids, c(names(reg), keywords))
   if (length(unknown))

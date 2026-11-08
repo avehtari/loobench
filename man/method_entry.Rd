@@ -6,7 +6,7 @@
 \usage{
 method_entry(
   id,
-  family,
+  family = "user",
   kind = c("estimator", "composite", "derived"),
   estimate = NULL,
   columns,
@@ -20,7 +20,8 @@ method_entry(
   headline = TRUE,
   components = NULL,
   rule = NULL,
-  description = ""
+  description = "",
+  flag = NULL
 )
 }
 \arguments{
@@ -75,6 +76,14 @@ from.}
 value for one assembled fold row.}
 
 \item{description}{One-line human description.}
+
+\item{flag}{Optional per-fold diagnostic rule for the audit:
+\code{NULL} (the audit applies its own rule for the method), one name of
+\code{columns} (the fold is flagged when that column is above the
+threshold 0.7), or a function \code{(df)} of the per-fold frame that
+returns \code{list(fired, keep, rule)}. \code{fired} and \code{keep} are logical
+vectors with one element per row of \code{df}, and \code{rule} is a string
+that names the rule in the audit report.}
 }
 \value{
 A list of class \code{loobench_method}.

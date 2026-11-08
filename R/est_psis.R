@@ -68,6 +68,59 @@
   max(1L, as.integer(n))
 }
 
+# ── The two fold helpers for a methods file ───────────────────────────
+##
+## A method from a methods file sees only exported functions
+## (`read_methods()`), so each of the two fold helpers above has an
+## exported wrapper.
+
+#' Per-draw log-likelihood of one fold
+#'
+#' The log-likelihood of the held-out part of one fold, evaluated at
+#' every draw of the full fit. On a LOO cell the fold is one
+#' observation; on a LOGO cell it is the sum over the observations of
+#' the group. An estimator in a methods file ([read_methods()]) calls
+#' this function to get the vector that its importance-sampling recipe
+#' needs.
+#'
+#' @param ad Adapter of the cell, as `run_task()` passes it to the
+#'   estimator.
+#' @param spec Cell id or registry entry.
+#' @param full The full-fit bundle ([fit_bundle()]).
+#' @param fold Fold id: the observation index on a LOO cell, the group
+#'   index on a LOGO cell.
+#' @param memo A [memo_new()] environment, or `NULL` (no cache). An
+#'   estimator passes the `memo` it received, so the cell data and the
+#'   log-likelihood matrix are read once per fold.
+#' @return Numeric vector of length S (the number of draws).
+#' @export
+#' @examples
+#' \dontrun{
+#' ## Inside the `estimate` function of a method entry.
+#' ll <- fold_log_lik(ad, spec, full, fold, memo)
+#' psis_elpd_fold(ll, n_chains = fold_n_chains(sampling, full))
+#' }
+fold_log_lik <- function(ad, spec, full, fold, memo = NULL)
+  .lb_fold_log_lik(ad, spec, full, fold, memo, who = "fold_log_lik")$log_lik
+
+#' Chain count of a fit
+#'
+#' The number of MCMC chains behind the draws, for the autocorrelation
+#' (r_eff) corrections of an MCSE. The fit object is authoritative; a
+#' bundle with draws only falls back to the sampler settings, then to
+#' 1.
+#'
+#' @param sampling The sampler settings of the task
+#'   ([SAMPLING_DEFAULTS]), or `NULL`.
+#' @param full The full-fit bundle ([fit_bundle()]), or `NULL`.
+#' @return One integer, at least 1.
+#' @export
+#' @examples
+#' fold_n_chains(list(chains = 4L))
+#' fold_n_chains(NULL, NULL)
+fold_n_chains <- function(sampling = NULL, full = NULL)
+  .lb_n_chains(sampling, full)
+
 ## The estimator contract: the names of the returned list must match
 ## `METHOD_REGISTRY[[id]]$columns` exactly. Check it here, where
 ## the message names the method, instead of in `assert_schema()`, which
