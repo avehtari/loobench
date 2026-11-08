@@ -35,8 +35,12 @@ plan_sweep(
 \item{cells}{Built-in cell ids, \code{\link[=model_entry]{model_entry()}} objects, or a list of
 them (for example the result of \code{\link[=read_cells]{read_cells()}}).}
 
-\item{methods}{Method ids, or the keywords \code{"headline"} (every method
-the cell supports) and \code{"reference"} (the cell's reference method).}
+\item{methods}{Method ids, the keywords \code{"headline"} (every method
+the cell supports) and \code{"reference"} (the cell's reference method),
+\code{\link[=method_entry]{method_entry()}} objects, or a list of them (for example the result
+of \code{\link[=read_methods]{read_methods()}}). A user method runs on the cells of the sweep
+next to the built-in methods, and the sweep sends its entry to the
+daemons.}
 
 \item{reps}{Reps per cell. Fewer than 100 needs
 \code{allow_reduced_reps = TRUE}.}

@@ -13,7 +13,8 @@ run_task_on_daemon(task_row, pkg_dir, runtime = list())
 \item{pkg_dir}{Package directory on the daemon.}
 
 \item{runtime}{Runtime options; \code{runtime$cells} (user
-\code{\link[=model_entry]{model_entry()}} objects) are registered first; \code{runtime$S} and
+\code{\link[=model_entry]{model_entry()}} objects) and \code{runtime$methods} (user
+\code{\link[=method_entry]{method_entry()}} objects) are registered first; \code{runtime$S} and
 \code{runtime$sampling} resolve the sampler settings.
 \code{runtime$wallguard_selfcancel},
 \code{runtime$slurm_job_id} and \code{runtime$scancel_cmd} control the

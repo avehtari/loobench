@@ -624,6 +624,11 @@ lb_sweep_manifest_entry <- function(args, plan, cl, rep_ids) {
        ## file, the file and its md5, so that the definition of a
        ## finished sweep can be read back. NULL for a built-in cell.
        user_cell = lb_sweep_user_cell(args$user_cells, cl$id),
+       ## The user methods of this cell: the definition of each one, so
+       ## that a resume with another definition stops
+       ## (`lb_user_method_conflict()`). NULL when the cell runs
+       ## built-in methods only.
+       user_methods = lb_sweep_user_methods(args$user_methods, cl$methods),
        ## A site of the user (`site_entry()`, `read_site()`): its fields
        ## and, from a site file, the file and its md5. NULL for a site
        ## name.
@@ -646,6 +651,96 @@ lb_sweep_user_cell <- function(user_cells, id) {
   f <- attr(user_cells, "file")
   list(entry = e, file = f %||% NULL,
        md5 = if (!is.null(f) && file.exists(f)) unname(tools::md5sum(f)) else NULL)
+}
+
+## ── User methods in the sweep manifest ────────────────────────────────
+
+## The manifest record of the user methods that a cell runs, keyed by
+## id, or NULL when the cell runs built-in methods only. `ids` are the
+## resolved method ids of the cell (`plan$cells[[i]]$methods`).
+##
+## The record is the definition of the method, not its entry: the
+## columns, the configuration, the shared intermediates, the batch-size
+## cost, the methods file and the digest of the estimator
+## (`.lb_method_md5()`). `lb_user_method_conflict()` compares a later
+## launch with it.
+lb_sweep_user_methods <- function(user_methods, ids) {
+  um <- user_methods %||% list()
+  mine <- intersect(names(um), as.character(ids))
+  if (!length(mine)) return(NULL)
+  f <- attr(um, "file")
+  recs <- lapply(mine, function(id) {
+    e <- um[[id]]
+    list(id = id, columns = e$columns, config = e$config %||% list(),
+         needs = e$needs %||% character(0), cost = e$cost %||% "fast",
+         file = f %||% NULL, estimate_md5 = .lb_method_md5(e))
+  })
+  stats::setNames(recs, mine)
+}
+
+## One value of a manifest record as text, so that the comparison below
+## does not depend on the type that `jsonlite` read back (an integer and
+## a double of the same value give the same text).
+.lb_json_txt <- function(x) {
+  if (is.null(x) || !length(x)) return("none")
+  as.character(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null",
+                                na = "null", digits = NA))
+}
+
+## A launch into a directory that already holds output, compared with
+## the user methods of this launch. Returns `list(error, warning)`, each
+## NULL or one message:
+##
+##   * error: the manifest of the directory records another definition
+##     of a method that this launch runs under the same id. A resume
+##     would put two estimators in one column set. The fields that
+##     decide are `estimate_md5`, `columns`, `config` and `needs`: each
+##     one changes the numbers of the output. `cost` and `file` are
+##     recorded and not compared: `cost` sets the folds per task, and
+##     the same estimator can come from another path.
+##   * warning: the manifest records no definition for a user method of
+##     this launch, so the estimator of the existing output is not
+##     known. The launch continues, and its manifest records the
+##     definition for later launches.
+##
+## A manifest without `user_methods` and a launch without a user method
+## both give no message.
+lb_user_method_conflict <- function(dir, cell, methods, user_methods) {
+  none <- list(error = NULL, warning = NULL)
+  recs <- lb_sweep_user_methods(user_methods, methods)
+  if (is.null(recs) || !dir.exists(dir)) return(none)
+  if (!length(list.files(dir, pattern = "_rep[0-9]+(\\.rds|_folds)$"))) return(none)
+  mf <- file.path(dir, "_sweep_manifest.json")
+  old <- if (file.exists(mf))
+           tryCatch(jsonlite::read_json(mf, simplifyVector = TRUE),
+                    error = function(e) NULL)
+  rec_old <- (old$user_methods %||% list())
+  keys <- c("estimate_md5", "columns", "config", "needs")
+  differ <- character(0)
+  unknown <- character(0)
+  for (id in names(recs)) {
+    o <- rec_old[[id]]
+    if (is.null(o)) {
+      unknown <- c(unknown, id)
+      next
+    }
+    bad <- Filter(function(k) !identical(.lb_json_txt(o[[k]]),
+                                         .lb_json_txt(recs[[id]][[k]])), keys)
+    if (length(bad))
+      differ <- c(differ, sprintf("%s (%s)", id, paste(bad, collapse = ", ")))
+  }
+  out <- none
+  if (length(differ))
+    out$error <- sprintf(paste0("%s: %s already holds output made with another ",
+                                "definition of method %s. A resume would put two ",
+                                "estimators in one column set; use another tag."),
+                         cell, dir, paste(differ, collapse = "; "))
+  if (length(unknown))
+    out$warning <- sprintf(paste0("%s: the manifest of %s records no definition ",
+                                  "of method %s; the estimator of its existing ",
+                                  "output is not known"),
+                           cell, dir, paste(unknown, collapse = ", "))
+  out
 }
 
 ## Fold count of a cell, or `NA` when the cell data is not on this machine

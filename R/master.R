@@ -957,7 +957,8 @@ compute_launch_args <- function(st) {
 #'   `fold_set`, `out_dir`, `n_folds`, `methods`.
 #' @param pkg_dir Package directory on the daemon.
 #' @param runtime Runtime options; `runtime$cells` (user
-#'   [model_entry()] objects) are registered first; `runtime$S` and
+#'   [model_entry()] objects) and `runtime$methods` (user
+#'   [method_entry()] objects) are registered first; `runtime$S` and
 #'   `runtime$sampling` resolve the sampler settings.
 #'   `runtime$wallguard_selfcancel`,
 #'   `runtime$slurm_job_id` and `runtime$scancel_cmd` control the
@@ -982,6 +983,14 @@ run_task_on_daemon <- function(task_row, pkg_dir, runtime = list()) {
   if (length(runtime$cells)) {
     push <- get0(".lb_push_cells", envir = asNamespace("loobench"), mode = "function")
     push(runtime$cells)
+  }
+  ## User methods (method_entry() objects with their `estimate`
+  ## function) are passed the same way; register them before the task
+  ## resolves its method ids.
+  if (length(runtime$methods)) {
+    push_m <- get0(".lb_push_methods", envir = asNamespace("loobench"),
+                   mode = "function")
+    push_m(runtime$methods)
   }
   ## `[[` and not `$`: `$` matches a list name partially, and a runtime
   ## without `sampling` would return another element whose name starts

@@ -3,9 +3,10 @@
 ## Both build the argument list that `parse_sweep_args()` builds for the
 ## script (`.lb_sweep_args()`), so the R call and `exec/run_sweep.R` run
 ## the same planner (`.lb_plan_sweep_args()`) and the same body
-## (`.lb_run_sweep_args()`). The cells are explicit arguments: they are
-## registered for the call only and sent to the daemons in the task
-## runtime (`R/registry_user.R`).
+## (`.lb_run_sweep_args()`). The cells and the user methods are explicit
+## arguments: they are registered for the call only and sent to the
+## daemons in the task runtime (`R/registry_user.R`,
+## `R/registry_user_methods.R`).
 
 ## The package source directory that the daemons load: the option
 ## `loobench.root`, else the directory of the loaded namespace. Under
@@ -20,6 +21,11 @@
 ## The argument list of `parse_sweep_args()`, from R arguments. `given`
 ## says which of `reps`, `chains`, `iter_warmup`, `iter_sampling` the
 ## caller set: an unset sampler argument keeps the cell's own value.
+##
+## `methods` is a character vector of ids and keywords here: the caller
+## splits the `methods` argument with `.lb_register_methods_arg()` and
+## passes the user entries as `user_methods`, because the ids must
+## already be registered when this function parses `config`.
 #' @noRd
 .lb_sweep_args <- function(cells, methods, reps, chains, iter_warmup,
                            iter_sampling, adapt_delta, max_treedepth,
@@ -28,6 +34,7 @@
                            ij_mcse, config, allow_reduced_reps,
                            keep_ckpts = FALSE, cmdstan = NULL,
                            controls_file = NULL, dry_run = FALSE,
+                           user_methods = list(),
                            given = list(), call_text = "") {
   ca <- .lb_cells_arg(cells, "cells")
   methods <- as.character(methods)
@@ -77,6 +84,8 @@
   user_cells <- ca$entries
   src <- if (is.list(cells)) attr(cells, "file") else NULL
   if (length(user_cells) && !is.null(src)) attr(user_cells, "file") <- src
+  user_methods <- user_methods %||% list()
+  methods_src <- attr(user_methods, "file")
   int_or_na <- function(x) if (is.null(x)) NA_integer_ else as.integer(x)
   chr_or_na <- function(x) if (is.null(x)) NA_character_ else as.character(x)
   list(models = ca$ids, methods = methods, reference_mode = reference_mode,
@@ -89,6 +98,7 @@
        site_source = if (isTRUE(given$site)) "argument" else if (smoke) "test" else "default",
        controls_file = chr_or_na(controls_file), cmdstan = chr_or_na(cmdstan),
        cells_file = chr_or_na(src), user_cells = user_cells,
+       methods_file = chr_or_na(methods_src), user_methods = user_methods,
        manifest_row = NA_integer_, reps_source = if (smoke) "test" else "argument",
        ij_mcse = isTRUE(ij_mcse), sig_figs = NA_integer_, config = config,
        allow_reduced_reps = isTRUE(allow_reduced_reps),
@@ -105,8 +115,12 @@
 #'
 #' @param cells Built-in cell ids, [model_entry()] objects, or a list of
 #'   them (for example the result of [read_cells()]).
-#' @param methods Method ids, or the keywords `"headline"` (every method
-#'   the cell supports) and `"reference"` (the cell's reference method).
+#' @param methods Method ids, the keywords `"headline"` (every method
+#'   the cell supports) and `"reference"` (the cell's reference method),
+#'   [method_entry()] objects, or a list of them (for example the result
+#'   of [read_methods()]). A user method runs on the cells of the sweep
+#'   next to the built-in methods, and the sweep sends its entry to the
+#'   daemons.
 #' @param reps Reps per cell. Fewer than 100 needs
 #'   `allow_reduced_reps = TRUE`.
 #' @param chains,iter_warmup,iter_sampling,adapt_delta,max_treedepth,sig_figs
@@ -159,11 +173,16 @@ plan_sweep <- function(cells, methods = "headline", reps = 100L,
   given <- list(reps = !missing(reps), chains = !missing(chains),
                 iter_warmup = !missing(iter_warmup),
                 iter_sampling = !missing(iter_sampling), site = !missing(site))
-  args <- .lb_sweep_args(cells, methods, reps, chains, iter_warmup, iter_sampling,
+  ## The user methods are registered first: `.lb_sweep_args()` parses
+  ## `config` against the method set of this call, and
+  ## `.lb_plan_sweep_args()` resolves the ids.
+  ma <- .lb_register_methods_arg(methods)
+  on.exit(.lb_pop_methods(ma$old), add = TRUE)
+  args <- .lb_sweep_args(cells, ma$ids, reps, chains, iter_warmup, iter_sampling,
                          adapt_delta, max_treedepth, sig_figs, list(...), smoke,
                          reps_from, tag, root, site, workers, batch_size, time,
                          mem, cpus, job_name, ij_mcse, config, allow_reduced_reps,
-                         given = given,
+                         user_methods = ma$entries, given = given,
                          call_text = paste(deparse(match.call()), collapse = " "))
   old <- .lb_push_cells(args$user_cells)
   on.exit(.lb_pop_cells(old), add = TRUE)
@@ -211,13 +230,17 @@ run_sweep <- function(cells, methods = "headline", reps = 100L,
   given <- list(reps = !missing(reps), chains = !missing(chains),
                 iter_warmup = !missing(iter_warmup),
                 iter_sampling = !missing(iter_sampling), site = !missing(site))
-  args <- .lb_sweep_args(cells, methods, reps, chains, iter_warmup, iter_sampling,
+  ## As in `plan_sweep()`: the user methods are registered before any id
+  ## is resolved, and the registration ends with this call.
+  ma <- .lb_register_methods_arg(methods)
+  on.exit(.lb_pop_methods(ma$old), add = TRUE)
+  args <- .lb_sweep_args(cells, ma$ids, reps, chains, iter_warmup, iter_sampling,
                          adapt_delta, max_treedepth, sig_figs, list(...), smoke,
                          reps_from, tag, root, site, workers, batch_size, time,
                          mem, cpus, job_name, ij_mcse, config, allow_reduced_reps,
                          keep_ckpts = keep_ckpts, cmdstan = cmdstan,
                          controls_file = controls_file, dry_run = dry_run,
-                         given = given,
+                         user_methods = ma$entries, given = given,
                          call_text = paste(deparse(match.call()), collapse = " "))
   old <- .lb_push_cells(args$user_cells)
   on.exit(.lb_pop_cells(old), add = TRUE)

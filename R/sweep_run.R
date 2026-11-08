@@ -122,6 +122,21 @@
                         "of a development checkout; nothing was written or dispatched"),
                  length(dep_errors)), call. = FALSE)
   }
+  ## The same rule for a user method: the manifest of the directory
+  ## records the definition of every user method of its output, and a
+  ## resume with another definition of the same id stops
+  ## (`lb_user_method_conflict()`).
+  um_checks <- lapply(plan$cells, function(cl)
+    lb_user_method_conflict(resume_dir_for(cl$spec, cl$S, args$tag, root = args$root),
+                            cl$id, cl$methods, args$user_methods))
+  for (w in unlist(lapply(um_checks, `[[`, "warning"))) lb_log("WARNING methods: %s", w)
+  um_errors <- unlist(lapply(um_checks, `[[`, "error"))
+  if (length(um_errors)) {
+    for (m in um_errors) lb_log("ERROR methods: %s", m)
+    stop(sprintf(paste0("run_sweep: %d cell(s) would resume with another ",
+                        "definition of a user method; nothing was written or ",
+                        "dispatched"), length(um_errors)), call. = FALSE)
+  }
 
   dirs <- list()
   for (cl in plan$cells) {
@@ -167,6 +182,10 @@
     ## registers them before it resolves a task's cell
     ## (`run_task_on_daemon()`). Empty for built-in cells.
     cells = args$user_cells %||% list(),
+    ## The user methods (method_entry() objects, `estimate` function
+    ## included) of this sweep: every daemon registers them before it
+    ## runs the methods of a fold. Empty for built-in methods.
+    methods = args$user_methods %||% list(),
     ## The sampler settings of the launch other than S (R/sweep_sampler.R);
     ## NULL keeps every cell's own sampler.
     sampler_patch = args$sampler_patch)

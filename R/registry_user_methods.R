@@ -74,6 +74,42 @@
 #' @noRd
 .lb_is_method_entry <- function(x) inherits(x, "loobench_method")
 
+# ── The digest of a method definition ─────────────────────────────────
+
+## The md5 of a text, through a temporary file. The value is a function
+## of the characters only, so two hosts and two R sessions give the same
+## digest for the same text.
+#' @noRd
+.lb_text_md5 <- function(txt) {
+  f <- tempfile("lb_md5")
+  on.exit(unlink(f), add = TRUE)
+  con <- file(f, open = "wb")
+  writeBin(charToRaw(paste(as.character(txt), collapse = "\n")), con)
+  close(con)
+  unname(tools::md5sum(f))
+}
+
+## The md5 of the `estimate` function of a method entry: the text of its
+## formals and its body, and nothing else. The sweep manifest records
+## the value, and a resume with another digest under the same id stops
+## (`lb_user_method_conflict()`).
+##
+## The environment of the function is not part of the digest: it holds
+## the other objects of the methods file, and a comparison of two
+## environments is not defined. `removeSource()` and the `deparse()`
+## control drop the source reference and the formatting of the reading
+## session, so the digest does not depend on `keep.source`. NA when the
+## entry has no `estimate` function.
+#' @noRd
+.lb_method_md5 <- function(entry) {
+  fn <- (entry %||% list())$estimate
+  if (!is.function(fn)) return(NA_character_)
+  fn <- utils::removeSource(fn)
+  ctl <- c("keepInteger", "keepNA")
+  .lb_text_md5(c(deparse(formals(fn), control = ctl),
+                 deparse(body(fn), control = ctl)))
+}
+
 # ── The methods file ──────────────────────────────────────────────────
 
 ## The names a methods file sees, besides the base R functions:
@@ -157,7 +193,12 @@ read_methods <- function(path) {
   path <- normalizePath(path, mustWork = TRUE)
   ns <- topenv(environment())
   env <- new.env(parent = baseenv())
-  for (nm in .LB_METHOD_FILE_SHARE) assign(nm, get(nm, envir = ns), envir = env)
+  ## `removeSource()`: the environment of the file is the environment of
+  ## its estimators, and a sweep sends those functions to its daemons.
+  ## A source reference of a package function carries the text of its
+  ## whole file, which makes one entry about a megabyte.
+  for (nm in .LB_METHOD_FILE_SHARE)
+    assign(nm, utils::removeSource(get(nm, envir = ns)), envir = env)
   tryCatch(sys.source(path, envir = env, keep.source = FALSE),
            error = function(e)
              stop(sprintf("methods file %s: %s", path, conditionMessage(e)),
@@ -325,4 +366,23 @@ read_methods <- function(path) {
                  paste(dup, collapse = ", ")), call. = FALSE)
   if (length(entries)) entries <- .lb_check_user_methods(entries, who)
   list(ids = ids, entries = entries)
+}
+
+## The `methods` argument of a public function, registered for the rest
+## of the call. It must run before `resolve_methods()` and
+## `lb_parse_config()` see the ids: both check an id against the method
+## set of this process. The caller restores the previous state with
+## `on.exit(.lb_pop_methods(<result>$old), add = TRUE)`, so the set is
+## empty again after the call, also after an error.
+##
+## `entries` keeps the attribute `file` of a `read_methods()` result, so
+## that the sweep manifest can record the methods file.
+#' @noRd
+.lb_register_methods_arg <- function(methods, who = "methods") {
+  ma <- .lb_methods_arg(methods, who)
+  src <- if (is.list(methods) && !.lb_is_method_entry(methods))
+           attr(methods, "file") else NULL
+  if (length(ma$entries) && !is.null(src)) attr(ma$entries, "file") <- src
+  ma$old <- .lb_push_methods(ma$entries)
+  ma
 }
