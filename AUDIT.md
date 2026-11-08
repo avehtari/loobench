@@ -598,6 +598,10 @@ The audit prints one line for each skip.  A skip gives no row.
   reference has a fold without a finite value.  The audit then reports
   the cell without a reference (§2.8), and the status is 2.
 - A method with fewer than two usable reps in every arm.
+- A method whose `elpd_<id>` column is in the per-rep files, and whose
+  id is neither built in nor given in `methods`.  The audit writes one
+  line per cell and id.  Give the `method_entry()` of the method in
+  `methods` (`--methods-file`) to score it (§3.2).
 - The self-audit rule: at a method S at or above the S of the
   reference arm, the audit does not score the reference method.  For
   a composite reference, it does not score the two components either.
@@ -655,8 +659,8 @@ the two methods is biased.  It does not show which.
   the row: every rep and every fold, pooled.
 - Each rule defines which records it fires on and which records it
   counts.  `pct_flagged = 100 * (fired and counted) / counted`.
-- `pct_flagged` is `NA` when the method has no rule, when the rule
-  columns are absent, or when no record is counted.
+- `pct_flagged` is `NA` when the method has no `%flag` rule, when the
+  rule columns are absent, or when no record is counted.
 - The Pareto-k threshold is 0.7 for all rules.  This is the PSIS
   reliability threshold for the draw counts of the audit (Vehtari et
   al. 2024).
@@ -686,7 +690,7 @@ the two methods is biased.  It does not show which.
 | `brute_int_<m>` | `k_truncgpd_<id> > 0.7` and `abs(b_hyb_<id>) > 1` | both finite |
 | `brute_marg` | `k_truncgpd_<id> > 0.7` and `abs(b_phys_<id>) > 1` | both finite |
 | `mixis_int_*`, `mixis_bal_int_*` | as `mixis`, on `k_<id>`, `k_<id>_common` | as `mixis` |
-| a user method | the `flag` field of its entry (below) | the records its rule counts |
+| a user method | the `flag` field of its entry (below) | the records with a finite value in the rule column, or the records that `keep` selects |
 
 Definitions:
 
@@ -744,23 +748,26 @@ Definitions:
   k values `NA` comes from a degenerate mixture.  The diagnostic gives
   no information about that fold, so the record counts as flagged.
 - A user method (`GLOSSARY.md` §1) is a `method_entry()` that the
-  caller gives to the audit in its `methods` argument, normally from a
-  methods file (`read_methods()`).
+  caller gives to the audit in its `methods` argument.  The entry
+  normally comes from a methods file (`read_methods()`).
   The `flag` field of the entry gives the rule, in three forms:
-  - one column name of the method: the rule is `<column> > 0.7`, and
-    the counted records are the records with a finite value in that
-    column.  A per-rep file without the column gives no rule.
+  - one column name of the method: the rule is `<column> > 0.7`.  The
+    counted records are the records with a finite value in that
+    column.  A per-rep file without the column gives no `%flag` rule.
   - a function of the per-fold frame: it returns
-    `list(fired, keep, rule)`, one logical value per record in `fired`
-    and in `keep`, and the rule text of the row in `rule`.  `NA` in
-    `fired` counts as not fired, and `NA` in `keep` as not counted.  A
-    function that fails, or returns another shape, gives no rule and one
-    log line that names the method and the reason.
+    `list(fired, keep, rule)`.  `fired` and `keep` hold one logical
+    value per record, and `rule` holds the rule text of the row.  `NA`
+    in `fired` counts as not fired, and `NA` in `keep` as not counted.
+    A function that fails, or returns another shape, gives no `%flag`
+    rule.  The audit then writes one log line that names the method
+    and the reason.
   - `NULL`: the rule is `k_<id> > 0.7` when the per-rep files carry
-    `k_<id>`, and there is no rule otherwise.
+    `k_<id>`.  Without that column the audit gives no `%flag` rule.
 
-  A user method has no bias predictor (`tot_bias_pred` and
-  `rmse_pred` are `NA`) and takes no cell-level override (§3.3).
+  Without a `%flag` rule, `pct_flagged` and `flag_rule` are `NA` and
+  `diag_OK` is the string `"N/A"`.  A user method has no bias
+  predictor (`tot_bias_pred` and `rmse_pred` are `NA`).  It takes no
+  cell-level override (§3.3).
 
 ### 3.3 Cell-level PSIS-hostility override
 
@@ -848,7 +855,7 @@ Two signals enter both summaries:
 | `FP` | over-cautious flag: small bias, small SD, but the method's own MCSE `> 1` |
 | `high-sd-noflag` | no flag, small bias, but `sd > 1`: the diagnostic missed the noise |
 | `NO` | silent failure: no flag and `abs(bias) >= 2`.  This is the bad case. |
-| `N/A` | the method has no rule, or a rule column is absent, or `bias` is `NA` |
+| `N/A` | the method has no `%flag` rule, or a rule column is absent, or `bias` is `NA` |
 
 - A flag on a method with a small bias and a small SD gives `YES`,
   unless the method's own MCSE is above 1 nat.  The flag is

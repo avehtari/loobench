@@ -21,7 +21,7 @@ writes one table with bias, SD, MCSE and diagnostic correctness per
 | `MODEL_REGISTRY`  | `R/registry_models.R`  | 27 cells: 8 brms LOO, 12 brms LOGO, 7 Stan LOO |
 | `METHOD_REGISTRY` | `R/registry_methods.R` | 30 ids: 28 estimators, 1 composite, 1 derived |
 
-- The estimator families are `psis` (1 estimator), `mm` (1), `mixis`
+- The method families are `psis` (1 estimator), `mm` (1), `mixis`
   (2), `bridge` (2), `brute` (2) and `integrated` (20).
 - The composite `cvbridge_mm` combines the columns of `cvbridge` and
   `cvbridge_mmall` with a rule when loobench assembles the per-rep
@@ -112,7 +112,7 @@ model-specific files are prepared versions of the original data.
 | `R/audit_build.R`       | `build_audit()`                                                |
 | `R/check_cell.R`        | `check_cell()`                                                 |
 | `R/registry_user.R`     | cells outside the package: `read_cells()`                      |
-| `R/registry_user_methods.R` | methods outside the package: `read_methods()`               |
+| `R/registry_user_methods.R` | methods outside the package: `read_methods()`              |
 | `R/fit.R`, `R/worker.R` | model fitting and the one worker, `run_task()`                 |
 | `R/est_*.R`             | the estimator modules, one per method family                   |
 | `R/registry_*.R`        | `MODEL_REGISTRY` and `METHOD_REGISTRY`                         |
@@ -247,26 +247,27 @@ no test change; only the content rules of steps 1 to 3 apply.
 
 ## Add a method
 
-A user method is an estimator of yours in a methods file: an R file
-that assigns a list of `method_entry()` results to `methods`.  It
+A user method is an estimator that you define in a methods file: an R
+file that assigns a list of `method_entry()` results to `methods`.  It
 needs no edit of the package and no registry entry.  `?read_methods`
 and `?method_entry` document every rule and every field.
 
 The `estimate` function of an entry has the estimator contract
 `(ad, spec, full, fold, config, rep_id, sampling, memo)`.  It returns
 a named list of scalars whose names are exactly the `columns` of the
-entry, in that order.  The methods file sees the base R functions,
-`method_entry()` and the helpers `fold_log_lik()`, `fold_n_chains()`,
-`psis_elpd_fold()`, `memo_get()`, `fold_obs()`, `ij_total_mcse()` and
-`truncgpd_mcse()`.  It calls any other package with `pkg::fun`.
+entry, in that order.  The methods file can call the base R
+functions, `method_entry()` and the helpers `fold_log_lik()`,
+`fold_n_chains()`, `psis_elpd_fold()`, `memo_get()`, `fold_obs()`,
+`ij_total_mcse()` and `truncgpd_mcse()`.  It calls any other package
+with `pkg::fun`.
 
 Every column carries the method id.  `elpd_<id>` and `mcse_<id>` are
-required, `k_<id>` is the usual diagnostic, and each column is
-`<prefix><id>` or `<prefix><id>_<suffix>` with a prefix of
+required.  `k_<id>` is the usual diagnostic.  Each column is
+`<prefix><id>` or `<prefix><id>_<suffix>`, with a prefix of
 `METHOD_COLUMN_PREFIXES`.  An id starts with a letter and has only
-letters, digits and `_`.  It is not a built-in method id, not a
-selection keyword (`"headline"`, `"reference"`) and not an old id of
-`method_id_map()`.
+letters, digits and `_`.  It must differ from every built-in method
+id, every selection keyword (`"headline"`, `"reference"`) and every
+old id of `method_id_map()`.
 
 The example `inst/examples/methods/is_raw.R` is raw importance
 sampling of the fold, without Pareto smoothing.  Its entry:
@@ -298,29 +299,44 @@ build_audit(cells = "sleep", methods = my_methods)
 
 - `methods` of `run_sweep()`, `plan_sweep()` and `build_audit()` takes
   a `read_methods()` result, one entry, or a list of ids and entries,
-  for example `list("psis", my_methods$is_raw)`.  The `read_methods()`
-  result itself also records the methods file in the sweep manifest.
+  for example `list("psis", my_methods$is_raw)`.  The sweep manifest
+  records the methods file of every entry that a methods file defines.
 - `check_cell()` takes entries only, because its method table already
   lists every built-in estimator.
-- Give the sweep a `tag` of its own, in the results root of the
-  built-in arms.  The audit then scores the method next to them,
-  against the same reference of the cell.
+- Give the sweep its own `tag`, in the results root of the built-in
+  arms.  The audit then scores the method together with the built-in
+  methods, against the same reference of the cell.
 - The scripts read the file with `--methods-file F`
   (`exec/run_sweep.R`, `exec/build_audit.R`, `exec/check_cell.R`).
   The flag registers the methods and selects nothing: `--methods` must
   name the id of each method that the sweep runs.
-- The sweep manifest records the columns, the configuration, the
-  `needs`, the methods file and an md5 of the `estimate` function.  A
-  launch into a directory whose manifest holds another definition of
-  the id stops before it writes anything; use a new `tag`.
+- The sweep manifest records, per user method, the columns, the
+  configuration, the `needs`, the `cost`, the methods file and an md5
+  of the definition.  The md5 covers the `estimate` function.  For an
+  entry from a methods file it also covers every other function and
+  object that the file defines, except `methods` and the helpers that
+  the package puts in the file environment.  For an entry that you
+  build in an R session it covers the `estimate` function alone.  The
+  md5 sorts the objects by name and reads their code, so two hosts
+  with one R version and one locale give the same value.  The manifest
+  records the `cost` and the launch does not compare it.
+- A launch into a sweep directory stops before it writes anything in
+  these cases:
+  - the manifest holds another definition of the id;
+  - the output of the directory holds `elpd_<id>`, and the manifest
+    records no definition of that id;
+  - a column of the method is a column of another method of the
+    manifest.
 
-Limits.  A user method is an estimator: a composite and a derived
-audit row stay built in.  The keyword `"headline"` keeps the built-in
-methods, so a sweep runs a user method only when it names the id.  A
-queue row of `exec/run_queue.R` names built-in ids only.  The audit
-gives such a row no bias predictor, and its cell-total MCSE is the
-root sum of squares of the per-fold MCSEs.  `USER_GUIDE.md` section 14
-explains the whole example file.
+  Use a new `tag` for a new definition (`USER_GUIDE.md` section 14.6).
+
+Limits.  A user method must be an estimator: composites and derived
+audit rows are built-in only.  The keyword `"headline"` selects only
+built-in methods, so a sweep runs a user method only when it names the
+id.  A queue row of `exec/run_queue.R` names built-in ids only.  The
+audit row of a user method has no bias predictor.  Its cell-total MCSE
+is the root sum of squares of the per-fold MCSEs.  `USER_GUIDE.md`
+section 14 explains the example file.
 
 ## Run a sweep
 
@@ -356,7 +372,7 @@ as.data.frame(res)  # reps done and output directory per cell
   each sampler setting its own `tag`.
 - `reps` defaults to 100.  Fewer reps need `allow_reduced_reps = TRUE`.
 - `smoke = TRUE` runs 1 rep at S = 400, only the first fold batch,
-  and checks the columns of the per-rep file.
+  and checks the output columns.
 - `site = "local"` (the default) runs the daemons on this machine.
   `workers` sets their number; the default is the task count, up to
   150.  `site = "cluster"` (a built-in site file) submits SLURM daemons
