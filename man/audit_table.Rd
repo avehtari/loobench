@@ -18,8 +18,15 @@ audit_table(
 
 \item{cells}{Cell ids to score.}
 
-\item{methods}{Method ids to score; \code{NULL} scores every method the
-sweep carries.}
+\item{methods}{\code{NULL} (score every method the sweep carries), method
+ids (score those ids only), \code{\link[=method_entry]{method_entry()}} objects, or a list of
+ids and entries (for example the result of \code{\link[=read_methods]{read_methods()}}). An
+entry is registered for the call, so the audit reads the columns,
+the \code{flag} rule (AUDIT.md §3.2) and the MCSE of that method. Ids
+restrict the scored set; entries alone do not, they add their ids
+to the methods of the per-rep files. A method of the caller whose
+columns are in the per-rep files, but whose entry this argument
+does not give, is not scored.}
 
 \item{S}{Method draw count (4000 in the deliverable).}
 
@@ -33,7 +40,10 @@ first, e.g. \code{c("pred", LB_ARM_PRIORITY)}.}
 A data.frame with 29 columns (see AUDIT.md §1.5 and
 GLOSSARY.md §4), with
 \code{attr(, "provenance")} recording the root, the time and the
-arguments.
+arguments. For the methods of the caller it records
+\code{user_methods} (the ids), \code{user_methods_md5} (the md5 of each
+\code{estimate} function, named by id) and \code{methods_file} (the methods
+file, \code{NA} for entries made in an R session).
 }
 \description{
 One table for every cell, with one row per \verb{(cell, method)} at one

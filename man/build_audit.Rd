@@ -27,7 +27,15 @@ example the result of \code{\link[=read_cells]{read_cells()}}).}
 
 \item{out}{Output directory; default \code{root}.}
 
-\item{methods}{Methods to score; \code{NULL} = every method on disk.}
+\item{methods}{\code{NULL} (every method on disk), method ids,
+\code{\link[=method_entry]{method_entry()}} objects, or a list of ids and entries (for example
+the result of \code{\link[=read_methods]{read_methods()}}). An entry is registered for the
+call, so the audit scores that method next to the built-in ones,
+with its own \code{flag} rule (AUDIT.md §3.2). Ids restrict the scored
+set; entries alone do not. A method of the caller whose columns are
+on disk, but whose entry this argument does not give, is not
+scored. The provenance of the table records the ids, the md5 of
+each \code{estimate} function and the methods file.}
 
 \item{S}{Method draw count(s); several give one table.}
 

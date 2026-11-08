@@ -48,6 +48,11 @@
            call. = FALSE)
     new[[id]] <- entries[[id]]
   }
+  ## The methods file of the entries stays on the registered list, so
+  ## that the provenance of an audit table can name it. The file of this
+  ## push wins; without one, the file of the previous state stays.
+  f <- attr(entries, "file") %||% attr(old, "file")
+  if (!is.null(f)) attr(new, "file") <- f
   assign("methods", new, envir = .lb_user_method_cache)
   invisible(old)
 }
@@ -70,6 +75,25 @@
 ## registered user methods.
 #' @noRd
 .lb_method_set <- function() c(METHOD_REGISTRY, .lb_user_methods())
+
+## The ids of the registered user methods, `character(0)` without any.
+#' @noRd
+.lb_user_method_ids <- function()
+  names(.lb_user_methods()) %||% character(0)
+
+## The methods file of the registered user methods, or NA when the
+## entries were made in an R session.
+#' @noRd
+.lb_user_methods_file <- function()
+  attr(.lb_user_methods(), "file") %||% NA_character_
+
+## The digest of the `estimate` function of every registered user
+## method, named by id (`character(0)` without any). The provenance of
+## an audit table records it, so the table says which estimator produced
+## its user method rows.
+#' @noRd
+.lb_user_method_md5s <- function()
+  vapply(.lb_user_methods(), .lb_method_md5, character(1))
 
 #' @noRd
 .lb_is_method_entry <- function(x) inherits(x, "loobench_method")
@@ -385,4 +409,29 @@ read_methods <- function(path) {
   if (length(ma$entries) && !is.null(src)) attr(ma$entries, "file") <- src
   ma$old <- .lb_push_methods(ma$entries)
   ma
+}
+
+## The `methods` argument of the audit functions ([audit_table()],
+## [audit_table_noref()], [build_audit()]), registered for the rest of
+## the call.
+##
+## A character vector, and `NULL`, keep their meaning: the ids restrict
+## the scored set, `NULL` scores every method that the per-rep files
+## carry. A `method_entry()`, or a list of them (a `read_methods()`
+## result), is registered here, so that the audit finds the columns, the
+## `flag` rule and the MCSE of the method. Entries alone do not restrict
+## the scored set: they add their ids to the methods of the frames. A
+## named id restricts it, as a character vector does.
+##
+## Returns `list(ids, entries, old)`. `ids` is the restriction (`NULL`
+## for "every method present"). The caller restores the method set with
+## `on.exit(.lb_pop_methods(<result>$old), add = TRUE)`.
+#' @noRd
+.lb_audit_methods_arg <- function(methods, who = "methods") {
+  if (is.null(methods) || is.character(methods))
+    return(list(ids = methods, entries = list(), old = .lb_user_methods()))
+  ma <- .lb_register_methods_arg(methods, who)
+  named <- setdiff(ma$ids, names(ma$entries))
+  list(ids = if (length(named)) ma$ids else NULL, entries = ma$entries,
+       old = ma$old)
 }

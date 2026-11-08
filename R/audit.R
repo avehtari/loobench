@@ -659,6 +659,15 @@ compose_hybrids <- function(df, spec = NULL) {
          rule = sprintf("k_w_%s where MM ran, else k_%s; > %g", id, id,
                         .LB_FLAG_K))
   }
+  ## A method that the built-in registry does not have is a method of
+  ## the caller (`method_entry()`, `read_methods()`), registered for this
+  ## call. Its `flag` field gives the rule; the arms below are the
+  ## built-in ids only.
+  if (is.null(METHOD_REGISTRY[[method]])) {
+    entry <- .lb_find_method(method)
+    if (!is.null(entry))
+      return(.lb_user_flag_fired(df, entry, simple, none))
+  }
   cfg_b <- METHOD_REGISTRY$cvbridge$config
   switch(method,
     psis        = simple("k_psis"),
@@ -759,8 +768,67 @@ compose_hybrids <- function(df, spec = NULL) {
     none)
 }
 
+## The `%flag` rule of a method that the built-in registry does not
+## have: the `flag` field of its entry (`method_entry()`), in three
+## forms.
+##
+##   a column name   `<column> > 0.7`, the rule of `simple()`; no
+##                   `%flag` when the frame does not carry the column
+##   a function (df) its result, `list(fired, keep, rule)`
+##   NULL            `k_<id> > 0.7` when the frame carries `k_<id>`,
+##                   else no `%flag` for the method
+##
+## `simple` and `none` are the helpers of `.lb_flag_fired()`, so a column
+## rule reads the same threshold and writes the same rule text as a
+## built-in rule. "No `%flag`" is `none`: `flag_rule` is NA,
+## `pct_flagged` is NA and `diag_OK` is "N/A".
+##
+## A flag function runs inside `tryCatch()`. A function that fails, or
+## returns another shape, gives `none` and one log line that names the
+## method and the reason. The audit of the other methods continues. In
+## the result, NA in `fired` counts as not fired and NA in `keep` as not
+## counted.
+#' @noRd
+.lb_user_flag_fired <- function(df, entry, simple, none) {
+  id <- entry$id
+  flag <- entry$flag
+  if (is.null(flag)) {
+    nm <- sprintf("k_%s", id)
+    return(if (nm %in% names(df)) simple(nm) else none)
+  }
+  if (!is.function(flag)) return(simple(as.character(flag)[[1L]]))
+  reject <- function(why) {
+    lb_log("audit: method %s: the flag function %s; no %%flag for this method",
+           id, why)
+    none
+  }
+  r <- tryCatch(flag(df), error = function(e) e)
+  if (inherits(r, "error"))
+    return(reject(sprintf("failed (%s)", conditionMessage(r))))
+  if (!is.list(r) || is.null(r$fired) || is.null(r$keep))
+    return(reject("returned no list with `fired` and `keep`"))
+  as_mask <- function(x) {
+    v <- tryCatch(as.logical(x), error = function(e) NULL)
+    if (!is.logical(v) || length(v) != nrow(df)) return(NULL)
+    v[is.na(v)] <- FALSE
+    v
+  }
+  fired <- as_mask(r$fired)
+  keep <- as_mask(r$keep)
+  if (is.null(fired) || is.null(keep))
+    return(reject(sprintf(paste0("returned `fired` or `keep` that is not ",
+                                 "logical of length %d"), nrow(df))))
+  rule <- r$rule %||% sprintf("flag function of %s", id)
+  if (!is.character(rule) || length(rule) != 1L || is.na(rule))
+    return(reject("returned a `rule` that is not one string"))
+  list(fired = fired, keep = keep, rule = rule)
+}
+
 ## `%flag` as a percentage, with the cell-level hostility override.
 ## Returns `pct`, the `rule` string and whether the override applied.
+##
+## The override reads the method id, so it applies to `psis_mm` only. A
+## method of the caller takes its own rule and no override.
 #' @noRd
 .lb_flag_rate <- function(df, method, hostile = TRUE) {
   f <- .lb_flag_fired(df, method)
@@ -1346,6 +1414,47 @@ verdict <- function(scores) {
   Filter(Negate(is.null), out)
 }
 
+## The registered user methods of the loaded arms, against the record of
+## each arm's sweep manifest.
+##
+## `_sweep_manifest.json` records, per user method of the sweep, the md5
+## of its `estimate` function (`lb_sweep_user_methods()`). The audit
+## warns and continues when the entry of this call has another md5, or
+## when the manifest has no record of the method: the numbers of the arm
+## then come from another estimator than the entry describes. Each
+## manifest is read once, and only for an arm that carries the `elpd_`
+## column of a user method.
+#' @noRd
+.lb_audit_user_method_check <- function(spec, arms) {
+  um <- .lb_user_methods()
+  if (!length(um) || !length(arms)) return(invisible(NULL))
+  md5 <- .lb_user_method_md5s()
+  short <- function(x) substr(as.character(x), 1L, 8L)
+  for (tag in names(arms)) {
+    df <- arms[[tag]]
+    ids <- Filter(function(id) sprintf("elpd_%s", id) %in% names(df), names(um))
+    if (!length(ids)) next
+    dir <- attr(df, "arm_dir") %||% NA_character_
+    where <- if (is.na(dir)) "?" else basename(dir)
+    mf <- if (is.na(dir)) NA_character_ else file.path(dir, "_sweep_manifest.json")
+    rec <- if (!is.na(mf) && file.exists(mf))
+             tryCatch(jsonlite::read_json(mf, simplifyVector = TRUE)$user_methods,
+                      error = function(e) NULL)
+    for (id in ids) {
+      was <- as.character((rec %||% list())[[id]]$estimate_md5 %||% NA_character_)
+      if (is.na(was))
+        lb_log(paste0("audit WARNING: %s / arm %s: the sweep manifest records no ",
+                      "definition of method %s; the estimator of this output is ",
+                      "not known"), spec$id, where, id)
+      else if (!identical(was, md5[[id]]))
+        lb_log(paste0("audit WARNING: %s / arm %s: method %s ran with another ",
+                      "definition (manifest estimate_md5 %s, the given entry %s)"),
+               spec$id, where, id, short(was), short(md5[[id]]))
+    }
+  }
+  invisible(NULL)
+}
+
 ## Tag preference when several arms carry one method. The ordinary
 ## method arms come first, in the queue's own order of cost. The `ij`
 ## arm is last: that sweep produces the covariance-aware cell-total MCSE
@@ -1454,6 +1563,7 @@ LB_ARM_LAST <- "ij"
                 file.path(root, spec$id), as.integer(S)))
     return(NULL)
   }
+  .lb_audit_user_method_check(spec, arms)
   present <- unique(unlist(lapply(arms, .lb_methods_present, spec = spec)))
 
   ## Read the S = 16000 reference arm when it exists, else fall back to
@@ -1587,8 +1697,15 @@ LB_ARM_LAST <- "ij"
 #'
 #' @param root Results root holding `<cell>/S<S>` directories.
 #' @param cells Cell ids to score.
-#' @param methods Method ids to score; `NULL` scores every method the
-#'   sweep carries.
+#' @param methods `NULL` (score every method the sweep carries), method
+#'   ids (score those ids only), [method_entry()] objects, or a list of
+#'   ids and entries (for example the result of [read_methods()]). An
+#'   entry is registered for the call, so the audit reads the columns,
+#'   the `flag` rule (AUDIT.md §3.2) and the MCSE of that method. Ids
+#'   restrict the scored set; entries alone do not, they add their ids
+#'   to the methods of the per-rep files. A method of the caller whose
+#'   columns are in the per-rep files, but whose entry this argument
+#'   does not give, is not scored.
 #' @param S Method draw count (4000 in the deliverable).
 #' @param ref_S Reference draw count (16000; REFERENCES.md).
 #' @param arm_priority Tag preference when several arms carry a method;
@@ -1597,7 +1714,10 @@ LB_ARM_LAST <- "ij"
 #' @return A data.frame with 29 columns (see AUDIT.md §1.5 and
 #'   GLOSSARY.md §4), with
 #'   `attr(, "provenance")` recording the root, the time and the
-#'   arguments.
+#'   arguments. For the methods of the caller it records
+#'   `user_methods` (the ids), `user_methods_md5` (the md5 of each
+#'   `estimate` function, named by id) and `methods_file` (the methods
+#'   file, `NA` for entries made in an R session).
 #' @export
 #' @examples
 #' # audit_table("refs_loobench", cells = "sleep", S = 4000)
@@ -1607,9 +1727,14 @@ audit_table <- function(root = lb_config()$refs_root,
                         arm_priority = LB_ARM_PRIORITY) {
   if (!is.character(cells) || !length(cells))
     stop("audit_table(): `cells` must be a non-empty character vector")
+  ## The methods of the caller are registered before any column is read:
+  ## `.lb_methods_present()` and `.lb_flag_fired()` both read the method
+  ## set of this process.
+  ma <- .lb_audit_methods_arg(methods, "audit_table()")
+  on.exit(.lb_pop_methods(ma$old), add = TRUE)
   arm_priority <- unique(as.character(arm_priority))
   parts <- lapply(cells, function(c)
-    .lb_audit_cell(root, c, methods, S, ref_S, arm_priority = arm_priority))
+    .lb_audit_cell(root, c, ma$ids, S, ref_S, arm_priority = arm_priority))
   parts <- Filter(Negate(is.null), parts)
   if (!length(parts)) {
     cat("[audit] no cell produced a row\n")
@@ -1624,11 +1749,18 @@ audit_table <- function(root = lb_config()$refs_root,
     package = tryCatch(as.character(utils::packageVersion("loobench")),
                        error = function(e) NA_character_),
     S = as.integer(S), ref_S = as.integer(ref_S),
-    cells = cells, methods = methods %||% "all present",
+    cells = cells, methods = ma$ids %||% "all present",
     arm_priority = arm_priority,
     ## The ids of the user cells (model_entry() objects given to the
     ## call), character(0) without any.
-    user_cells = names(.lb_user_cells()))
+    user_cells = names(.lb_user_cells()),
+    ## The methods of the caller (method_entry() objects given to the
+    ## call): their ids, the md5 of each `estimate` function, named by
+    ## id, and the methods file they came from. character(0) and NA
+    ## without any.
+    user_methods = .lb_user_method_ids(),
+    user_methods_md5 = .lb_user_method_md5s(),
+    methods_file = .lb_user_methods_file())
   out
 }
 
@@ -1692,6 +1824,7 @@ audit_table <- function(root = lb_config()$refs_root,
                 file.path(root, spec$id), as.integer(S)))
     return(NULL)
   }
+  .lb_audit_user_method_check(spec, arms)
   present <- unique(unlist(lapply(arms, .lb_methods_present, spec = spec)))
   use <- intersect(methods %||% present, present)
   if (!length(use)) {
@@ -1803,9 +1936,11 @@ audit_table_noref <- function(root = lb_config()$refs_root, cells,
                               arm_priority = LB_ARM_PRIORITY) {
   if (!is.character(cells) || !length(cells))
     stop("audit_table_noref(): `cells` must be a non-empty character vector")
+  ma <- .lb_audit_methods_arg(methods, "audit_table_noref()")
+  on.exit(.lb_pop_methods(ma$old), add = TRUE)
   arm_priority <- unique(as.character(arm_priority))
   parts <- lapply(cells, function(c)
-    .lb_audit_cell_noref(root, c, methods, S, arm_priority = arm_priority))
+    .lb_audit_cell_noref(root, c, ma$ids, S, arm_priority = arm_priority))
   parts <- Filter(Negate(is.null), parts)
   if (!length(parts)) return(NULL)
   out <- do.call(rbind, parts)
@@ -1815,8 +1950,11 @@ audit_table_noref <- function(root = lb_config()$refs_root, cells,
     package = tryCatch(as.character(utils::packageVersion("loobench")),
                        error = function(e) NA_character_),
     S = as.integer(S), ref_S = NA_integer_,
-    cells = cells, methods = methods %||% "all present",
-    arm_priority = arm_priority, user_cells = names(.lb_user_cells()))
+    cells = cells, methods = ma$ids %||% "all present",
+    arm_priority = arm_priority, user_cells = names(.lb_user_cells()),
+    user_methods = .lb_user_method_ids(),
+    user_methods_md5 = .lb_user_method_md5s(),
+    methods_file = .lb_user_methods_file())
   out
 }
 

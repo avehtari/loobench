@@ -328,6 +328,32 @@
              stringsAsFactors = FALSE, row.names = NULL)
 }
 
+## The `methods` argument of `check_cell()`: `NULL`, one
+## `method_entry()`, or a list of them. The checked entries, keyed by id,
+## for `.lb_push_methods()`.
+##
+## Method ids are refused. The method table lists every estimator of the
+## method set with `available` and `reason`, so it already covers every
+## built-in id; an id in this argument would change nothing and would
+## read as a selection.
+#' @noRd
+.lb_cc_methods_arg <- function(methods) {
+  if (is.null(methods)) return(list())
+  if (is.character(methods))
+    stop(paste0("check_cell(): `methods` takes method_entry() objects (for ",
+                "example the result of read_methods()), not method ids. The ",
+                "method table lists every built-in estimator of the cell."),
+         call. = FALSE)
+  ma <- .lb_methods_arg(methods, "check_cell()")
+  ids <- setdiff(ma$ids, names(ma$entries))
+  if (length(ids))
+    stop(sprintf(paste0("check_cell(): `methods` element(s) %s are method ids; ",
+                        "give method_entry() objects only. The method table ",
+                        "lists every built-in estimator of the cell."),
+                 paste(ids, collapse = ", ")), call. = FALSE)
+  ma$entries
+}
+
 # ── The entry point ───────────────────────────────────────────────────
 
 #' Check a cell before its first sweep
@@ -353,6 +379,14 @@
 #' @param cells A built-in cell id, a [model_entry()] object, or several
 #'   of them (a character vector or a list, for example the result of
 #'   [read_cells()]).
+#' @param methods Methods of the caller: one [method_entry()] object, or
+#'   a list of them (for example the result of [read_methods()]).
+#'   `NULL` checks the built-in methods only. Each entry is registered
+#'   for the call, so the method table has its row with `available` and
+#'   `reason`. Method ids are refused: the table already lists every
+#'   built-in estimator. No step runs an estimator, also with
+#'   `fit = TRUE`; the steps compile the programs of the cell and check
+#'   the log-density identities.
 #' @param fit Also run the compile and short-fit steps.
 #' @param chains,iter_warmup,iter_sampling Arguments of cmdstanr
 #'   `$sample()` for the short fit (`fit = TRUE`).
@@ -368,8 +402,9 @@
 #' r <- check_cell("sleep")
 #' r$ok
 #' summary(check_cell(c("sleep", "sleep_group")))
-check_cell <- function(cells, fit = FALSE, chains = 4L, iter_warmup = 200L,
-                       iter_sampling = 50L) {
+check_cell <- function(cells, methods = NULL, fit = FALSE, chains = 4L,
+                       iter_warmup = 200L, iter_sampling = 50L) {
+  um <- .lb_cc_methods_arg(methods)
   ca <- tryCatch(.lb_cells_arg(cells, "check_cell()"), error = function(e) e)
   if (inherits(ca, "error")) {
     checks <- .lb_cc_item(1L, "cell id", "fail", conditionMessage(ca),
@@ -378,6 +413,8 @@ check_cell <- function(cells, fit = FALSE, chains = 4L, iter_warmup = 200L,
   }
   sampler <- list(chains = as.integer(chains), iter_warmup = as.integer(iter_warmup),
                   iter_sampling = as.integer(iter_sampling))
+  oldm <- .lb_push_methods(um)
+  on.exit(.lb_pop_methods(oldm), add = TRUE)
   old <- .lb_push_cells(ca$entries)
   on.exit(.lb_pop_cells(old), add = TRUE)
   res <- lapply(ca$ids, function(id) .lb_check_one(resolve_model(id), fit, sampler))

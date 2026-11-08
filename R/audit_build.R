@@ -32,7 +32,15 @@
             as.character(prov$S %or% NA), as.character(prov$ref_S %or% NA)),
     sprintf("provenance: methods = %s",
             paste(as.character(prov$methods %or% "all present"),
-                  collapse = ",")))
+                  collapse = ",")),
+    ## The methods of the caller, with the digest of each estimator, so
+    ## that the log of the build names the definition it scored.
+    if (length(prov$user_methods))
+      sprintf("provenance: user methods = %s (file %s)",
+              paste(sprintf("%s@%s", names(prov$user_methods_md5),
+                            substr(prov$user_methods_md5, 1L, 8L)),
+                    collapse = ","),
+              as.character(prov$methods_file %or% "none")))
 }
 
 ## One line per requested cell. Short cells only, so the line stays
@@ -265,7 +273,15 @@
 #'   example the result of [read_cells()]).
 #' @param root Results root of the sweeps.
 #' @param out Output directory; default `root`.
-#' @param methods Methods to score; `NULL` = every method on disk.
+#' @param methods `NULL` (every method on disk), method ids,
+#'   [method_entry()] objects, or a list of ids and entries (for example
+#'   the result of [read_methods()]). An entry is registered for the
+#'   call, so the audit scores that method next to the built-in ones,
+#'   with its own `flag` rule (AUDIT.md §3.2). Ids restrict the scored
+#'   set; entries alone do not. A method of the caller whose columns are
+#'   on disk, but whose entry this argument does not give, is not
+#'   scored. The provenance of the table records the ids, the md5 of
+#'   each `estimate` function and the methods file.
 #' @param S Method draw count(s); several give one table.
 #' @param ref_S Reference draw count.
 #' @param drift Also build the reference drift table.
@@ -292,7 +308,11 @@ build_audit <- function(cells = NULL, root = lb_config()$refs_root, out = NULL,
     on.exit(.lb_pop_cells(old), add = TRUE)
     ids <- ca$ids
   }
-  res <- .lb_build_audit(root = root, out = out, cells = ids, methods = methods,
+  ## The methods of the caller are registered for the whole build, so
+  ## every table of every S sees the same method set.
+  ma <- .lb_audit_methods_arg(methods, "build_audit()")
+  on.exit(.lb_pop_methods(ma$old), add = TRUE)
+  res <- .lb_build_audit(root = root, out = out, cells = ids, methods = ma$ids,
                          S = S, ref_S = ref_S, drift = drift, md = md,
                          dry_run = dry_run, quiet = quiet,
                          arm_priority = arm_priority)

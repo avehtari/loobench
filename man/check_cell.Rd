@@ -6,6 +6,7 @@
 \usage{
 check_cell(
   cells,
+  methods = NULL,
   fit = FALSE,
   chains = 4L,
   iter_warmup = 200L,
@@ -16,6 +17,15 @@ check_cell(
 \item{cells}{A built-in cell id, a \code{\link[=model_entry]{model_entry()}} object, or several
 of them (a character vector or a list, for example the result of
 \code{\link[=read_cells]{read_cells()}}).}
+
+\item{methods}{Methods of the caller: one \code{\link[=method_entry]{method_entry()}} object, or
+a list of them (for example the result of \code{\link[=read_methods]{read_methods()}}).
+\code{NULL} checks the built-in methods only. Each entry is registered
+for the call, so the method table has its row with \code{available} and
+\code{reason}. Method ids are refused: the table already lists every
+built-in estimator. No step runs an estimator, also with
+\code{fit = TRUE}; the steps compile the programs of the cell and check
+the log-density identities.}
 
 \item{fit}{Also run the compile and short-fit steps.}
 

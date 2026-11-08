@@ -1,6 +1,6 @@
 # loobench audit
 
-Last updated: 2026-10-15
+Last updated: 2026-11-08
 
 This document defines how `loobench` scores a cross-validation
 estimator against the reference of a cell.  It covers the inputs and
@@ -686,6 +686,7 @@ the two methods is biased.  It does not show which.
 | `brute_int_<m>` | `k_truncgpd_<id> > 0.7` and `abs(b_hyb_<id>) > 1` | both finite |
 | `brute_marg` | `k_truncgpd_<id> > 0.7` and `abs(b_phys_<id>) > 1` | both finite |
 | `mixis_int_*`, `mixis_bal_int_*` | as `mixis`, on `k_<id>`, `k_<id>_common` | as `mixis` |
+| a method of the caller | the `flag` field of its entry (below) | the records its rule counts |
 
 Definitions:
 
@@ -742,6 +743,23 @@ Definitions:
 - A record of `mixis`, `mixis_bal` or an integrated MixIS id with both
   k values `NA` comes from a degenerate mixture.  The diagnostic gives
   no information about that fold, so the record counts as flagged.
+- A method of the caller is a `method_entry()` of a methods file
+  (`read_methods()`), given to the audit in its `methods` argument.
+  The `flag` field of the entry gives the rule, in three forms:
+  - one column name of the method: the rule is `<column> > 0.7`, and
+    the counted records are the records with a finite value in that
+    column.  A per-rep file without the column gives no rule.
+  - a function of the per-fold frame: it returns
+    `list(fired, keep, rule)`, one logical value per record in `fired`
+    and in `keep`, and the rule text of the row in `rule`.  `NA` in
+    `fired` counts as not fired, and `NA` in `keep` as not counted.  A
+    function that fails, or returns another shape, gives no rule and one
+    log line that names the method and the reason.
+  - `NULL`: the rule is `k_<id> > 0.7` when the per-rep files carry
+    `k_<id>`, and there is no rule otherwise.
+
+  A method of the caller has no bias predictor (`tot_bias_pred` and
+  `rmse_pred` are `NA`) and takes no cell-level override (§3.3).
 
 ### 3.3 Cell-level PSIS-hostility override
 
