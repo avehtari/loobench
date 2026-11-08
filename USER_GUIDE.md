@@ -1,6 +1,6 @@
 # loobench user guide
 
-Last updated: 2026-10-15
+Last updated: 2026-11-08
 
 This guide shows how to run loobench on your own model without
 editing loobench.  You put your files in a directory of your own (a
@@ -26,6 +26,7 @@ it, or start from the templates below.
 11. [Build the audit](#11-build-the-audit)
 12. [Batch runs and the scripts](#12-batch-runs-and-the-scripts)
 13. [Troubleshooting](#13-troubleshooting)
+14. [Add your own method](#14-add-your-own-method)
 
 ## 1. What loobench computes
 
@@ -898,3 +899,267 @@ Rscript exec/build_audit.R --cells-file /path/to/myproject/cells.R --cells cars_
 | a compile fails on a daemon | Run `check_cell(my, fit = TRUE)` on the same machine first.  The daemon output has the compiler messages (master output in mode 1 of section 10). |
 | a daemon runs out of memory | Give fewer `workers`, or more memory per daemon (`resources$mem`). |
 | the audit skips a cell | No method output at `S` (the log line gives the reason). A cell without a reference, or with a missing reference value, gets the section without a reference (section 11). |
+
+## 14. Add your own method
+
+A methods file describes an estimator of your own.  loobench runs it
+on the cells of a sweep next to the built-in methods, and the audit
+scores it against the same reference.  You edit no file of the
+package.
+
+A methods file is R code that assigns a list of `method_entry()`
+results to `methods`.  `read_methods()` reads it in R, and the
+scripts read it with `--methods-file`.  `?method_entry` and
+`?read_methods` document every field and every rule.
+
+### 14.1 The example methods file
+
+`inst/examples/methods/is_raw.R` is a complete methods file.  The
+method `is_raw` estimates the fold elpd with the importance ratios
+`r_s = 1 / p(y_fold | theta_s)` of the full-fit draws, without Pareto
+smoothing:
+
+```
+elpd = -log(mean(r_s))
+```
+
+```r
+est_is_raw <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
+  ## Per-draw log-likelihood of the held-out part of the fold.
+  ll <- fold_log_lik(ad, spec, full, fold, memo)
+  n_chains <- fold_n_chains(sampling, full)
+  S <- length(ll)
+  ## Scale the ratios by their largest value, so that exp() cannot
+  ## overflow. The scale cancels in the ratio sd(r) / mean(r).
+  lr <- -ll
+  m <- max(lr)
+  r <- exp(lr - m)
+  mean_r <- mean(r)
+  elpd <- -(m + log(mean_r))
+  ## The draws are in chain order: S / n_chains draws of each chain.
+  ess <- posterior::ess_mean(matrix(r, ncol = n_chains))
+  ess <- if (is.finite(ess)) min(ess, S) else S
+  mcse <- stats::sd(r) / (mean_r * sqrt(ess))
+  k <- posterior::pareto_khat(r, tail = "right", r_eff = ess / S)
+  list(elpd_is_raw = elpd,
+       mcse_is_raw = mcse,
+       k_is_raw = as.numeric(k))
+}
+
+methods <- list(
+  method_entry(
+    id = "is_raw",
+    estimate = est_is_raw,
+    columns = c("elpd_is_raw", "mcse_is_raw", "k_is_raw"),
+    needs = "log_lik",
+    cost = "fast",
+    description = "Raw importance sampling of the fold, no Pareto smoothing")
+)
+```
+
+The estimator, step by step:
+
+1. `fold_log_lik()` gives the per-draw log-likelihood of the
+   held-out part of the fold: one observation on a LOO cell, the sum
+   over the observations of the group on a LOGO cell.  It reads the
+   cell data and the log-likelihood matrix through the `memo`, so the
+   next method of the same fold takes them from that cache.
+2. The log ratios are `-ll`.  The code subtracts their largest value
+   `m` before `exp()`, so the ratios cannot overflow.  The scale
+   cancels in `sd(r) / mean(r)` and enters the elpd as the term `m`.
+3. The MCSE is the delta-method standard error of `log(mean(r))`:
+   `sd(r) / (mean(r) * sqrt(ess))`.  The draws of one fit are in chain
+   order, so `matrix(r, ncol = n_chains)` has one column per chain,
+   and `posterior::ess_mean()` gives the effective sample size of the
+   ratios.  `fold_n_chains(sampling, full)` gives the chain count.
+4. `k_is_raw` is the Pareto k̂ of the right tail of the ratios, with
+   `r_eff = ess / S`.  It is the diagnostic of the method: above the
+   threshold 0.7 the estimate of the fold is not reliable.
+5. The returned list has the three names of `columns`, in that order.
+   A smoke test (section 14.4) checks the columns of the output.
+
+### 14.2 The entry fields
+
+| field | required | value |
+|---|---|---|
+| `id` | yes | starts with a letter; letters, digits and `_` only; not a built-in method id (`method_ids()`), not `"headline"` or `"reference"`, and not an old id of `method_id_map()` |
+| `estimate` | yes | the function above: `(ad, spec, full, fold, config, rep_id, sampling, memo)`, returning a named list of scalars |
+| `columns` | yes | `elpd_<id>` and `mcse_<id>`, plus any further column `<prefix><id>` or `<prefix><id>_<suffix>` with a prefix of `METHOD_COLUMN_PREFIXES` |
+| `needs` | no | the shared intermediates of `METHOD_NEEDS`; `"log_lik"` for an importance-sampling method.  `"fold_refit"` sets `cost` to `"slow"` |
+| `cost` | no | `"fast"` (default) or `"slow"`: the batch-size default of the master.  One task per rep for a fast method, `ceiling(n_folds / 8)` folds per task for a slow one |
+| `config` | no | named list of method parameters.  The estimator receives it as its `config` argument.  `run_sweep(config = "is_raw.key=value")` and `--config is_raw.key=value` patch one key of it; a key that the entry does not declare stops the call |
+| `fold_kinds` | no | `c("loo", "logo")` by default: the fold kinds the method runs on |
+| `classes` | no | `c("brms", "stan")` by default: the adapter classes the method runs on |
+| `requires_program` | no | one role of `METHOD_PROGRAM_ROLES` (`mixis`, `int`, `isc`, `marg`).  The method then runs only on a cell that declares that program |
+| `flag` | no | the per-fold diagnostic rule of the audit (section 14.5) |
+| `description` | no | one line, for the method table of `check_cell()` |
+
+`kind` is `"estimator"`: a composite and a derived audit row stay
+built in.  `family` is `"user"`, the default of `method_entry()` for a
+method of your own.  `dev_deps` must stay empty: a user method calls
+installed packages only.  `headline` is `FALSE` on every user method,
+so the keyword `"headline"` keeps the built-in methods and a sweep
+runs your method when it names the id.
+
+Every column must carry the id, and no column may be a column of
+another method.  `elpd_<id>` and `mcse_<id>` are required, because the
+audit reads them by name.
+
+### 14.3 What the methods file can see
+
+The file runs in an environment whose parent is `baseenv()`.  It sees
+the base R functions, `method_entry()` and these helpers:
+
+| helper | gives |
+|---|---|
+| `fold_log_lik(ad, spec, full, fold, memo)` | the per-draw log-likelihood vector of the fold (length `S`) |
+| `fold_n_chains(sampling, full)` | the chain count of the fit, for the `r_eff` corrections |
+| `psis_elpd_fold(log_lik, n_chains)` | the whole per-fold PSIS recipe: `elpd`, `mcse`, `k`, `r_eff` and the `loo` object |
+| `truncgpd_mcse(log_lik, y_max)` | the Pareto-corrected (truncGPD) MCSE and the Jensen bias predictor of `log(mean(exp(x)))` |
+| `ij_total_mcse(log_lik, psis_loo, n_chains)` | the covariance-aware IJ cell-total MCSE of a fold matrix |
+| `memo_get(memo, key, compute)` | one value of the per-task cache; it computes the value on the first call |
+| `fold_obs(spec, data, fold)` | the observation indices of the fold |
+
+The file calls any other package with `pkg::fun`, as the example calls
+`posterior::ess_mean()`.  It sees no internal function of loobench.
+
+The environment of the file is the environment of its estimators, and
+a sweep sends those functions to its daemons.  Keep large objects out
+of the file: load data inside the `estimate` function, through the
+adapter and the `memo`.
+
+### 14.4 Check, smoke test, sweep and audit
+
+```r
+my_methods <- read_methods("myproject/methods.R")
+names(my_methods)               # the method ids
+```
+
+`read_methods()` applies every rule of section 14.2 and names the file
+in each message.  Give `my_methods`, or one entry such as
+`my_methods$is_raw`, as the `methods` argument; `my` is the cells of
+section 6:
+
+```r
+r <- check_cell(my, methods = my_methods)
+res <- run_sweep(my, methods = my_methods, smoke = TRUE,
+                 root = "myproject/refs", site = "local", workers = 2)
+res <- run_sweep(my, methods = my_methods, reps = 100, tag = "is_raw",
+                 root = "myproject/refs", site = "local", workers = 4)
+a <- build_audit(my, root = "myproject/refs",
+                 out = "myproject/audit", methods = my_methods)
+```
+
+- `check_cell()` takes entries only, not method ids: its method table
+  already lists every built-in estimator.  The table gets one row per
+  entry, with `available` and the `reason` when the method cannot run
+  on the cell (a fold kind, a class or a missing program).
+- `run_sweep()`, `plan_sweep()` and `build_audit()` take method ids,
+  the keywords, entries, or a list of both, for example
+  `methods = list("psis", my_methods$is_raw)`.  The `read_methods()` result
+  itself also records the methods file in the sweep manifest and in
+  the provenance of the audit table.
+- Run the smoke test first (`smoke = TRUE`): one rep at `S = 400`, the
+  first batch of folds, with a check of the output columns.
+- Give the sweep its own `tag`, in the results root of the other
+  methods of the cell.  The audit loads every arm of the cell at one
+  `S`, so your method is scored next to the built-in methods, against
+  the same reference.
+- `build_audit()` needs the entries: a column set on disk whose method
+  the argument does not give is not scored.  Ids in the argument
+  restrict the scored set; entries alone add their method to it.
+
+The scripts take the same route (section 12):
+
+```sh
+Rscript exec/check_cell.R --cells-file /path/to/myproject/cells.R \
+  --methods-file /path/to/myproject/methods.R --cell cars_lm
+Rscript exec/run_sweep.R --cells-file /path/to/myproject/cells.R \
+  --methods-file /path/to/myproject/methods.R --models cars_lm \
+  --methods is_raw --tag is_raw --root /path/to/myproject/refs \
+  --site local --workers 4 --test
+Rscript exec/build_audit.R --cells-file /path/to/myproject/cells.R \
+  --methods-file /path/to/myproject/methods.R --cells cars_lm \
+  --root /path/to/myproject/refs --out /path/to/myproject/audit
+```
+
+`--methods-file` registers the methods and selects nothing: `--methods`
+must name the id of each method that the sweep runs.  In
+`exec/build_audit.R` the file adds its methods to the scored set, and
+`--methods` restricts it.
+
+### 14.5 The audit row and the `flag` field
+
+The row of a user method has the columns of every other row
+(`AUDIT.md`): the arm, the reference, `tot_bias`, `tot_sd`,
+`tot_rmse`, `tot_mcse`, `pct_flagged`, `verdict` and `diag_OK`.  Three
+values differ from a built-in row:
+
+- the cell-total MCSE is the root sum of squares of the per-fold
+  `mcse_<id>` values (`mcse_source` is `rss`).  The IJ cell-total MCSE
+  and the per-rep `_total` column are built-in method contracts;
+- `tot_bias_pred` and `rmse_pred` are `NA`: a user method has no bias
+  predictor;
+- the cell-level PSIS-hostility override of `psis_mm` never applies.
+
+The `flag` field of the entry gives the per-fold diagnostic rule, in
+three forms (`AUDIT.md` §3.2):
+
+```r
+flag = NULL                 # default: k_<id> > 0.7 when the frame has k_<id>
+flag = "k_is_raw_tail"      # <column> > 0.7, on a column of this method
+flag = function(df)         # your own rule on the per-fold frame
+  list(fired = df$k_is_raw > 0.7 | df$mcse_is_raw > 0.3,
+       keep = is.finite(df$k_is_raw),
+       rule = "k_is_raw > 0.7 or mcse_is_raw > 0.3")
+```
+
+- A column name must be one of the `columns` of the entry.  A per-rep
+  file without that column gives no `%flag`.
+- A function returns one logical value per row of the frame in `fired`
+  and in `keep`, and the rule text of the row in `rule`.  `NA` in
+  `fired` counts as not fired, and `NA` in `keep` as not counted.  A
+  function that fails, or that returns another shape, gives no `%flag`
+  and one log line with the method and the reason; the row is still
+  scored.
+- Without a rule, `pct_flagged` and `flag_rule` are `NA` and `diag_OK`
+  is `N/A`.
+
+### 14.6 Resume, the sweep manifest and the cluster
+
+The sweep manifest of each arm records, per user method: the id, the
+columns, the configuration, the `needs`, the `cost`, the methods file
+and an md5 of the `estimate` function.
+
+- A launch into a directory whose manifest holds another definition of
+  the same id stops before it writes anything.  The md5, the columns,
+  the configuration and the `needs` decide; the error names the fields
+  that differ.  Use a new `tag` for the new definition.
+- A launch into a directory whose manifest records no definition of
+  your method gives a warning and continues: the estimator of the
+  existing output is not known.
+- The audit gives the same warning when the manifest of the arm it
+  reads records another definition, or none.  It scores the row.
+
+On a SLURM cluster only the master reads the methods file.  The sweep
+sends the entries to the daemons in the task runtime, and the daemons
+read no file.  The master process must see the methods file: deploy it
+with the other files of your project, and give an absolute path.  The
+job script and the tmux launcher start the master in the loobench
+directory, so a relative path reads from there.
+
+### 14.7 Limits
+
+- A user method is an estimator.  A composite and a derived audit row
+  stay built in.
+- The keyword `"headline"` keeps the built-in methods.  A sweep, an
+  audit and a check run your method when they name its id or get its
+  entry.
+- A queue row of `exec/run_queue.R` names built-in method ids only.
+  Run a user method with `run_sweep()` or
+  `exec/run_sweep.R --methods-file`.
+- A user method gets no bias predictor, and its cell-total MCSE is the
+  per-fold root sum of squares.
+- `read_methods()` refuses a column that another method already has,
+  a built-in id, a keyword, an old id of the id map, a `family` other
+  than `"user"` and a non-empty `dev_deps`.

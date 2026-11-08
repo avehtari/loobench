@@ -686,7 +686,7 @@ the two methods is biased.  It does not show which.
 | `brute_int_<m>` | `k_truncgpd_<id> > 0.7` and `abs(b_hyb_<id>) > 1` | both finite |
 | `brute_marg` | `k_truncgpd_<id> > 0.7` and `abs(b_phys_<id>) > 1` | both finite |
 | `mixis_int_*`, `mixis_bal_int_*` | as `mixis`, on `k_<id>`, `k_<id>_common` | as `mixis` |
-| a method of the caller | the `flag` field of its entry (below) | the records its rule counts |
+| a user method | the `flag` field of its entry (below) | the records its rule counts |
 
 Definitions:
 
@@ -743,8 +743,9 @@ Definitions:
 - A record of `mixis`, `mixis_bal` or an integrated MixIS id with both
   k values `NA` comes from a degenerate mixture.  The diagnostic gives
   no information about that fold, so the record counts as flagged.
-- A method of the caller is a `method_entry()` of a methods file
-  (`read_methods()`), given to the audit in its `methods` argument.
+- A user method (`GLOSSARY.md` §1) is a `method_entry()` that the
+  caller gives to the audit in its `methods` argument, normally from a
+  methods file (`read_methods()`).
   The `flag` field of the entry gives the rule, in three forms:
   - one column name of the method: the rule is `<column> > 0.7`, and
     the counted records are the records with a finite value in that
@@ -758,7 +759,7 @@ Definitions:
   - `NULL`: the rule is `k_<id> > 0.7` when the per-rep files carry
     `k_<id>`, and there is no rule otherwise.
 
-  A method of the caller has no bias predictor (`tot_bias_pred` and
+  A user method has no bias predictor (`tot_bias_pred` and
   `rmse_pred` are `NA`) and takes no cell-level override (§3.3).
 
 ### 3.3 Cell-level PSIS-hostility override

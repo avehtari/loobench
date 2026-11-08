@@ -112,6 +112,7 @@ model-specific files are prepared versions of the original data.
 | `R/audit_build.R`       | `build_audit()`                                                |
 | `R/check_cell.R`        | `check_cell()`                                                 |
 | `R/registry_user.R`     | cells outside the package: `read_cells()`                      |
+| `R/registry_user_methods.R` | methods outside the package: `read_methods()`               |
 | `R/fit.R`, `R/worker.R` | model fitting and the one worker, `run_task()`                 |
 | `R/est_*.R`             | the estimator modules, one per method family                   |
 | `R/registry_*.R`        | `MODEL_REGISTRY` and `METHOD_REGISTRY`                         |
@@ -244,6 +245,83 @@ paths in its entries are absolute or relative to the cells file. Such
 a cell needs no file in `inst/`, no registry edit, no manifest row and
 no test change; only the content rules of steps 1 to 3 apply.
 
+## Add a method
+
+A user method is an estimator of yours in a methods file: an R file
+that assigns a list of `method_entry()` results to `methods`.  It
+needs no edit of the package and no registry entry.  `?read_methods`
+and `?method_entry` document every rule and every field.
+
+The `estimate` function of an entry has the estimator contract
+`(ad, spec, full, fold, config, rep_id, sampling, memo)`.  It returns
+a named list of scalars whose names are exactly the `columns` of the
+entry, in that order.  The methods file sees the base R functions,
+`method_entry()` and the helpers `fold_log_lik()`, `fold_n_chains()`,
+`psis_elpd_fold()`, `memo_get()`, `fold_obs()`, `ij_total_mcse()` and
+`truncgpd_mcse()`.  It calls any other package with `pkg::fun`.
+
+Every column carries the method id.  `elpd_<id>` and `mcse_<id>` are
+required, `k_<id>` is the usual diagnostic, and each column is
+`<prefix><id>` or `<prefix><id>_<suffix>` with a prefix of
+`METHOD_COLUMN_PREFIXES`.  An id starts with a letter and has only
+letters, digits and `_`.  It is not a built-in method id, not a
+selection keyword (`"headline"`, `"reference"`) and not an old id of
+`method_id_map()`.
+
+The example `inst/examples/methods/is_raw.R` is raw importance
+sampling of the fold, without Pareto smoothing.  Its entry:
+
+```r
+methods <- list(
+  method_entry(
+    id = "is_raw",
+    estimate = est_is_raw,
+    columns = c("elpd_is_raw", "mcse_is_raw", "k_is_raw"),
+    needs = "log_lik",
+    cost = "fast",
+    description = "Raw importance sampling of the fold, no Pareto smoothing")
+)
+```
+
+The same file defines `est_is_raw()`, which calls
+`fold_log_lik(ad, spec, full, fold, memo)` for the per-draw
+log-likelihood of the fold and returns the three columns.
+
+```r
+my_methods <- read_methods(system.file("examples/methods/is_raw.R",
+                                       package = "loobench"))
+check_cell("sleep", methods = my_methods)   # one method-table row per entry
+run_sweep("sleep", methods = my_methods, smoke = TRUE, workers = 2)
+run_sweep("sleep", methods = my_methods, tag = "is_raw", workers = 4)
+build_audit(cells = "sleep", methods = my_methods)
+```
+
+- `methods` of `run_sweep()`, `plan_sweep()` and `build_audit()` takes
+  a `read_methods()` result, one entry, or a list of ids and entries,
+  for example `list("psis", my_methods$is_raw)`.  The `read_methods()`
+  result itself also records the methods file in the sweep manifest.
+- `check_cell()` takes entries only, because its method table already
+  lists every built-in estimator.
+- Give the sweep a `tag` of its own, in the results root of the
+  built-in arms.  The audit then scores the method next to them,
+  against the same reference of the cell.
+- The scripts read the file with `--methods-file F`
+  (`exec/run_sweep.R`, `exec/build_audit.R`, `exec/check_cell.R`).
+  The flag registers the methods and selects nothing: `--methods` must
+  name the id of each method that the sweep runs.
+- The sweep manifest records the columns, the configuration, the
+  `needs`, the methods file and an md5 of the `estimate` function.  A
+  launch into a directory whose manifest holds another definition of
+  the id stops before it writes anything; use a new `tag`.
+
+Limits.  A user method is an estimator: a composite and a derived
+audit row stay built in.  The keyword `"headline"` keeps the built-in
+methods, so a sweep runs a user method only when it names the id.  A
+queue row of `exec/run_queue.R` names built-in ids only.  The audit
+gives such a row no bias predictor, and its cell-total MCSE is the
+root sum of squares of the per-fold MCSEs.  `USER_GUIDE.md` section 14
+explains the whole example file.
+
 ## Run a sweep
 
 `run_sweep()` runs a sweep from R.  It resolves cells and methods,
@@ -262,9 +340,11 @@ as.data.frame(res)  # reps done and output directory per cell
 
 - `cells` takes built-in ids, `model_entry()` objects, or the list
   from `read_cells()`.
-- `methods` takes method ids, `"headline"` (every estimator that is
-  valid on the cell) or `"reference"` (the reference method of the
-  cell, at its reference S of 16000).
+- `methods` takes method ids, `"headline"` (every estimator with
+  `headline = TRUE` that is valid on the cell) or `"reference"` (the
+  reference method of the cell, at its reference S of 16000).  It also
+  takes `method_entry()` objects and the list from `read_methods()`
+  (previous section).
 - The sampler arguments are those of cmdstanr `$sample()`: `chains`
   (default 4), `iter_warmup` (1000), `iter_sampling` (1000),
   `adapt_delta`, `max_treedepth`, `sig_figs`, and other arguments
@@ -297,12 +377,14 @@ Run a smoke test (`smoke = TRUE`) before every full sweep.
 ```sh
 Rscript exec/run_sweep.R --models <ids|all> --methods <ids|headline|reference> \
   --S 4000 --reps 100 [--tag <suffix>] [--root refs_loobench] [--site cluster|local | --site-file F] \
-  [--workers N] [--time HH:MM:SS] [--mem 8G] [--cpus 4] [--job-name J] [--test] [--dry-run]
+  [--workers N] [--time HH:MM:SS] [--mem 8G] [--cpus 4] [--job-name J] [--test] [--dry-run] \
+  [--cells-file F] [--methods-file F]
 ```
 
 | `run_sweep()` argument         | `exec/run_sweep.R` flag                   |
 |--------------------------------|-------------------------------------------|
 | `cells`                        | `--models a,b`, `--cells-file F`          |
+| `methods`                      | `--methods a,b`, `--methods-file F`       |
 | `chains * iter_sampling`       | `--S` (with the chains of the cell)       |
 | `smoke = TRUE`                 | `--test` (also gives `--site local`)      |
 | `dry_run = TRUE`               | `--dry-run`                               |
@@ -430,7 +512,8 @@ argument names with `--` and `-` for `_`:
 
 ```sh
 Rscript exec/build_audit.R [--root DIR] [--out DIR] [--cells a,b] [--cells-file F] \
-  [--methods a,b] [--S 4000] [--ref-S 16000] [--drift] [--md FILE] [--dry-run] [--quiet]
+  [--methods a,b] [--methods-file F] [--S 4000] [--ref-S 16000] [--drift] [--md FILE] \
+  [--dry-run] [--quiet]
 ```
 
 It writes these files to `out` (default: the root):
