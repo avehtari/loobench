@@ -390,7 +390,7 @@ lb_ij_config <- function(config = NULL, on = TRUE) {
 ## @param s the flag value, or `NA` / `NULL` when absent.
 ## @param registry the method registry (injected by the tests).
 ## @return A named list, or `NULL` when `s` is absent.
-lb_parse_config <- function(s, registry = METHOD_REGISTRY) {
+lb_parse_config <- function(s, registry = .lb_method_set()) {
   if (is.null(s) || length(s) != 1L || is.na(s) || !nzchar(s)) return(NULL)
   out <- list()
   for (pair in strsplit(s, ",", fixed = TRUE)[[1L]]) {
@@ -683,7 +683,7 @@ lb_fold_count <- function(spec) {
   if (!is.null(fn)) return(as.integer(fn(spec, ids, nf, batch_size, runtime)))
   cfg_ovr <- (runtime %||% list())$config %||% list()
   entries <- lapply(ids, function(id) {
-    e <- METHOD_REGISTRY[[id]]
+    e <- .lb_find_method(id)
     cf <- cfg_ovr[[id]]
     if (is.list(cf)) e$config <- utils::modifyList(e$config %||% list(), cf)
     e
@@ -762,7 +762,7 @@ lb_job_name <- function(cells) {
                    id, paste(args$methods, collapse = ",")))
     S <- if (args$reference_mode) as.integer(spec$reference$S %||% args$S)
          else as.integer(args$S)
-    entries <- METHOD_REGISTRY[methods]
+    entries <- .lb_method_set()[methods]
     slow    <- any(vapply(entries, function(e) identical(e$cost, "slow"), logical(1)))
     nf <- as.integer(fold_count(spec))
     if (is.na(nf))

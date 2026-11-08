@@ -302,11 +302,11 @@
 ## Every estimator id: can it run on the cell, and why not.
 #' @noRd
 .lb_cc_methods <- function(spec) {
-  est <- Filter(function(id) identical(METHOD_REGISTRY[[id]]$kind, "estimator"),
-                names(METHOD_REGISTRY))
+  reg <- .lb_method_set()
+  est <- Filter(function(id) identical(reg[[id]]$kind, "estimator"), names(reg))
   head <- tryCatch(resolve_methods("headline", spec), error = function(e) character(0))
   reason <- vapply(est, function(id) {
-    e <- METHOD_REGISTRY[[id]]
+    e <- reg[[id]]
     role <- e$requires_program %||% NULL
     if (!spec$class %in% e$classes)
       return(sprintf("class %s not supported", spec$class))
@@ -318,7 +318,10 @@
       return(sprintf("mode %s not in integration", e$config$mode %||% "?"))
     if (!.method_mixture_for(id, spec))
       return("needs a mixture program (adapter_opts$mixis_mode)")
-    if (!id %in% head) return("excluded by methods_supported")
+    ## The "headline" keyword lists the built-in methods only, so the
+    ## `methods_supported` subset of the cell applies to those ids.
+    if (!is.null(METHOD_REGISTRY[[id]]) && !id %in% head)
+      return("excluded by methods_supported")
     ""
   }, character(1))
   data.frame(method = est, available = !nzchar(reason), reason = reason,

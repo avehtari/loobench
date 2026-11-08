@@ -191,7 +191,7 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
   if (!is.list(est_ovr) || !is.list(cfg_ovr))
     stop("run_task(): runtime$estimators and runtime$config must be lists")
   out <- lapply(ids, function(id) {
-    e <- METHOD_REGISTRY[[id]]
+    e <- .lb_find_method(id)
     fn <- est_ovr[[id]]
     if (!is.null(fn)) {
       if (!is.function(fn))

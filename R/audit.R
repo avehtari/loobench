@@ -188,7 +188,7 @@
 ## column its registry entry declares.
 #' @noRd
 .lb_elpd_col <- function(id) {
-  entry <- METHOD_REGISTRY[[id]]
+  entry <- .lb_find_method(id)
   if (is.null(entry))
     stop(sprintf("unknown method id: %s", paste(id, collapse = ", ")))
   if (!identical(entry$kind, "estimator")) entry$columns[[1L]]
@@ -235,7 +235,7 @@
 ##   3. the re-derivation from the diagnostics.
 #' @noRd
 .lb_composite_applied <- function(df, id) {
-  entry <- METHOD_REGISTRY[[id]]
+  entry <- .lb_find_method(id)
   own <- sprintf("mm_%s_applied", id)
   if (own %in% names(df)) {
     ap <- as.logical(df[[own]])
@@ -468,7 +468,7 @@ load_sweep <- function(dir) {
 ## the components are not both present.
 #' @noRd
 .lb_compose_one <- function(df, id, spec) {
-  entry <- METHOD_REGISTRY[[id]]
+  entry <- .lb_find_method(id)
   if (!is.null(spec) && !.method_valid_for(id, spec)) return(df)
   plain <- sprintf("elpd_%s", entry$components[[1L]])
   resc  <- sprintf("elpd_%s", entry$components[[2L]])
@@ -814,7 +814,7 @@ compose_hybrids <- function(df, spec = NULL) {
     ap <- .lb_brute_mm_applied(df)$applied
     return(ifelse(ap, .lb_num_col(df, tg_mm), .lb_num_col(df, tg_bf)))
   }
-  entry <- METHOD_REGISTRY[[method]]
+  entry <- .lb_find_method(method)
   if (identical(entry$kind, "composite")) {
     plain <- sprintf("mcse_%s", entry$components[[1L]])
     resc  <- sprintf("mcse_%s", entry$components[[2L]])
@@ -914,7 +914,7 @@ aggregate_per_rep <- function(df, method, n_folds_expected = NULL,
                               ij = attr(df, "ij")) {
   if (!is.data.frame(df) || !nrow(df))
     stop("aggregate_per_rep(): `df` must be a non-empty data.frame")
-  if (!(method %in% names(METHOD_REGISTRY)))
+  if (is.null(.lb_find_method(method)))
     stop(sprintf("aggregate_per_rep(): unknown method id: %s", method))
   if (!all(c("rep_id", "fold") %in% names(df)))
     stop("aggregate_per_rep(): `df` needs rep_id and fold columns")
@@ -922,7 +922,7 @@ aggregate_per_rep <- function(df, method, n_folds_expected = NULL,
   if (!(col %in% names(df)))
     stop(sprintf(paste0("aggregate_per_rep(%s): the frame has no `%s`. %s"),
                  method, col,
-                 if (identical(METHOD_REGISTRY[[method]]$kind, "composite"))
+                 if (identical(.lb_find_method(method)$kind, "composite"))
                    "Call compose_hybrids() first."
                  else "The sweep did not run this method."))
 
@@ -1232,7 +1232,7 @@ verdict <- function(scores) {
   Filter(function(id) {
     if (!.method_valid_for(id, spec)) return(FALSE)
     .lb_elpd_col(id) %in% names(df)
-  }, names(METHOD_REGISTRY))
+  }, names(.lb_method_set()))
 }
 
 ## The self-audit rule: a method that is the cell's reference, or a
@@ -1247,7 +1247,7 @@ verdict <- function(scores) {
 .lb_reference_family <- function(spec) {
   id <- spec$reference$method %||% NULL
   if (is.null(id)) return(character(0))
-  entry <- METHOD_REGISTRY[[id]]
+  entry <- .lb_find_method(id)
   if (!is.null(entry) && identical(entry$kind, "composite"))
     c(id, entry$components)
   else id
@@ -1649,8 +1649,8 @@ audit_table <- function(root = lb_config()$refs_root,
 ## `.LB_NOREF_BASE_ORDER`, else the first method in registry order.
 #' @noRd
 .lb_noref_base <- function(methods) {
-  in_reg <- c(intersect(names(METHOD_REGISTRY), methods),
-              setdiff(methods, names(METHOD_REGISTRY)))
+  known <- names(.lb_method_set())
+  in_reg <- c(intersect(known, methods), setdiff(methods, known))
   for (p in .LB_NOREF_BASE_ORDER) {
     hit <- in_reg[grepl(p, in_reg)]
     if (length(hit)) return(hit[[1L]])

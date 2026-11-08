@@ -158,11 +158,11 @@ lb_load_dev_deps <- function(quiet = TRUE) {
 ## components. Unknown ids contribute nothing.
 .lb_methods_dev_deps <- function(methods) {
   ids <- unique(unlist(lapply(methods, function(m) {
-    e <- METHOD_REGISTRY[[m]]
+    e <- .lb_find_method(m)
     if (is.null(e)) character(0)
     else if (identical(e$kind, "composite")) c(m, e$components) else m
   }), use.names = FALSE))
-  sort(unique(unlist(lapply(ids, function(m) METHOD_REGISTRY[[m]]$dev_deps),
+  sort(unique(unlist(lapply(ids, function(m) .lb_find_method(m)$dev_deps),
                      use.names = FALSE)))
 }
 

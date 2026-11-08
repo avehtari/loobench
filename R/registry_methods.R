@@ -795,10 +795,11 @@ METHOD_REGISTRY <- .method_registry(
 #' @examples
 #' method_ids("composite")
 method_ids <- function(kind = NULL) {
-  ids <- names(METHOD_REGISTRY)
+  reg <- .lb_method_set()
+  ids <- names(reg)
   if (is.null(kind)) return(ids)
   kind <- match.arg(kind, c("estimator", "composite", "derived"))
-  ids[vapply(METHOD_REGISTRY, function(e) identical(e$kind, kind),
+  ids[vapply(reg, function(e) identical(e$kind, kind),
              logical(1))]
 }
 
@@ -810,10 +811,11 @@ method_ids <- function(kind = NULL) {
 #' @examples
 #' method_columns("psis")
 method_columns <- function(id) {
-  if (!is.character(id) || length(id) != 1L || !(id %in% names(METHOD_REGISTRY)))
+  entry <- .lb_find_method(id)
+  if (is.null(entry))
     stop(sprintf("method_columns(): unknown method id: %s",
                  paste(id, collapse = ", ")))
-  METHOD_REGISTRY[[id]]$columns
+  entry$columns
 }
 
 #' Columns contributed by the composites among `ids`
@@ -829,12 +831,13 @@ method_columns <- function(id) {
 #' composite_columns(c("psis", "cvbridge_mm"))
 composite_columns <- function(ids) {
   if (!length(ids)) return(character(0))
-  unknown <- setdiff(ids, names(METHOD_REGISTRY))
+  reg <- .lb_method_set()
+  unknown <- setdiff(ids, names(reg))
   if (length(unknown))
     stop(sprintf("composite_columns(): unknown method id(s): %s",
                  paste(unknown, collapse = ", ")))
   comp <- Filter(function(e) identical(e$kind, "composite"),
-                 METHOD_REGISTRY[ids])
+                 reg[ids])
   unique(unlist(lapply(comp, function(e) e$columns), use.names = FALSE)) %||%
     character(0)
 }
@@ -883,31 +886,32 @@ resolve_methods <- function(ids, spec = NULL) {
     stop("resolve_methods(): `ids` must be a character vector")
 
   keywords <- c("headline", "reference")
-  unknown <- setdiff(ids, c(names(METHOD_REGISTRY), keywords))
+  reg <- .lb_method_set()
+  unknown <- setdiff(ids, c(names(reg), keywords))
   if (length(unknown))
     stop(sprintf(paste0("resolve_methods(): unknown method id(s): %s. %s",
                         "method_ids() lists the method ids."),
                  paste(unknown, collapse = ", "),
-                 .lb_did_you_mean(unknown, c(names(METHOD_REGISTRY), keywords))))
+                 .lb_did_you_mean(unknown, c(names(reg), keywords))))
 
-  derived <- Filter(function(id) identical(METHOD_REGISTRY[[id]]$kind, "derived"),
-                    intersect(ids, names(METHOD_REGISTRY)))
+  derived <- Filter(function(id) identical(reg[[id]]$kind, "derived"),
+                    intersect(ids, names(reg)))
   if (length(derived))
     stop(sprintf(paste0("resolve_methods(): %s is a derived audit row, not a ",
                         "method; run %s, which writes its columns"),
                  paste(derived, collapse = ", "),
                  paste(unique(unlist(lapply(derived, function(id)
-                   METHOD_REGISTRY[[id]]$components))), collapse = ", ")))
+                   reg[[id]]$components))), collapse = ", ")))
   expanded <- unlist(lapply(ids, function(id) {
     if (identical(id, "headline")) return(.headline_ids(spec))
     if (identical(id, "reference")) return(.reference_ids(spec))
-    e <- METHOD_REGISTRY[[id]]
+    e <- reg[[id]]
     if (identical(e$kind, "composite")) e$components else id
   }), use.names = FALSE)
 
   ## Components of composites may themselves be composites.
   out <- unlist(lapply(expanded, function(id) {
-    e <- METHOD_REGISTRY[[id]]
+    e <- reg[[id]]
     if (identical(e$kind, "composite")) e$components else id
   }), use.names = FALSE)
   out <- unique(out %||% character(0))
@@ -933,7 +937,7 @@ resolve_methods <- function(ids, spec = NULL) {
                    spec$id %||% "<unnamed>",
                    paste(vapply(no_stan, function(id)
                      sprintf("%s needs \"%s\"", id,
-                             METHOD_REGISTRY[[id]]$requires_program),
+                             reg[[id]]$requires_program),
                      character(1)), collapse = "; "),
                    if (length(spec$programs))
                      paste(names(spec$programs), collapse = ", ") else "none"))
@@ -942,7 +946,7 @@ resolve_methods <- function(ids, spec = NULL) {
 }
 
 .method_valid_for <- function(id, spec) {
-  e <- METHOD_REGISTRY[[id]]
+  e <- .lb_find_method(id)
   cls <- spec$class %||% NULL
   fk  <- spec$fold_kind %||% NULL
   (is.null(cls) || cls %in% e$classes) &&
@@ -953,7 +957,7 @@ resolve_methods <- function(ids, spec = NULL) {
 ## `TRUE` for every method without a `requires_program` role, and for
 ## every method when no `spec` is given.
 .method_program_for <- function(id, spec) {
-  e <- METHOD_REGISTRY[[id]]
+  e <- .lb_find_method(id)
   role <- e$requires_program %||% NULL
   if (is.null(role) || is.null(spec)) return(TRUE)
   if (!(role %in% names(spec$programs %||% list()))) return(FALSE)
@@ -974,7 +978,7 @@ resolve_methods <- function(ids, spec = NULL) {
 ## ([mixture_target()]). `TRUE` for every other method, and for every
 ## method when no `spec` is given.
 .method_mixture_for <- function(id, spec) {
-  needs <- METHOD_REGISTRY[[id]]$needs %||% character(0)
+  needs <- .lb_find_method(id)$needs %||% character(0)
   if (is.null(spec) || !any(needs %in% c("mixture_fit", "mixture_fit_bal")))
     return(TRUE)
   !identical(spec$adapter_opts$mixis_mode %||% "none", "none")
@@ -983,6 +987,8 @@ resolve_methods <- function(ids, spec = NULL) {
 .headline_ids <- function(spec) {
   if (is.null(spec))
     stop("resolve_methods(): keyword \"headline\" needs a `spec`")
+  ## The keyword lists the built-in methods only. A method from a
+  ## methods file runs when the caller names its id.
   ids <- Filter(function(id) identical(METHOD_REGISTRY[[id]]$kind, "estimator"),
                 names(METHOD_REGISTRY))
   ## An estimator with `headline = FALSE` runs only when a sweep names
@@ -1023,12 +1029,12 @@ resolve_methods <- function(ids, spec = NULL) {
   if (is.null(ref) || !length(ref))
     stop(sprintf("resolve_methods(): cell %s declares no reference method",
                  spec$id %||% "<unnamed>"))
-  unknown <- setdiff(ref, names(METHOD_REGISTRY))
+  unknown <- setdiff(ref, names(.lb_method_set()))
   if (length(unknown))
     stop(sprintf("resolve_methods(): cell %s reference is not a method id: %s",
                  spec$id %||% "<unnamed>", paste(unknown, collapse = ", ")))
   unlist(lapply(ref, function(id) {
-    e <- METHOD_REGISTRY[[id]]
+    e <- .lb_find_method(id)
     if (identical(e$kind, "composite")) e$components else id
   }), use.names = FALSE)
 }
