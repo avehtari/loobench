@@ -24,7 +24,11 @@ sweep_job_script(
 
 \item{sweep_args}{The flags of \code{exec/run_sweep.R}, one element per
 word, for example \code{c("--cells-file", "/p/cells.R", "--models", "mymodel", "--methods", "headline")}. \code{--site}, \code{--site-file} and
-\code{--workers} are set by the script and are refused here.}
+\code{--workers} are set by the script and are refused here. The flags
+go into the script as they are given, and the job runs in
+\code{pkg_dir}, so the value of a file flag (\code{--cells-file},
+\code{--methods-file}) is resolved there; give an absolute path for a
+file outside that directory.}
 
 \item{workers}{Number of local daemons.}
 

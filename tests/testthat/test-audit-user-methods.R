@@ -424,6 +424,71 @@ test_that("check_cell lists a user method in its method table", {
   expect_null(.lb_find_method("is_raw"))
 })
 
+# ── exec/build_audit.R --methods-file ─────────────────────────────────
+
+## The script sourced with its main body switched off, as in
+## `test-audit-report.R`.
+ba_env <- function() {
+  e <- new.env(parent = globalenv())
+  assign("LB_SOURCING_FOR_TEST", TRUE, envir = e)
+  sys.source(testthat::test_path("..", "..", "exec", "build_audit.R"), envir = e)
+  e
+}
+
+test_that("build_audit.R --methods-file adds the methods, --methods restricts", {
+  ba <- ba_env()
+  f <- is_raw_file()
+  my <- read_methods(f)
+  expect_true(is.na(ba$ba_args(character(0))$methods_file))
+  expect_identical(ba$ba_args(c("--methods-file", f))$methods_file, f)
+  ## Without the flag the value is the ids alone.
+  expect_identical(ba$ba_methods(ba$ba_args(c("--methods", "psis,mixis"))),
+                   c("psis", "mixis"))
+  expect_null(ba$ba_methods(ba$ba_args(character(0))))
+
+  ## The flag alone: one entry, no restriction of the scored set.
+  m1 <- ba$ba_methods(ba$ba_args(c("--methods-file", f)))
+  expect_identical(attr(m1, "file"), attr(my, "file"))
+  ma1 <- .lb_audit_methods_arg(m1, "build_audit.R")
+  withr::defer(.lb_pop_methods(ma1$old))
+  expect_null(ma1$ids)
+  expect_identical(names(ma1$entries), "is_raw")
+  expect_identical(.lb_find_method("is_raw")$id, "is_raw")
+  .lb_pop_methods(ma1$old)
+
+  ## Both flags: the ids of `--methods` and the ids of the file.
+  m2 <- ba$ba_methods(ba$ba_args(c("--methods", "psis", "--methods-file", f)))
+  ma2 <- .lb_audit_methods_arg(m2, "build_audit.R")
+  withr::defer(.lb_pop_methods(ma2$old))
+  expect_identical(ma2$ids, c("psis", "is_raw"))
+  expect_identical(names(ma2$entries), "is_raw")
+  .lb_pop_methods(ma2$old)
+  expect_null(.lb_find_method("is_raw"))
+
+  ## The restriction and the entries score the same rows as the audit of
+  ## the toy root, so the script and `build_audit()` agree.
+  root <- user_audit_root()
+  tbl <- audit_table(root, cells = "sleep", methods = m2, S = 400L, ref_S = 1600L)
+  expect_setequal(tbl$method, c("psis", "is_raw"))
+
+  ## A missing file names the path; the main body turns the error into
+  ## exit status 1.
+  expect_error(ba$ba_methods(list(methods = NULL, methods_file = "/no/such/file.R")),
+               "methods file not found: /no/such/file.R", fixed = TRUE)
+})
+
+test_that("build_audit.R --help lists --methods-file", {
+  skip_if_not(nzchar(Sys.which("Rscript")), "Rscript not available")
+  root <- testthat::test_path("..", "..")
+  skip_if_not(file.exists(file.path(root, "exec", "build_audit.R")))
+  withr::local_dir(root)
+  out <- suppressWarnings(system2("Rscript", c("exec/build_audit.R", "--help"),
+                                  stdout = TRUE, stderr = TRUE))
+  txt <- paste(out, collapse = "\n")
+  expect_identical(attr(out, "status") %||% 0L, 0L, info = txt)
+  expect_true(grepl("--methods-file FILE", txt, fixed = TRUE))
+})
+
 test_that("check_cell reports a user method that the cell cannot run", {
   logo <- method_entry("is_raw_logo", fold_kinds = "logo",
                        columns = c("elpd_is_raw_logo", "mcse_is_raw_logo"),

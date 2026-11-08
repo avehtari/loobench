@@ -12,7 +12,8 @@ LB_SWEEP_VALUE_FLAGS <- c("--models", "--methods", "--S", "--reps",
                           "--batch-size", "--time", "--mem", "--cpus",
                           "--job-name", "--site", "--controls-file",
                           "--cmdstan", "--manifest-row", "--sig-figs",
-                          "--config", "--cells-file", "--site-file")
+                          "--config", "--cells-file", "--methods-file",
+                          "--site-file")
 LB_SWEEP_SWITCHES    <- c("--test", "--dry-run", "--ij-mcse",
                           "--allow-reduced-reps", "--keep-ckpts", "--help")
 ## `.lb_sweep_sites()` (the site names without a site file) is in R/site.R.
@@ -33,7 +34,10 @@ LB_SWEEP_USAGE <- paste(
   "         [--test] [--dry-run] [--manifest-row K]",
   "         [--allow-reduced-reps] [--keep-ckpts] [--ij-mcse] [--sig-figs N]",
   "         [--config <method>.<key>=<value>[,...]] [--cells-file cells.R]",
+  "         [--methods-file methods.R]",
   "--cells-file F registers the model_entry() cells of the R file F first.",
+  "--methods-file F registers the method_entry() methods of the R file F first;",
+  "  --methods must name the id of each one that the sweep runs.",
   "--site-file F runs SLURM daemons with the site_entry() of the R file F.",
   "--manifest-row K fills --models, --methods, --S, --reps, --tag, --ij-mcse",
   "  and --sig-figs from row K of inst/manifest/sweeps.csv; an explicit flag takes precedence.",
@@ -98,6 +102,41 @@ lb_register_cells_arg <- function(argv) {
   cells
 }
 
+## `--methods-file F` of the scripts: read the methods of F
+## (`read_methods()`) and register them for the rest of the process
+## before `parse_sweep_args()` runs. The parser resolves the ids of
+## `--methods` and parses `--config <method>.<key>=<value>` against the
+## method set of this process, so it must already know the user
+## methods. This function evaluates the file; the parser does not.
+##
+## `--methods-file` registers; it selects nothing. A user method runs
+## when `--methods` names its id, as for a built-in method.
+##
+## Returns the entries (an empty list without the flag); the caller puts
+## them in `args$user_methods` with `lb_methods_file_arg()`.
+lb_register_methods_arg <- function(argv) {
+  f <- .lb_flag_value(.lb_normalise_argv(argv), "--methods-file")
+  if (is.null(f)) return(list())
+  methods <- read_methods(f)
+  .lb_push_methods(methods)
+  lb_log("methods file %s: %d method(s): %s", attr(methods, "file"),
+         length(methods), paste(names(methods), collapse = ", "))
+  methods
+}
+
+## The user methods of a script's argument list: the entries that
+## `lb_register_methods_arg()` read, and the absolute path of their
+## methods file. These are the two fields that `run_sweep()` sets
+## (`.lb_sweep_args()`), so the sweep manifest, the task runtime of the
+## daemons and the resume check of the script and of the R call are the
+## same. Unchanged when the launch has no methods file.
+lb_methods_file_arg <- function(args, user_methods = list()) {
+  args$user_methods <- user_methods %||% list()
+  f <- attr(args$user_methods, "file")
+  if (!is.null(f)) args$methods_file <- as.character(f)
+  args
+}
+
 ## The site file of a parsed argument list (`--site-file`,
 ## `LOOBENCH_SITE_FILE`): read it with `read_site()` and set `site` (its
 ## name) and `site_def` (the entry). The parser records only the path,
@@ -121,10 +160,12 @@ lb_site_file_arg <- function(args) {
 ## The row then fills `models`, `methods`, `S`, `reps`, `tag`, the IJ
 ## switch (`ij_mcse`) and the precision (`sig_figs`); a flag on the
 ## command line takes precedence over the row. User cells
-## (`--cells-file`) must be registered before the call
-## (`lb_register_cells_arg()`); the
-## parser only records the path. `user_cells` is an empty list here; the
-## caller sets it. A site file (`--site-file`, `LOOBENCH_SITE_FILE`) is
+## (`--cells-file`) and user methods (`--methods-file`) must be
+## registered before the call (`lb_register_cells_arg()`,
+## `lb_register_methods_arg()`); the
+## parser only records the paths. `user_cells` and `user_methods` are
+## empty lists here; the caller sets them (`lb_methods_file_arg()` for
+## the methods). A site file (`--site-file`, `LOOBENCH_SITE_FILE`) is
 ## also only recorded: `site_file` is its path and `site` is `NA` until
 ## `lb_site_file_arg()` reads it (`.lb_run_sweep_args()` does).
 ##
@@ -335,6 +376,7 @@ parse_sweep_args <- function(argv,
        controls_file = opt_chr("--controls-file"),
        cmdstan = opt_chr("--cmdstan"),
        cells_file = opt_chr("--cells-file"), user_cells = list(),
+       methods_file = opt_chr("--methods-file"), user_methods = list(),
        manifest_row = row_k, reps_source = reps_source,
        ij_mcse = isTRUE(ij_mcse), sig_figs = sig_figs,
        config = lb_parse_config(if (given("--config")) val("--config") else NULL),

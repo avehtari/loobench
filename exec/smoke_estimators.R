@@ -5,9 +5,13 @@
 ## Runs the requested methods on the first `--folds` folds of one cell,
 ## through the call that the worker makes:
 ##
-##   METHOD_REGISTRY[[m]]$estimate(ad, spec, full, fold,
-##                                 METHOD_REGISTRY[[m]]$config,
-##                                 rep_id, sampling, memo)
+##   .lb_find_method(m)$estimate(ad, spec, full, fold,
+##                               .lb_find_method(m)$config,
+##                               rep_id, sampling, memo)
+##
+## `.lb_find_method()` reads the built-in registry and the methods of a
+## `--methods-file`, so a method of the caller runs here as a built-in
+## method does.
 ##
 ## One memo is shared by every method and every fold, so the fold
 ## refits, the mixture fits, the marginal fits and the integrated
@@ -26,11 +30,16 @@
 ## Usage:
 ##   Rscript exec/smoke_estimators.R --cell sleep --methods psis,cvbridge
 ##                                   [--S 400] [--folds 3] [--out DIR]
+##                                   [--methods-file FILE]
 ##
 ## `--methods` accepts `,` and `+` as separators (a comma inside an
 ## `sbatch --export` value is the variable separator, so `make smoke-est`
 ## sends `a+b+c`) and the [resolve_methods()] keywords `headline` and
 ## `reference`.
+##
+## `--methods-file FILE` registers the `method_entry()` methods of FILE
+## (`read_methods()`) before the ids are resolved, so `--methods` can
+## name them. The flag registers; it selects nothing.
 ##
 ## The smoke test matrix:
 ##
@@ -58,13 +67,14 @@ arg <- function(flag, default) {
 }
 CELL    <- arg("--cell", NA_character_)
 METHODS <- arg("--methods", "headline")
+METHODS_FILE <- arg("--methods-file", NA_character_)
 S       <- as.integer(arg("--S", "400"))
 NFOLDS  <- as.integer(arg("--folds", "3"))
 OUT     <- arg("--out", file.path("refs_loobench", "_smoke"))
 REP_ID  <- 1L
 if (is.na(CELL))
   stop(paste0("usage: smoke_estimators.R --cell <id> [--methods a,b] ",
-              "[--S N] [--folds k] [--out DIR]"))
+              "[--methods-file FILE] [--S N] [--folds k] [--out DIR]"))
 
 ## ── Package + dev deps ─────────────────────────────────────────────────
 
@@ -73,6 +83,13 @@ suppressPackageStartupMessages(devtools::load_all(".", quiet = TRUE))
 dev <- lb_load_dev_deps()
 lb_log("dev deps from source: %s",
        paste(sprintf("%s=%s", names(dev), dev), collapse = " "))
+## The methods of the caller, registered before the ids are resolved.
+if (!is.na(METHODS_FILE)) {
+  .my <- read_methods(METHODS_FILE)
+  .lb_push_methods(.my)
+  lb_log("methods file %s: %d method(s): %s", attr(.my, "file"), length(.my),
+         paste(names(.my), collapse = ", "))
+}
 lb_log("cmdstan %s at %s", cmdstanr::cmdstan_version(), cmdstanr::cmdstan_path())
 
 ## ── Cell, methods, sampler ─────────────────────────────────────────────
@@ -159,7 +176,7 @@ errors  <- list()
 timings <- list()
 
 run_method <- function(id, fold) {
-  entry <- METHOD_REGISTRY[[id]]
+  entry <- .lb_find_method(id)
   t_m <- Sys.time()
   out <- tryCatch(
     entry$estimate(ad, spec, full, fold, entry$config, REP_ID, samp, memo),

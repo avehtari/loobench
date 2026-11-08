@@ -6,6 +6,13 @@
 #   run_sweep_launch.sh <session-name> -- <run_sweep.R args...>
 #   run_sweep_launch.sh kill <session-name> [<job-name>] [--confirm]
 #
+# The arguments after `--` go to run_sweep.R as they are given. The tmux
+# session runs in LOOBENCH_DIR, so the value of a file flag
+# (`--cells-file`, `--methods-file`, `--site-file`) is resolved there;
+# give an absolute path for a file outside that tree. Only the master
+# reads a methods file: the method entries go to the SLURM daemons in
+# the task runtime.
+#
 # Why tmux and never a bare `&`: the mirai master must continue after
 # the ssh connection closes. A master started with `&` stops when the
 # connection closes; its SLURM daemons become orphans and the per-rep

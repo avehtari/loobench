@@ -560,14 +560,20 @@ queue_row_ij_mcse <- function(row) {
 #' `pupil_sigma_group` reference row, for example, has `ij_mcse`
 #' `FALSE` and is a normal batched reference row of 1216 folds.
 #'
+#' The lookup is `.lb_find_method()`, the method set of this process, so
+#' a registered method of the caller answers for its own entry. The
+#' queue manifest has no column for a methods file, so a queue row
+#' names built-in method ids only; a user method runs through
+#' `exec/run_sweep.R --methods-file` or `run_sweep()`.
+#'
 #' @param row one manifest row.
 #' @param ids the resolved method ids of the row.
 #' @return `TRUE` or `FALSE`.
 queue_row_all_folds <- function(row, ids = character(0)) {
   reg <- tryCatch({
     fn <- utils::getFromNamespace(".lb_needs_all_folds", "loobench")
-    reg_env <- utils::getFromNamespace("METHOD_REGISTRY", "loobench")
-    ent <- reg_env[intersect(as.character(ids), names(reg_env))]
+    find <- utils::getFromNamespace(".lb_find_method", "loobench")
+    ent <- Filter(Negate(is.null), lapply(as.character(ids), find))
     length(ent) > 0L && any(vapply(ent, fn, logical(1)))
   }, error = function(e) FALSE)
   isTRUE(reg) || queue_row_ij_mcse(row)

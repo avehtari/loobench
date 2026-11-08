@@ -14,6 +14,7 @@
 ##     [--site cluster|local] [--controls-file F] [--cmdstan PATH]
 ##     [--test] [--dry-run] [--manifest-row K] [--allow-reduced-reps]
 ##     [--keep-ckpts] [--ij-mcse] [--sig-figs N] [--cells-file cells.R]
+##     [--methods-file methods.R]
 ##
 ## Exit status:
 ##
@@ -56,6 +57,24 @@
 ##                        daemons with the task runtime; the sweep
 ##                        manifest records each user entry, the file
 ##                        and its md5.
+##   --methods-file F     read the methods of the methods file F
+##                        (`read_methods()`) before the other flags are
+##                        read, so `--methods` can name its ids and
+##                        `--config <id>.<key>=<value>` can patch their
+##                        configuration. The file is R code that assigns
+##                        a list of `method_entry()` results to
+##                        `methods`. The flag registers; it selects
+##                        nothing: a user method runs when `--methods`
+##                        names its id, as a built-in method does. The
+##                        keyword `headline` keeps the built-in methods.
+##                        The entries go to the daemons with the task
+##                        runtime, so only the master reads the file;
+##                        the sweep manifest records each definition
+##                        with the digest of its estimator, and a resume
+##                        with another definition of the same id stops.
+##                        A job script and the tmux launcher run the
+##                        master in the package directory, so give an
+##                        absolute path for a file outside it.
 ##   --manifest-row K     row K of `inst/manifest/sweeps.csv` fills
 ##                        models / methods / S / reps / tag. A flag on the
 ##                        command line has priority (`--tag` too). A row whose
@@ -153,12 +172,16 @@ if (!exists("LB_SOURCING_FOR_TEST")) {
     quit(status = if (length(argv)) 0L else 2L)
   }
 
-  ## User cells first: the parser checks `--models` against them.
+  ## User cells and user methods first: the parser checks `--models`
+  ## against the cells, and it resolves the ids of `--methods` and the
+  ## `--config` patches against the method set of this process.
   user_cells <- lb_register_cells_arg(argv)
+  user_methods <- lb_register_methods_arg(argv)
   cfg  <- lb_config()
   args <- parse_sweep_args(argv, root_default = cfg$refs_root,
                            site_default = cfg$site)
   args$user_cells <- user_cells
+  args <- lb_methods_file_arg(args, user_methods)
   res <- .lb_run_sweep_args(args, pkg_dir = ".", dev = dev)
   quit(status = res$exit_status)
 }

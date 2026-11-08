@@ -86,6 +86,20 @@ test_that("the launcher keeps a given --site-file and adds no --site", {
   expect_false(grepl("--site ", r$inner, fixed = TRUE))
 })
 
+test_that("the launcher passes --methods-file to run_sweep.R unchanged", {
+  skip_launcher()
+  ## The tmux session runs in LOOBENCH_DIR, so the caller gives an
+  ## absolute path; the launcher changes no argument of run_sweep.R.
+  r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis,is_raw",
+                           "--methods-file", "/p/methods.R", "--site", "cluster"))
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(grepl("--methods-file /p/methods.R --site cluster",
+                    r$inner, fixed = TRUE))
+  ## `printf %q` escapes the comma of a list value; run_sweep.R reads
+  ## `psis\,is_raw` as the two ids.
+  expect_true(grepl("--methods psis\\,is_raw", r$inner, fixed = TRUE))
+})
+
 test_that("the launcher passes LOOBENCH_SITE_FILE as an absolute --site-file", {
   skip_launcher()
   d <- withr::local_tempdir()

@@ -15,6 +15,7 @@
 ##   Rscript exec/build_audit.R [--root DIR] [--out DIR] [--cells a,b,...]
 ##       [--methods a,b,...] [--S 4000] [--ref-S 16000] [--drift]
 ##       [--md FILE] [--dry-run] [--quiet] [--cells-file FILE]
+##       [--methods-file FILE]
 ##
 ## Flags, all optional:
 ##
@@ -42,6 +43,13 @@
 ##                  (`read_cells()`) before anything else, so
 ##                  `--cells` can name them and the default cell set
 ##                  includes those that declare a reference
+##   --methods-file FILE  register the `method_entry()` methods of FILE
+##                  (`read_methods()`), so the audit scores them next to
+##                  the built-in methods, each with its own `flag` rule.
+##                  The entries add their ids to the scored set;
+##                  `--methods` restricts it. With both flags the audit
+##                  scores the ids of `--methods` and the methods of the
+##                  file
 ##
 ## Exit status:
 ##
@@ -79,7 +87,7 @@ BA_USAGE <- paste(
   "usage: Rscript exec/build_audit.R [--root DIR] [--out DIR] [--cells a,b]",
   "         [--methods a,b] [--S 4000] [--ref-S 16000] [--drift]",
   "         [--md FILE] [--dry-run] [--quiet] [--arm-priority tag,tag]",
-  "         [--cells-file FILE]",
+  "         [--cells-file FILE] [--methods-file FILE]",
   "exit status: 0 every requested cell scored, 2 some cell skipped, 1 empty",
   sep = "\n")
 
@@ -119,7 +127,22 @@ ba_args <- function(args) {
        dry_run = "--dry-run" %in% args,
        quiet = "--quiet" %in% args,
        arm_priority = ba_split_ids(get1("--arm-priority", NA_character_)),
-       cells_file = get1("--cells-file", NA_character_))
+       cells_file = get1("--cells-file", NA_character_),
+       methods_file = get1("--methods-file", NA_character_))
+}
+
+## The `methods` argument of the build: the ids of `--methods` and the
+## entries of `--methods-file`, in one list.
+## `.lb_audit_methods_arg()` reads that form as `build_audit()` does:
+## the ids restrict the scored set, the entries add their methods to it.
+## Without `--methods-file` the value is the ids alone (`NULL` without
+## `--methods`), which keeps the meaning of a character vector.
+ba_methods <- function(a) {
+  if (is.null(a$methods_file) || is.na(a$methods_file)) return(a$methods)
+  my <- read_methods(a$methods_file)
+  out <- c(as.list(a$methods), unname(my))
+  attr(out, "file") <- attr(my, "file")
+  out
 }
 
 ## The script's names for the package functions (`R/audit_build.R`);
@@ -136,8 +159,11 @@ if (!.lb_sourcing) {
   .a <- ba_args(.argv)
   .res <- tryCatch({
     if (!is.na(.a$cells_file)) .lb_push_cells(read_cells(.a$cells_file))
+    ## The methods of the caller are registered for the whole build, as
+    ## `build_audit()` registers them; `.ma$ids` is the restriction.
+    .ma <- .lb_audit_methods_arg(ba_methods(.a), "build_audit.R")
     ba_run(root = .a$root, out = .a$out, cells = .a$cells,
-           methods = .a$methods, S = .a$S, ref_S = .a$ref_S,
+           methods = .ma$ids, S = .a$S, ref_S = .a$ref_S,
            drift = .a$drift, md = .a$md, dry_run = .a$dry_run,
            quiet = .a$quiet, arm_priority = .a$arm_priority)
     },

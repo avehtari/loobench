@@ -925,3 +925,105 @@ test_that("a launch that adds reps next to done files of another column set stop
   saveRDS(list(x = 1), file.path(d2, "sleep_rep001_ij.rds"))
   expect_null(mixed_msg("sleep", d2, cols, 3L, n_todo = 98L))
 })
+
+## ── 17. --methods-file ────────────────────────────────────────────────
+##
+## The flag reads a methods file (`read_methods()`) and registers its
+## methods before the parser runs, because the parser resolves the ids of
+## `--methods` and parses `--config <id>.<key>=<value>` against the
+## method set of this process. The flag registers; `--methods` selects.
+## `lb_methods_file_arg()` then sets the two fields that `run_sweep()`
+## sets, so the sweep manifest, the task runtime of the daemons and the
+## resume check are the same for the script and for the R call.
+## (`IS_RAW` and `local_methods_file()` are in `helper-user-methods.R`.)
+
+## The example method with one config key, so `--config` has a key to
+## patch.
+IS_RAW_CONFIG <- sub(
+  'needs = "log_lik", flag = "k_is_raw",',
+  'needs = "log_lik", flag = "k_is_raw", config = list(scale = 1),',
+  IS_RAW, fixed = TRUE)
+
+test_that("--methods-file registers the methods before --methods and --config", {
+  f <- local_methods_file(IS_RAW_CONFIG)
+  old <- .lb_user_methods()
+  withr::defer(.lb_pop_methods(old))
+  reg <- lb_sweep_env$lb_register_methods_arg
+
+  ## No flag: no file is read and nothing is registered.
+  expect_identical(reg(c("--models", "sleep", "--methods", "psis")), list())
+  expect_identical(.lb_user_methods(), list())
+  ## Without the registration the parser does not know the id, so the
+  ## order of the two steps is what makes the config patch work.
+  expect_error(parse_args(c("--models", "sleep", "--methods", "psis,is_raw",
+                            "--config", "is_raw.scale=2")),
+               "unknown method id")
+
+  argv <- c("--methods-file", f, "--models", "sleep", "--methods", "psis,is_raw",
+            "--config", "is_raw.scale=2", "--reps", "2", "--allow-reduced-reps")
+  invisible(capture.output(um <- reg(argv)))
+  expect_identical(names(um), "is_raw")
+  expect_identical(attr(um, "file"), normalizePath(f))
+  expect_identical(.lb_find_method("is_raw"), um$is_raw)
+
+  a <- parse_args(argv)
+  expect_identical(a$methods, c("psis", "is_raw"))
+  expect_identical(a$config, list(is_raw = list(scale = 2)))
+  ## The parser records the path and leaves the entries to the caller.
+  expect_identical(a$methods_file, f)
+  expect_identical(a$user_methods, list())
+
+  ## The caller's step: the entries and the absolute path of the file.
+  b <- lb_sweep_env$lb_methods_file_arg(a, um)
+  expect_identical(b$methods_file, normalizePath(f))
+  expect_identical(names(b$user_methods), "is_raw")
+  ## An argument list without a methods file is unchanged.
+  c0 <- parse_args(c("--models", "sleep", "--methods", "psis"))
+  expect_identical(lb_sweep_env$lb_methods_file_arg(c0), c0)
+
+  ## So the manifest record of the script is the record of the R call.
+  rec <- lb_sweep_env$lb_sweep_user_methods(b$user_methods, c("psis", "is_raw"))
+  expect_identical(names(rec), "is_raw")
+  expect_identical(rec$is_raw$file, normalizePath(f))
+  expect_identical(rec$is_raw$estimate_md5, .lb_method_md5(um$is_raw))
+
+  ## The plan runs the user method next to psis on the cell.
+  p <- plan_of(b, fold_count = const_folds(4))
+  expect_identical(p$cells$sleep$methods, c("psis", "is_raw"))
+  expect_true(any(grepl("psis,is_raw", lb_sweep_banner_lines(b, p), fixed = TRUE)))
+})
+
+test_that("--methods-file names the file in an error, and registers nothing", {
+  reg <- lb_sweep_env$lb_register_methods_arg
+  old <- .lb_user_methods()
+  withr::defer(.lb_pop_methods(old))
+  expect_error(reg(c("--models", "sleep", "--methods-file", "/no/such/file.R")),
+               "methods file not found: /no/such/file.R", fixed = TRUE)
+  expect_error(reg(c("--models", "sleep", "--methods-file")), "needs a value")
+  bad <- local_methods_file("x <- 1")
+  expect_error(reg(c("--methods-file", bad)), "must assign a list", fixed = TRUE)
+  expect_identical(.lb_user_methods(), list())
+})
+
+test_that("run_sweep.R --dry-run plans a user method of a methods file", {
+  skip_if_not(nzchar(Sys.which("Rscript")), "Rscript not available")
+  root <- testthat::test_path("..", "..")
+  skip_if_not(file.exists(file.path(root, "exec", "run_sweep.R")))
+  f <- local_methods_file(IS_RAW)
+  ## An empty results root: the dry run reads the root for the resume
+  ## checks, and writes its manifest into a temporary tree.
+  refs <- withr::local_tempdir()
+  withr::local_dir(root)
+  out <- suppressWarnings(system2(
+    "Rscript", c("exec/run_sweep.R", "--models", "sleep",
+                 "--methods", "psis,is_raw", "--methods-file", f,
+                 "--S", "400", "--reps", "2", "--allow-reduced-reps",
+                 "--dry-run", "--site", "local", "--root", refs),
+    stdout = TRUE, stderr = TRUE))
+  txt <- paste(out, collapse = "\n")
+  expect_identical(attr(out, "status") %||% 0L, 0L, info = txt)
+  expect_true(grepl(sprintf("methods file %s: 1 method(s): is_raw", normalizePath(f)),
+                    txt, fixed = TRUE))
+  expect_true(grepl("methods = psis,is_raw", txt, fixed = TRUE))
+  expect_true(grepl("nothing was dispatched", txt, fixed = TRUE))
+})

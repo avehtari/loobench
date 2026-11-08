@@ -3,12 +3,15 @@
 ##
 ## Usage:
 ##   Rscript exec/check_cell.R --cell <id>[,<id>...] [--cells-file FILE]
-##       [--fit] [--S 200]
+##       [--methods-file FILE] [--fit] [--S 200]
 ##
 ##   --cell a,b         the cells to check: built-in ids, or ids of the
 ##                      cells file
 ##   --cells-file FILE  register the `model_entry()` cells of FILE first
 ##                      (`read_cells()`)
+##   --methods-file FILE  check the `method_entry()` methods of FILE
+##                      (`read_methods()`) as well, so the method table
+##                      has a row for each one
 ##   --fit              also compile the programs and run the short-fit
 ##                      checks; without it nothing is compiled or fitted
 ##   --S N              draws of the short fit, default 200
@@ -20,7 +23,8 @@
 ## Exit status:
 ##
 ##   0  every cell passed (WARN rows are allowed)
-##   1  a check failed, or the cells file cannot be registered
+##   1  a check failed, or the cells file or the methods file cannot be
+##      read
 ##   2  usage error
 ##
 ## The script defines its functions first and runs at the end, unless
@@ -37,11 +41,11 @@ if (!.cc_sourcing) {
 
 CC_USAGE <- paste(
   "usage: Rscript exec/check_cell.R --cell <id>[,<id>...] [--cells-file FILE]",
-  "         [--fit] [--S 200]",
+  "         [--methods-file FILE] [--fit] [--S 200]",
   "exit status: 0 every cell passed, 1 a check failed, 2 usage error",
   sep = "\n")
 
-CC_VALUE_FLAGS <- c("--cell", "--cells-file", "--S")
+CC_VALUE_FLAGS <- c("--cell", "--cells-file", "--methods-file", "--S")
 CC_SWITCHES    <- c("--fit", "--help")
 
 ## Parse the command line. `--flag=value` and `--flag value` are the
@@ -71,6 +75,7 @@ cc_args <- function(argv) {
   list(cells = if (is.na(cells)) character(0)
                else Filter(nzchar, strsplit(cells, "[,+[:space:];]+")[[1L]]),
        cells_file = val("--cells-file"),
+       methods_file = val("--methods-file"),
        fit = "--fit" %in% norm,
        S = if (is.na(S)) 200L else S,
        help = "--help" %in% norm)
@@ -79,9 +84,14 @@ cc_args <- function(argv) {
 ## Check every requested cell; print each report. Returns the exit status.
 cc_run <- function(a) {
   if (!is.na(a$cells_file)) .lb_push_cells(read_cells(a$cells_file))
+  ## The methods of a methods file: `check_cell()` registers them for
+  ## its own call, so the method table lists each one with `available`
+  ## and `reason`.
+  my <- if (!is.na(a$methods_file)) read_methods(a$methods_file) else NULL
   ## `--S` is the draw count of the short fit, over 4 chains.
   res <- lapply(a$cells, function(id)
-    check_cell(id, fit = a$fit, chains = 4L, iter_sampling = max(1L, a$S %/% 4L)))
+    check_cell(id, methods = my, fit = a$fit, chains = 4L,
+               iter_sampling = max(1L, a$S %/% 4L)))
   for (r in res) print(r)
   ok <- vapply(res, function(r) isTRUE(r$ok), logical(1))
   lb_log("check_cell.R: %d of %d cell(s) passed%s", sum(ok), length(ok),

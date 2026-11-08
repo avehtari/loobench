@@ -39,7 +39,11 @@
 #' @param sweep_args The flags of `exec/run_sweep.R`, one element per
 #'   word, for example `c("--cells-file", "/p/cells.R", "--models",
 #'   "mymodel", "--methods", "headline")`. `--site`, `--site-file` and
-#'   `--workers` are set by the script and are refused here.
+#'   `--workers` are set by the script and are refused here. The flags
+#'   go into the script as they are given, and the job runs in
+#'   `pkg_dir`, so the value of a file flag (`--cells-file`,
+#'   `--methods-file`) is resolved there; give an absolute path for a
+#'   file outside that directory.
 #' @param workers Number of local daemons.
 #' @param mem SLURM `--mem` of the whole job, for example `"72G"`: about
 #'   `workers` times the `mem` of the cell, plus a few GB for the

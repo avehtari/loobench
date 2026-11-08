@@ -248,3 +248,27 @@ test_that("exec/check_cell.R parses its flags and returns the exit status", {
   out <- capture.output(st <- env$cc_run(env$cc_args(c("--cell", "no_such_cell"))))
   expect_identical(st, 1L)
 })
+
+test_that("exec/check_cell.R checks the methods of a --methods-file", {
+  ## `IS_RAW` and `local_methods_file()` are in `helper-user-methods.R`.
+  env <- new.env(parent = globalenv())
+  assign("LB_SOURCING_FOR_TEST", TRUE, envir = env)
+  sys.source(testthat::test_path("..", "..", "exec", "check_cell.R"), envir = env)
+  f <- local_methods_file(IS_RAW)
+  a <- env$cc_args(c("--cell", "sleep", "--methods-file", f))
+  expect_identical(a$methods_file, f)
+  expect_true(is.na(env$cc_args(c("--cell", "sleep"))$methods_file))
+  expect_error(env$cc_args(c("--cell", "sleep", "--methods-file")),
+               "needs a value")
+
+  out <- capture.output(st <- env$cc_run(a))
+  expect_identical(st, 0L)
+  expect_true(any(grepl("is_raw", out, fixed = TRUE)))
+  ## The registration ends with each check_cell() call.
+  expect_null(.lb_find_method("is_raw"))
+  ## A missing methods file names the path; the main body turns the
+  ## error into exit status 1, as it does for a cells file.
+  expect_error(env$cc_run(env$cc_args(c("--cell", "sleep",
+                                        "--methods-file", "/no/such/file.R"))),
+               "methods file not found: /no/such/file.R", fixed = TRUE)
+})

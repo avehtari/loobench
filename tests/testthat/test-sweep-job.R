@@ -64,6 +64,24 @@ test_that("the job script refuses its own flags and a local site", {
                                 pkg_dir = d, log_dir = d), "mem must be one word")
 })
 
+test_that("the job script passes --cells-file and --methods-file unchanged", {
+  ## The job runs `cd pkg_dir`, so both paths are absolute here. The
+  ## script quotes each word and changes none of them.
+  d <- withr::local_tempdir()
+  txt <- sweep_job_script(job_site(),
+                          c("--cells-file", "/p/cells.R", "--models", "mysleep",
+                            "--methods", "psis,is_raw",
+                            "--methods-file", "/p/methods.R"),
+                          workers = 2, mem = "16G", time = "04:00:00",
+                          pkg_dir = d, log_dir = d)
+  run <- grep("exec/run_sweep.R", strsplit(txt, "\n", fixed = TRUE)[[1L]],
+              value = TRUE, fixed = TRUE)
+  expect_length(run, 1L)
+  expect_true(grepl("'--methods-file' '/p/methods.R'", run, fixed = TRUE))
+  expect_true(grepl("'--cells-file' '/p/cells.R'", run, fixed = TRUE))
+  expect_true(grepl("'--methods' 'psis,is_raw'", run, fixed = TRUE))
+})
+
 test_that("a built-in site gives its own setup and the run's cmdstan", {
   d <- withr::local_tempdir()
   withr::local_envvar(CLUSTER_CMDSTAN = NA)
