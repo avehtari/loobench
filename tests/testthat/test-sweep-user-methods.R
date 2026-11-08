@@ -59,11 +59,15 @@ test_that("plan_sweep takes a methods file, a mixed list, and leaves no state", 
                     allow_reduced_reps = TRUE)
   expect_identical(pl2$args$methods, c("psis", "is_raw"))
   expect_identical(as.data.frame(pl2)$methods, "psis,is_raw")
-  ## One entry alone needs no list, and then there is no methods file.
+  ## One entry alone needs no list, and the entry names its own file.
   pl3 <- plan_sweep("sleep", methods = my$is_raw, reps = 2,
                     allow_reduced_reps = TRUE)
   expect_identical(pl3$args$methods, "is_raw")
-  expect_true(is.na(pl3$args$methods_file))
+  expect_identical(pl3$args$methods_file, normalizePath(f))
+  ## An entry that a session built names no methods file.
+  pl4 <- plan_sweep("sleep", methods = plain_entry(), reps = 2,
+                    allow_reduced_reps = TRUE)
+  expect_true(is.na(pl4$args$methods_file))
 
   ## Character input is unchanged: no entries, no methods file.
   pc <- plan_sweep("sleep", methods = "psis", reps = 2,
@@ -235,6 +239,57 @@ test_that(".lb_method_md5 is a digest of the estimator text alone", {
   expect_identical(.lb_method_md5(list()), NA_character_)
 })
 
+test_that("the digest of an estimator covers the helpers and constants of its file", {
+  base <- c(
+    'K <- 2',
+    'helper <- function(ll) max(-ll)',
+    'est <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {',
+    '  ll <- fold_log_lik(ad, spec, full, fold, memo)',
+    '  m <- helper(ll)',
+    '  list(elpd_h = (-m - log(mean(exp(-ll - m)))) / K, mcse_h = 0)',
+    '}',
+    'methods <- list(method_entry("h", estimate = est,',
+    '  columns = c("elpd_h", "mcse_h")))')
+  md5 <- function(lines) .lb_method_md5(read_methods(local_methods_file(lines))$h)
+  m0 <- md5(base)
+  ## One file, two reads: one digest. The master and its daemons agree.
+  expect_identical(m0, md5(base))
+  ## A helper body and a constant of the file change the numbers, so
+  ## they change the digest.
+  expect_false(identical(m0, md5(sub("max(-ll)", "max(-ll) + 1", base,
+                                     fixed = TRUE))))
+  expect_false(identical(m0, md5(sub("K <- 2", "K <- 3", base, fixed = TRUE))))
+  ## Any other object of the file is part of the definition.
+  expect_false(identical(m0, md5(c("OTHER <- 1", base))))
+  ## A comment and the layout are not.
+  expect_identical(m0, md5(c("## a comment of the author", base)))
+  expect_identical(m0, md5(sub("K <- 2", "K  <-  2", base, fixed = TRUE)))
+})
+
+test_that("the manifest record names the methods file of a subset of a read", {
+  f <- local_methods_file(IS_RAW)
+  my <- read_methods(f)
+  ## A subset of the read, and a list of an id and an entry: the list
+  ## has no file attribute and the entry answers.
+  for (m in list(my["is_raw"], c(list("psis"), my))) {
+    rec <- lb_sweep_user_methods(m, c("psis", "is_raw"))
+    expect_identical(names(rec), "is_raw")
+    expect_identical(rec$is_raw$file, normalizePath(f))
+  }
+  ## The same path through `run_sweep()`: the manifest of the sweep.
+  root <- withr::local_tempdir()
+  capture.output(res <- run_sweep("sleep", methods = my["is_raw"], reps = 2,
+                                  allow_reduced_reps = TRUE, site = "local",
+                                  root = root, dry_run = TRUE))
+  m <- jsonlite::read_json(file.path(res$cells$dir, "_sweep_manifest.json"),
+                           simplifyVector = TRUE)
+  expect_identical(m$user_methods$is_raw$file, normalizePath(f))
+  expect_identical(m$selection$methods, "is_raw")
+  ## An entry that a session built records no file.
+  rec2 <- lb_sweep_user_methods(list(is_plain = plain_entry()), "is_plain")
+  expect_null(rec2$is_plain$file)
+})
+
 test_that("a resume with another definition of a user method stops", {
   my <- read_methods(local_methods_file(IS_RAW))
   manifest <- function(dir, recs) {
@@ -282,12 +337,111 @@ test_that("a resume with another definition of a user method stops", {
   ## recorded no user method.
   d_empty <- withr::local_tempdir()
   expect_null(lb_user_method_conflict(d_empty, "sleep", "is_raw", my)$error)
+  ## A manifest that records no user method, and output that carries no
+  ## column of the method: the launch adds the method and continues.
   d_old <- withr::local_tempdir()
   manifest(d_old, list())
   old_chk <- lb_user_method_conflict(d_old, "sleep", "is_raw", my)
   expect_null(old_chk$error)
-  expect_match(old_chk$warning, "records no definition of method is_raw",
+  expect_match(old_chk$info, "holds no output of method is_raw", fixed = TRUE)
+})
+
+test_that("an unrecorded method whose column the output holds stops the resume", {
+  my <- read_methods(local_methods_file(IS_RAW))
+  rep_frame <- function(cols)
+    as.data.frame(c(list(cell = "sleep", rep_id = 1L, fold = 1L, S = 400L),
+                    stats::setNames(as.list(rep(0, length(cols))), cols)),
+                  stringsAsFactors = FALSE)
+  arm <- function(cols, recs = list()) {
+    d <- new_tempdir()
+    saveRDS(rep_frame(cols), file.path(d, "sleep_rep001.rds"))
+    write_sweep_manifest(d, c(list(cells = "sleep", methods = "is_raw",
+                                   S = 400L, reps = 1L, root = d,
+                                   site = "local"), recs))
+    d
+  }
+  ## The output of an unknown definition: the manifest records nothing
+  ## and the per-rep file carries the elpd column of the id.
+  d <- arm(c("elpd_is_raw", "mcse_is_raw", "k_is_raw"))
+  chk <- lb_user_method_conflict(d, "sleep", "is_raw", my)
+  expect_match(chk$error, "elpd_is_raw", fixed = TRUE)
+  expect_match(chk$error, "records no definition of method is_raw",
                fixed = TRUE)
+  expect_match(chk$error, "use another tag", fixed = TRUE)
+  expect_null(chk$info)
+
+  ## A method added to a directory that holds no output of it: no error,
+  ## one info line.
+  d2 <- arm(c("elpd_psis", "mcse_psis", "k_psis"))
+  chk2 <- lb_user_method_conflict(d2, "sleep", c("psis", "is_raw"), my)
+  expect_null(chk2$error)
+  expect_match(chk2$info, "holds no output of method is_raw", fixed = TRUE)
+
+  ## The fold checkpoints of a rep answer when no per-rep file is
+  ## assembled yet.
+  d3 <- withr::local_tempdir()
+  p <- fold_ckpt_path(d3, resolve_model("sleep"), 1L, 1L)
+  dir.create(dirname(p), recursive = TRUE)
+  saveRDS(rep_frame(c("elpd_is_raw", "mcse_is_raw")), p)
+  write_sweep_manifest(d3, list(cells = "sleep", methods = "is_raw", S = 400L,
+                                reps = 1L, root = d3, site = "local"))
+  expect_match(lb_user_method_conflict(d3, "sleep", "is_raw", my)$error,
+               "use another tag", fixed = TRUE)
+})
+
+test_that("a column that another method of the directory writes stops the resume", {
+  my <- read_methods(local_methods_file(IS_RAW))
+  ## The id `is` passes the column rules and declares `elpd_is_raw`, the
+  ## column of the method `is_raw`.
+  is_e <- method_entry(
+    "is", columns = c("elpd_is", "mcse_is", "elpd_is_raw"),
+    estimate = function(ad, spec, full, fold, config, rep_id, sampling, memo)
+      list(elpd_is = 0, mcse_is = 0, elpd_is_raw = 0))
+  d <- withr::local_tempdir()
+  writeLines("x", file.path(d, "sleep_rep001.rds"))
+  write_sweep_manifest(d, list(cells = "sleep", methods = "is_raw", S = 400L,
+                               reps = 1L, root = d, site = "local",
+                               user_methods = lb_sweep_user_methods(my, "is_raw")))
+  err <- lb_user_method_conflict(d, "sleep", "is", list(is = is_e))$error
+  expect_match(err, "elpd_is_raw", fixed = TRUE)
+  expect_match(err, "under another method id", fixed = TRUE)
+  expect_match(err, "use another tag", fixed = TRUE)
+  ## A column of a built-in method is refused the same way.
+  bi <- method_entry(
+    "psis_x", columns = c("elpd_psis_x", "mcse_psis_x"),
+    estimate = function(ad, spec, full, fold, config, rep_id, sampling, memo)
+      list(elpd_psis_x = 0, mcse_psis_x = 0))
+  bi$columns <- c("elpd_psis_x", "mcse_psis_x", "elpd_psis")
+  expect_match(lb_user_method_conflict(d, "sleep", "psis_x",
+                                       list(psis_x = bi))$error,
+               "a built-in method", fixed = TRUE)
+  ## In one call the column rule already refuses the two ids.
+  expect_error(.lb_check_user_methods(list(is_e, my$is_raw), "methods"),
+               "elpd_is_raw are also columns of another method", fixed = TRUE)
+})
+
+test_that("a nested config of a user method is one definition after a round trip", {
+  e <- method_entry(
+    "u_cfg", columns = c("elpd_u_cfg", "mcse_u_cfg"),
+    config = list(a = 1, b = c(1, 2), c = list(d = "x")),
+    estimate = function(ad, spec, full, fold, config, rep_id, sampling, memo)
+      list(elpd_u_cfg = 0, mcse_u_cfg = 0))
+  um <- list(u_cfg = e)
+  d <- withr::local_tempdir()
+  writeLines("x", file.path(d, "sleep_rep001.rds"))
+  write_sweep_manifest(d, list(cells = "sleep", methods = "u_cfg", S = 400L,
+                               reps = 1L, root = d, site = "local",
+                               user_methods = lb_sweep_user_methods(um, "u_cfg")))
+  ## The same definition resumes: the comparison reads both sides
+  ## through the shape that `jsonlite` returns.
+  chk <- lb_user_method_conflict(d, "sleep", "u_cfg", um)
+  expect_null(chk$error)
+  expect_null(chk$info)
+  ## Another value inside the nested list is another definition.
+  alt <- um
+  alt$u_cfg$config$c$d <- "y"
+  expect_match(lb_user_method_conflict(d, "sleep", "u_cfg", alt)$error,
+               "u_cfg (config)", fixed = TRUE)
 })
 
 test_that("run_sweep stops on a resume with another user method definition", {
@@ -393,4 +547,59 @@ test_that("a task of a user method writes its columns through run_task_on_daemon
   expect_identical(names(pr), schema_for(c("psis", "is_plain")))
   expect_equal(pr$elpd_is_plain, c(-3, -6, -9))
   expect_equal(pr$elpd_psis, rep(-1, 3))
+})
+
+test_that("two tasks of one daemon run the same user method", {
+  e <- plain_entry()
+  old <- .lb_user_methods()
+  withr::defer(.lb_pop_methods(old))
+  d <- new_tempdir()
+  spec <- resolve_model("sleep")
+  ## Every task carries its own copy of the runtime: a daemon
+  ## deserializes it once per task, so the entry of the second task is a
+  ## copy of the entry that the first task registered.
+  runtime <- function()
+    unserialize(serialize(list(S = 400L, methods = list(is_plain = e),
+                               adapter = stub_adapter_min()), NULL))
+  run_one <- function(rep_id) {
+    res <- NULL
+    utils::capture.output(res <- run_task_on_daemon(
+      list(cell = "sleep", methods = "is_plain", rep_id = rep_id,
+           fold_set = 1:3, out_dir = d, n_folds = 3L),
+      pkg_dir = ".", runtime = runtime()))
+    res
+  }
+  expect_identical(run_one(1L)$folds_done, 1:3)
+  r2 <- run_one(2L)
+  expect_identical(r2$folds_done, 1:3)
+  expect_length(r2$errors, 0L)
+  expect_equal(readRDS(fold_ckpt_path(d, spec, 2L, 2L))$elpd_is_plain, -2)
+})
+
+test_that("a user estimator that returns other names fails its fold", {
+  bad <- method_entry(
+    "is_bad", columns = c("elpd_is_bad", "mcse_is_bad"),
+    estimate = function(ad, spec, full, fold, config, rep_id, sampling, memo)
+      list(elpd_is_bad = -1, mcse_is_bad_typo = 0.25))
+  old <- .lb_user_methods()
+  withr::defer(.lb_pop_methods(old))
+  d <- new_tempdir()
+  err <- tryCatch(utils::capture.output(run_task_on_daemon(
+    list(cell = "sleep", methods = "is_bad", rep_id = 1L, fold_set = 1:2,
+         out_dir = d, n_folds = 2L),
+    pkg_dir = ".",
+    runtime = list(S = 400L, methods = list(is_bad = bad),
+                   adapter = stub_adapter_min(n_obs = 2L)))),
+    error = function(e) e)
+  expect_s3_class(err, "lb_task_error")
+  expect_length(err$folds_done, 0L)
+  expect_length(err$errors, 2L)
+  msg <- vapply(err$errors, function(x) x$message, character(1))
+  ## The message names the method, the names it returned and the
+  ## contract.
+  expect_true(all(grepl("method is_bad returned", msg, fixed = TRUE)))
+  expect_true(all(grepl("mcse_is_bad_typo", msg, fixed = TRUE)))
+  expect_true(all(grepl("elpd_is_bad, mcse_is_bad", msg, fixed = TRUE)))
+  ## No fold checkpoint is written for a fold whose method failed.
+  expect_false(file.exists(fold_ckpt_path(d, resolve_model("sleep"), 1L, 1L)))
 })

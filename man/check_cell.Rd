@@ -18,7 +18,7 @@ check_cell(
 of them (a character vector or a list, for example the result of
 \code{\link[=read_cells]{read_cells()}}).}
 
-\item{methods}{Methods of the caller: one \code{\link[=method_entry]{method_entry()}} object, or
+\item{methods}{User methods: one \code{\link[=method_entry]{method_entry()}} object, or
 a list of them (for example the result of \code{\link[=read_methods]{read_methods()}}).
 \code{NULL} checks the built-in methods only. Each entry is registered
 for the call, so the method table has its row with \code{available} and

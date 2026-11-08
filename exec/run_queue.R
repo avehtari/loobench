@@ -561,7 +561,7 @@ queue_row_ij_mcse <- function(row) {
 #' `FALSE` and is a normal batched reference row of 1216 folds.
 #'
 #' The lookup is `.lb_find_method()`, the method set of this process, so
-#' a registered method of the caller answers for its own entry. The
+#' a registered user method answers for its own entry. The
 #' queue manifest has no column for a methods file, so a queue row
 #' names built-in method ids only; a user method runs through
 #' `exec/run_sweep.R --methods-file` or `run_sweep()`.

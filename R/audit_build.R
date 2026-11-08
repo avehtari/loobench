@@ -33,7 +33,7 @@
     sprintf("provenance: methods = %s",
             paste(as.character(prov$methods %or% "all present"),
                   collapse = ",")),
-    ## The methods of the caller, with the digest of each estimator, so
+    ## The user methods, with the digest of each estimator, so
     ## that the log of the build names the definition it scored.
     if (length(prov$user_methods))
       sprintf("provenance: user methods = %s (file %s)",
@@ -278,7 +278,7 @@
 #'   the result of [read_methods()]). An entry is registered for the
 #'   call, so the audit scores that method next to the built-in ones,
 #'   with its own `flag` rule (AUDIT.md §3.2). Ids restrict the scored
-#'   set; entries alone do not. A method of the caller whose columns are
+#'   set; entries alone do not. A user method whose columns are
 #'   on disk, but whose entry this argument does not give, is not
 #'   scored. The provenance of the table records the ids, the md5 of
 #'   each `estimate` function and the methods file.
@@ -308,7 +308,7 @@ build_audit <- function(cells = NULL, root = lb_config()$refs_root, out = NULL,
     on.exit(.lb_pop_cells(old), add = TRUE)
     ids <- ca$ids
   }
-  ## The methods of the caller are registered for the whole build, so
+  ## The user methods are registered for the whole build, so
   ## every table of every S sees the same method set.
   ma <- .lb_audit_methods_arg(methods, "build_audit()")
   on.exit(.lb_pop_methods(ma$old), add = TRUE)

@@ -250,8 +250,6 @@ test_that("the methods argument takes ids, keywords, entries and lists", {
   expect_error(.lb_methods_arg(p2), "built-in methods")
 
   ## Refusals.
-  expect_error(.lb_methods_arg(c("psis", "psis")), "given twice")
-  expect_error(.lb_methods_arg(list(my$is_raw, "is_raw")), "given twice")
   expect_error(.lb_methods_arg(list(1)),
                "neither a method id nor a method_entry")
   expect_error(.lb_methods_arg(42), "give method ids")
@@ -260,6 +258,68 @@ test_that("the methods argument takes ids, keywords, entries and lists", {
   ## The name of the caller is in the message.
   expect_error(.lb_methods_arg(42, "build_audit(methods=)"),
                "build_audit(methods=): give method ids", fixed = TRUE)
+})
+
+test_that("a repeated method id is dropped and the first order stays", {
+  my <- read_methods(local_methods_file(IS_RAW))
+  ## `resolve_methods()` takes the unique ids, so a repeated id selects
+  ## one method and does not stop the call.
+  expect_identical(.lb_methods_arg(c("psis", "psis"))$ids, "psis")
+  expect_identical(.lb_methods_arg(c("psis", "mixis", "psis"))$ids,
+                   c("psis", "mixis"))
+  ## One id as a string and as its entry names one method, in either
+  ## order, and the entry is registered.
+  a <- .lb_methods_arg(list(my$is_raw, "is_raw"))
+  expect_identical(a$ids, "is_raw")
+  expect_identical(names(a$entries), "is_raw")
+  b <- .lb_methods_arg(list("is_raw", my$is_raw))
+  expect_identical(b$ids, "is_raw")
+  expect_identical(names(b$entries), "is_raw")
+  ## The same entry twice is one method.
+  twice <- .lb_methods_arg(list(my$is_raw, my$is_raw))
+  expect_identical(twice$ids, "is_raw")
+  expect_length(twice$entries, 1L)
+  ## Two different entries under one id are an error.
+  other <- my$is_raw
+  other$config <- list(scale = 2)
+  expect_error(.lb_methods_arg(list(my$is_raw, other)), "duplicate id")
+
+  ## A sweep of a repeated id plans the method once.
+  pl <- plan_sweep("sleep", methods = c("psis", "psis"), reps = 2,
+                   allow_reduced_reps = TRUE)
+  expect_identical(pl$args$methods, "psis")
+  expect_identical(as.data.frame(pl)$methods, "psis")
+  ## An empty selection names the two keywords.
+  for (fn in list(plan_sweep, run_sweep))
+    expect_error(fn("sleep", methods = character(0), reps = 2,
+                    allow_reduced_reps = TRUE),
+                 "methods: give method ids, or \"headline\" or \"reference\"",
+                 fixed = TRUE)
+})
+
+test_that("every entry of a methods file names the file", {
+  f <- local_methods_file(IS_RAW)
+  my <- read_methods(f)
+  expect_identical(attr(my$is_raw, "methods_file"), normalizePath(f))
+  ## A subset of the list, and a list built by hand, drop the attribute
+  ## of the list and keep the attribute of the entry.
+  expect_null(attr(my["is_raw"], "file"))
+  expect_identical(.lb_methods_list_file(my["is_raw"]), normalizePath(f))
+  expect_identical(.lb_methods_list_file(c(list("psis"), my)),
+                   normalizePath(f))
+  expect_identical(.lb_methods_list_file(my), normalizePath(f))
+  ## An entry built in a session names no file.
+  e <- method_entry("u1", estimate = function(...) list(),
+                    columns = c("elpd_u1", "mcse_u1"))
+  expect_null(.lb_method_entry_file(e))
+  expect_null(.lb_methods_list_file(list(u1 = e)))
+  ## The attribute is not part of the digest of the definition, and the
+  ## checks accept the entry.
+  bare <- my$is_raw
+  attr(bare, "methods_file") <- NULL
+  expect_identical(.lb_method_md5(bare), .lb_method_md5(my$is_raw))
+  expect_identical(names(.lb_check_user_methods(list(my$is_raw), "methods")),
+                   "is_raw")
 })
 
 test_that("an entry of a methods file registers and resolves by id", {

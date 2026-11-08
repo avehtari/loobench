@@ -159,7 +159,7 @@ if (!.lb_sourcing) {
   .a <- ba_args(.argv)
   .res <- tryCatch({
     if (!is.na(.a$cells_file)) .lb_push_cells(read_cells(.a$cells_file))
-    ## The methods of the caller are registered for the whole build, as
+    ## The user methods are registered for the whole build, as
     ## `build_audit()` registers them; `.ma$ids` is the restriction.
     .ma <- .lb_audit_methods_arg(ba_methods(.a), "build_audit.R")
     ba_run(root = .a$root, out = .a$out, cells = .a$cells,

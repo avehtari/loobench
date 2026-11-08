@@ -18,12 +18,23 @@
   normalizePath(d, mustWork = FALSE)
 }
 
+## The `methods` argument of `plan_sweep()` and `run_sweep()`,
+## registered for the call. An empty argument names the two keywords,
+## as the check of `.lb_sweep_args()` does for an empty string.
+#' @noRd
+.lb_register_sweep_methods <- function(methods) {
+  if (!length(methods))
+    stop("methods: give method ids, or \"headline\" or \"reference\"",
+         call. = FALSE)
+  .lb_register_methods_arg(methods)
+}
+
 ## The argument list of `parse_sweep_args()`, from R arguments. `given`
 ## says which of `reps`, `chains`, `iter_warmup`, `iter_sampling` the
 ## caller set: an unset sampler argument keeps the cell's own value.
 ##
 ## `methods` is a character vector of ids and keywords here: the caller
-## splits the `methods` argument with `.lb_register_methods_arg()` and
+## splits the `methods` argument with `.lb_register_sweep_methods()` and
 ## passes the user entries as `user_methods`, because the ids must
 ## already be registered when this function parses `config`.
 #' @noRd
@@ -85,7 +96,8 @@
   src <- if (is.list(cells)) attr(cells, "file") else NULL
   if (length(user_cells) && !is.null(src)) attr(user_cells, "file") <- src
   user_methods <- user_methods %||% list()
-  methods_src <- attr(user_methods, "file")
+  ## The attribute of the list, else the attribute of the entries.
+  methods_src <- .lb_methods_list_file(user_methods)
   int_or_na <- function(x) if (is.null(x)) NA_integer_ else as.integer(x)
   chr_or_na <- function(x) if (is.null(x)) NA_character_ else as.character(x)
   list(models = ca$ids, methods = methods, reference_mode = reference_mode,
@@ -176,7 +188,7 @@ plan_sweep <- function(cells, methods = "headline", reps = 100L,
   ## The user methods are registered first: `.lb_sweep_args()` parses
   ## `config` against the method set of this call, and
   ## `.lb_plan_sweep_args()` resolves the ids.
-  ma <- .lb_register_methods_arg(methods)
+  ma <- .lb_register_sweep_methods(methods)
   on.exit(.lb_pop_methods(ma$old), add = TRUE)
   args <- .lb_sweep_args(cells, ma$ids, reps, chains, iter_warmup, iter_sampling,
                          adapt_delta, max_treedepth, sig_figs, list(...), smoke,
@@ -232,7 +244,7 @@ run_sweep <- function(cells, methods = "headline", reps = 100L,
                 iter_sampling = !missing(iter_sampling), site = !missing(site))
   ## As in `plan_sweep()`: the user methods are registered before any id
   ## is resolved, and the registration ends with this call.
-  ma <- .lb_register_methods_arg(methods)
+  ma <- .lb_register_sweep_methods(methods)
   on.exit(.lb_pop_methods(ma$old), add = TRUE)
   args <- .lb_sweep_args(cells, ma$ids, reps, chains, iter_warmup, iter_sampling,
                          adapt_delta, max_treedepth, sig_figs, list(...), smoke,

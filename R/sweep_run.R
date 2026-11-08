@@ -129,7 +129,7 @@
   um_checks <- lapply(plan$cells, function(cl)
     lb_user_method_conflict(resume_dir_for(cl$spec, cl$S, args$tag, root = args$root),
                             cl$id, cl$methods, args$user_methods))
-  for (w in unlist(lapply(um_checks, `[[`, "warning"))) lb_log("WARNING methods: %s", w)
+  for (i in unlist(lapply(um_checks, `[[`, "info"))) lb_log("methods: %s", i)
   um_errors <- unlist(lapply(um_checks, `[[`, "error"))
   if (length(um_errors)) {
     for (m in um_errors) lb_log("ERROR methods: %s", m)

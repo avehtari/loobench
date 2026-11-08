@@ -1,4 +1,4 @@
-## test-audit-user-methods.R --- the audit of a method of the caller
+## test-audit-user-methods.R --- the audit of a user method
 ## (`R/audit.R`, `R/audit_build.R`, `R/check_cell.R`): the three forms of
 ## the `flag` field, the `methods` argument of the audit functions, the
 ## provenance record and the comparison with the sweep manifest.
@@ -49,7 +49,7 @@ is_raw_rep <- function(rep_id, S = 400L) {
 
 ## A results root of the cell `sleep` with three arms at three reps: the
 ## reference (`ref`, S = 1600), the built-in methods (`fast`) and the
-## method of the caller (`is_raw`).
+## user method (`is_raw`).
 user_audit_root <- function() {
   root <- new_tempdir()
   invisible(lapply(1:3, function(r) {
@@ -160,6 +160,25 @@ test_that("without the entry the user method has no row", {
                       ref_S = 1600L)
   expect_identical(only$method, "psis")
   expect_identical(attr(only, "provenance")$methods, "psis")
+})
+
+test_that("the audit names a method column that no entry describes", {
+  root <- user_audit_root()
+  tbl <- NULL
+  out <- utils::capture.output(
+    tbl <- audit_table(root, cells = "sleep", S = 400L, ref_S = 1600L))
+  expect_false("is_raw" %in% tbl$method)
+  ## One line per cell and id, with the column, the cell and the way to
+  ## score the method.
+  said <- grep("neither built in nor given", out, value = TRUE)
+  expect_length(said, 1L)
+  expect_match(said, "elpd_is_raw", fixed = TRUE)
+  expect_match(said, "sleep", fixed = TRUE)
+  expect_match(said, "--methods-file", fixed = TRUE)
+  ## With the entry of the method there is no such line.
+  r <- audit_with_log(root, read_methods(is_raw_file()))
+  expect_length(grep("neither built in nor given", r$out), 0L)
+  expect_true("is_raw" %in% r$tbl$method)
 })
 
 test_that("an id in `methods` restricts the set and an entry adds its id", {
@@ -298,6 +317,20 @@ test_that("a flag function with the wrong result length leaves no %flag", {
     expect_true(is.na(fr$rule))
     expect_true(any(grepl("flag function", out)))
   }
+})
+
+test_that("the flag result is read by exact name", {
+  ## `$` matches a list name partially, so a function that returns
+  ## `keeper` would answer for `keep`.
+  d <- is_raw_rep(1L)
+  entry <- is_raw_entry(flag = function(df)
+    list(fired = df$k_is_raw > 0.3, keeper = rep(TRUE, nrow(df))))
+  local_user_methods(list(is_raw = entry))
+  out <- utils::capture.output(fr <- .lb_flag_rate(d, "is_raw"))
+  expect_true(is.na(fr$pct))
+  expect_true(is.na(fr$rule))
+  expect_true(any(grepl("returned no list with `fired` and `keep`", out,
+                        fixed = TRUE)))
 })
 
 # ── The sweep manifest of the arm ─────────────────────────────────────

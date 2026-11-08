@@ -715,7 +715,10 @@ lb_sweep_user_methods <- function(user_methods, ids) {
     e <- um[[id]]
     list(id = id, columns = e$columns, config = e$config %||% list(),
          needs = e$needs %||% character(0), cost = e$cost %||% "fast",
-         file = f %||% NULL, estimate_md5 = .lb_method_md5(e))
+         ## The file of the list, else the file of the entry: a subset
+         ## of a `read_methods()` result keeps only the second one.
+         file = f %||% .lb_method_entry_file(e),
+         estimate_md5 = .lb_method_md5(e))
   })
   stats::setNames(recs, mine)
 }
@@ -729,26 +732,101 @@ lb_sweep_user_methods <- function(user_methods, ids) {
                                 na = "null", digits = NA))
 }
 
+## The text of a manifest value after one round trip through JSON, so
+## that both sides of a comparison carry the shape that
+## `jsonlite::read_json(simplifyVector = TRUE)` returns. A nested list
+## of one element reads back as a scalar, and a record held in memory
+## would otherwise differ from the same record read from the file.
+.lb_json_norm <- function(x) {
+  txt <- .lb_json_txt(x)
+  if (identical(txt, "none")) return(txt)
+  rt <- tryCatch(jsonlite::fromJSON(txt, simplifyVector = TRUE),
+                 error = function(e) NULL)
+  if (is.null(rt)) return(txt)
+  .lb_json_txt(rt)
+}
+
+## The column names of one output file of a sweep directory: the first
+## per-rep file, else the first fold checkpoint. `character(0)` when the
+## directory holds neither, and when the file cannot be read.
+.lb_arm_columns <- function(dir) {
+  f <- utils::head(sort(list.files(dir, pattern = "^.+_rep[0-9]+\\.rds$",
+                                   full.names = TRUE)), 1L)
+  if (!length(f))
+    for (d in sort(list.files(dir, pattern = "_rep[0-9]+_folds$",
+                              full.names = TRUE))) {
+      f <- utils::head(sort(list.files(d, pattern = "\\.rds$",
+                                       full.names = TRUE)), 1L)
+      if (length(f)) break
+    }
+  if (!length(f)) return(character(0))
+  nm <- tryCatch(names(.lb_read_frame(f)), error = function(e) NULL)
+  as.character(nm %||% character(0))
+}
+
+## Every column that a built-in method writes, including the
+## `mm_<id>_applied` column of a composite.
+.lb_builtin_columns <- function()
+  unlist(lapply(METHOD_REGISTRY, function(e) {
+    if (identical(e$kind, "composite"))
+      c(e$columns, sprintf("mm_%s_applied", e$id))
+    else e$columns
+  }), use.names = FALSE)
+
+## The columns of the user methods of a launch that another method
+## already writes in the sweep directory. The id rule of
+## `.lb_check_user_methods()` holds inside one call only: the id `is`
+## can declare `elpd_is_raw`, the column of the method `is_raw` of
+## another launch. `recs` are the records of this launch, `rec_old` the
+## user-method records of the manifest. Returns one text per clash.
+.lb_user_column_clash <- function(recs, rec_old) {
+  builtin <- .lb_builtin_columns()
+  out <- character(0)
+  for (id in names(recs)) {
+    cols <- as.character(recs[[id]]$columns)
+    for (other in setdiff(names(rec_old), id)) {
+      hit <- intersect(cols, as.character(rec_old[[other]]$columns))
+      if (length(hit))
+        out <- c(out, sprintf("%s (method %s here, method %s in the manifest)",
+                              paste(hit, collapse = ", "), id, other))
+    }
+    hit <- intersect(cols, builtin)
+    if (length(hit))
+      out <- c(out, sprintf("%s (method %s here, a built-in method)",
+                            paste(hit, collapse = ", "), id))
+  }
+  unique(out)
+}
+
 ## A launch into a directory that already holds output, compared with
-## the user methods of this launch. Returns `list(error, warning)`, each
-## NULL or one message:
+## the user methods of this launch. Returns `list(error, info)`, each
+## NULL or one message.
 ##
-##   * error: the manifest of the directory records another definition
-##     of a method that this launch runs under the same id. A resume
-##     would put two estimators in one column set. The fields that
-##     decide are `estimate_md5`, `columns`, `config` and `needs`: each
-##     one changes the numbers of the output. `cost` and `file` are
-##     recorded and not compared: `cost` sets the folds per task, and
-##     the same estimator can come from another path.
-##   * warning: the manifest records no definition for a user method of
-##     this launch, so the estimator of the existing output is not
-##     known. The launch continues, and its manifest records the
-##     definition for later launches.
+## The error names every reason to use another tag:
+##
+##   * the manifest records another definition of a method that this
+##     launch runs under the same id. A resume would put two estimators
+##     in one column set. The fields that decide are `estimate_md5`,
+##     `columns`, `config` and `needs`: each one changes the numbers of
+##     the output. `cost` and `file` are recorded and not compared:
+##     `cost` sets the folds per task, and the same estimator can come
+##     from another path.
+##   * the manifest records no definition of a method of this launch,
+##     and the output of the directory carries the `elpd_` column of
+##     that id. The estimator of those numbers is not known.
+##   * a column of a user method of this launch is a column of another
+##     method of the directory (`.lb_user_column_clash()`).
+##
+## The info line reports the remaining case: the manifest records no
+## definition of a user method of this launch, and the output of the
+## directory has no column of it. The launch adds a method to the
+## directory, and its manifest records the definition for later
+## launches.
 ##
 ## A manifest without `user_methods` and a launch without a user method
 ## both give no message.
 lb_user_method_conflict <- function(dir, cell, methods, user_methods) {
-  none <- list(error = NULL, warning = NULL)
+  none <- list(error = NULL, info = NULL)
   recs <- lb_sweep_user_methods(user_methods, methods)
   if (is.null(recs) || !dir.exists(dir)) return(none)
   if (!length(list.files(dir, pattern = "_rep[0-9]+(\\.rds|_folds)$"))) return(none)
@@ -757,31 +835,49 @@ lb_user_method_conflict <- function(dir, cell, methods, user_methods) {
            tryCatch(jsonlite::read_json(mf, simplifyVector = TRUE),
                     error = function(e) NULL)
   rec_old <- (old$user_methods %||% list())
+  have <- .lb_arm_columns(dir)
   keys <- c("estimate_md5", "columns", "config", "needs")
   differ <- character(0)
   unknown <- character(0)
+  added <- character(0)
   for (id in names(recs)) {
     o <- rec_old[[id]]
     if (is.null(o)) {
-      unknown <- c(unknown, id)
+      if (sprintf("elpd_%s", id) %in% have) unknown <- c(unknown, id)
+      else added <- c(added, id)
       next
     }
-    bad <- Filter(function(k) !identical(.lb_json_txt(o[[k]]),
-                                         .lb_json_txt(recs[[id]][[k]])), keys)
+    bad <- Filter(function(k) !identical(.lb_json_norm(o[[k]]),
+                                         .lb_json_norm(recs[[id]][[k]])), keys)
     if (length(bad))
       differ <- c(differ, sprintf("%s (%s)", id, paste(bad, collapse = ", ")))
   }
-  out <- none
+  clash <- .lb_user_column_clash(recs, rec_old)
+  msgs <- character(0)
   if (length(differ))
-    out$error <- sprintf(paste0("%s: %s already holds output made with another ",
-                                "definition of method %s. A resume would put two ",
-                                "estimators in one column set; use another tag."),
-                         cell, dir, paste(differ, collapse = "; "))
+    msgs <- c(msgs, sprintf(paste0("%s already holds output made with another ",
+                                   "definition of method %s. A resume would put ",
+                                   "two estimators in one column set; use another ",
+                                   "tag."), dir, paste(differ, collapse = "; ")))
   if (length(unknown))
-    out$warning <- sprintf(paste0("%s: the manifest of %s records no definition ",
-                                  "of method %s; the estimator of its existing ",
-                                  "output is not known"),
-                           cell, dir, paste(unknown, collapse = ", "))
+    msgs <- c(msgs, sprintf(paste0("%s already holds the column(s) %s, and its ",
+                                   "manifest records no definition of method %s. ",
+                                   "The estimator of those numbers is not known; ",
+                                   "use another tag."), dir,
+                            paste(sprintf("elpd_%s", unknown), collapse = ", "),
+                            paste(unknown, collapse = ", ")))
+  if (length(clash))
+    msgs <- c(msgs, sprintf(paste0("%s records the column(s) %s under another ",
+                                   "method id. Two estimators would write one ",
+                                   "column; use another tag."), dir,
+                            paste(clash, collapse = "; ")))
+  out <- none
+  if (length(msgs))
+    out$error <- sprintf("%s: %s", cell, paste(msgs, collapse = " "))
+  if (length(added))
+    out$info <- sprintf(paste0("%s: %s holds no output of method %s; this launch ",
+                               "adds it, and the manifest records its definition"),
+                        cell, dir, paste(added, collapse = ", "))
   out
 }
 

@@ -379,7 +379,7 @@
 #' @param cells A built-in cell id, a [model_entry()] object, or several
 #'   of them (a character vector or a list, for example the result of
 #'   [read_cells()]).
-#' @param methods Methods of the caller: one [method_entry()] object, or
+#' @param methods User methods: one [method_entry()] object, or
 #'   a list of them (for example the result of [read_methods()]).
 #'   `NULL` checks the built-in methods only. Each entry is registered
 #'   for the call, so the method table has its row with `available` and

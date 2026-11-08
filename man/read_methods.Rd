@@ -11,9 +11,11 @@ read_methods(path)
 }
 \value{
 A named list of \code{\link[=method_entry]{method_entry()}} objects, keyed by id, with
-the attribute \code{file} (the absolute path of the methods file). Pass
-it, or elements of it, as the \code{methods} argument of the public
-functions.
+the attribute \code{file} (the absolute path of the methods file). Each
+entry also carries that path in its own attribute \code{methods_file},
+so a subset of the list (\code{my["is_raw"]}) and a list built by hand
+(\code{c(list("psis"), my)}) still name the file. Pass the list, or
+elements of it, as the \code{methods} argument of the public functions.
 }
 \description{
 A methods file is R code that assigns a list of \code{\link[=method_entry]{method_entry()}}
@@ -44,8 +46,8 @@ prefix of \link{METHOD_COLUMN_PREFIXES}, and \verb{elpd_<id>} and
 The \code{estimate} function has the estimator contract
 \verb{(ad, spec, full, fold, config, rep_id, sampling, memo)} and returns
 a named list of scalars whose names are exactly \code{columns}, in order.
-\code{headline} is \code{FALSE} on every entry: the keyword \code{"headline"} keeps
-the built-in methods, and a user method runs when the caller names
+\code{headline} is \code{FALSE} on every entry: the keyword \code{"headline"} selects
+only built-in methods, and a user method runs when the caller names
 its id.
 }
 \examples{

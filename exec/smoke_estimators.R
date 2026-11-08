@@ -10,7 +10,7 @@
 ##                               rep_id, sampling, memo)
 ##
 ## `.lb_find_method()` reads the built-in registry and the methods of a
-## `--methods-file`, so a method of the caller runs here as a built-in
+## `--methods-file`, so a user method runs here as a built-in
 ## method does.
 ##
 ## One memo is shared by every method and every fold, so the fold
@@ -83,7 +83,7 @@ suppressPackageStartupMessages(devtools::load_all(".", quiet = TRUE))
 dev <- lb_load_dev_deps()
 lb_log("dev deps from source: %s",
        paste(sprintf("%s=%s", names(dev), dev), collapse = " "))
-## The methods of the caller, registered before the ids are resolved.
+## The user methods, registered before the ids are resolved.
 if (!is.na(METHODS_FILE)) {
   .my <- read_methods(METHODS_FILE)
   .lb_push_methods(.my)

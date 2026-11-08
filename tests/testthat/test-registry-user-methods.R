@@ -107,6 +107,32 @@ test_that("the pop restores the built-in method set", {
   expect_error(schema_for("fake_user"), "unknown method id")
 })
 
+test_that("a copy of an entry is the same definition, another value is not", {
+  ## A sweep sends its entries to the daemons in the task runtime, and a
+  ## daemon deserializes that runtime once per task. The second task
+  ## therefore pushes a copy of the entry that the first one registered.
+  my <- read_methods(local_methods_file(IS_RAW))
+  a <- my$is_raw
+  b <- unserialize(serialize(a, NULL))
+  expect_false(identical(a, b))
+  expect_true(.lb_same_method_entry(a, b))
+  local_methods(list(is_raw = a))
+  expect_identical(names(.lb_push_methods(list(is_raw = b))), "is_raw")
+  expect_identical(names(.lb_user_methods()), "is_raw")
+
+  ## A copy of an entry that a session built is the same definition too.
+  expect_true(.lb_same_method_entry(FAKE, unserialize(serialize(FAKE, NULL))))
+  ## Two estimators with the same text that read another value from
+  ## their environment are two definitions.
+  v1 <- fake_entry("fake_user", value = 1)
+  expect_identical(.lb_method_md5(FAKE), .lb_method_md5(v1))
+  expect_false(.lb_same_method_entry(FAKE, v1))
+  ## So is an entry with another field.
+  other <- a
+  other$description <- "another method"
+  expect_false(.lb_same_method_entry(a, other))
+})
+
 test_that("a built-in id and a second entry with one id are errors", {
   expect_error(.lb_push_methods(list(psis = FAKE)), "built-in method")
   expect_null(.lb_find_method("fake_user"))
