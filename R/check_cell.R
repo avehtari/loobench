@@ -143,7 +143,7 @@
   add(.lb_cc_try(2L, "data", function() {
     data <<- ad$load_data(spec)
     .lb_cc_data(spec, data)
-  }, "write the data in the form of its class (USER_GUIDE.md \u00a74.2)"))
+  }, "write the data in the form of its class (USER_GUIDE.md \u00a75.2)"))
   if (any(vapply(out, function(r) identical(r$status, "fail"), logical(1))))
     return(do.call(rbind, out))
 
@@ -187,7 +187,7 @@
       }, "the grouping factor of the formula must be group_col"))
   }
   add(.lb_cc_try(2L, "programs", function() .lb_cc_programs(spec, data),
-                 "follow the program rules of USER_GUIDE.md \u00a74.3 to \u00a74.5"))
+                 "follow the program rules of USER_GUIDE.md \u00a75.3 to \u00a75.5"))
   do.call(rbind, out)
 }
 
@@ -270,7 +270,7 @@
       stop(sprintf(paste0("the mixture program %s has no mixture term of the form ",
                           "`log_sum_exp(-<v>)`, where <v> is the declared vector of the ",
                           "fold log-likelihoods (for example `log_lik`); write the term ",
-                          "exactly in this form (USER_GUIDE.md \u00a74.4). Detail: %s"),
+                          "exactly in this form (USER_GUIDE.md \u00a75.4). Detail: %s"),
                    basename(mix), conditionMessage(e)), call. = FALSE))
     msg <- c(msg, "mixture: mixis flag and term")
   }

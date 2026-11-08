@@ -120,7 +120,7 @@ test_that("step 2 names the fix of each file, data and program defect", {
                   mix, fixed = TRUE), file.path(proj, "stan/odd.stan"))
   s <- g; s$programs$mixis <- "stan/odd.stan"
   cc_expect(s, "programs", "fail", "spelled differently")
-  cc_expect(s, "programs", "fail", "USER_GUIDE.md §4.4", fixed = TRUE)
+  cc_expect(s, "programs", "fail", "USER_GUIDE.md §5.4", fixed = TRUE)
 
   ## The integrate-loo program does not emit a declared mode. With one
   ## mode, `log_lik_g` is that mode; with two, each needs its variable
