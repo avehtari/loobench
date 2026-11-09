@@ -296,6 +296,36 @@ test_that("the headline keyword is non-empty on every cell", {
                   c("psis", "psis_int_la", "psis_int_la_isc"))
 })
 
+test_that("method_entry validates headline", {
+  mk <- function(...) method_entry("x", family = "psis",
+                                   estimate = est_ref("x"),
+                                   columns = "elpd_x", ...)
+  expect_true(mk()$headline)
+  expect_false(mk(headline = FALSE)$headline)
+  expect_error(mk(headline = NA), "headline")
+  expect_error(mk(headline = "yes"), "headline")
+  expect_error(mk(headline = c(TRUE, FALSE)), "headline")
+})
+
+test_that("the headline keyword EXCLUDES an estimator with headline = FALSE", {
+  ## "headline" is "every method this cell has", so an estimator with
+  ## `headline = FALSE` is left out of the keyword and runs only when a
+  ## sweep names its id.
+  e <- method_entry(id = "demo_extra", family = "psis",
+                    estimate = est_ref("demo_extra"),
+                    columns = "elpd_demo_extra", needs = "log_lik",
+                    headline = FALSE)
+  local_mocked_bindings(METHOD_REGISTRY = c(METHOD_REGISTRY,
+                                            list(demo_extra = e)))
+  spec <- resolve_model("sleep")
+  expect_true("demo_extra" %in% method_ids("estimator"))
+  hl <- resolve_methods("headline", spec)
+  expect_false("demo_extra" %in% hl)
+  expect_true("psis" %in% hl)
+  expect_identical(resolve_methods("demo_extra", spec), "demo_extra")
+  expect_identical(.headline_ids(spec), hl)
+})
+
 test_that("every sweeps.csv (cell, method) pair resolves against the model registry", {
   skip_if_not(exists("MODEL_REGISTRY"))
   sw <- read_sweeps()

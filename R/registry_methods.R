@@ -158,6 +158,8 @@ est_ref <- function(id) {
 #'   `"headline"` keyword.
 #' @param cost `"fast"` or `"slow"`; sets the master's batch-size
 #'   default. Forced to `"slow"` when `needs` contains `"fold_refit"`.
+#' @param headline `FALSE` keeps an estimator out of the `"headline"`
+#'   keyword. Such a method runs only when a sweep names its id.
 #' @param components Composite only: ids of the methods it is composed
 #'   from.
 #' @param rule Composite only: function `(row)` returning the composite
@@ -179,6 +181,7 @@ method_entry <- function(id, family,
                          dev_deps = character(0),
                          requires_program = NULL,
                          cost = c("fast", "slow"),
+                         headline = TRUE,
                          components = NULL,
                          rule = NULL,
                          description = "") {
@@ -261,11 +264,15 @@ method_entry <- function(id, family,
   ## slow whatever the caller said.
   if ("fold_refit" %in% needs) cost <- "slow"
 
+  if (!is.logical(headline) || length(headline) != 1L || is.na(headline))
+    stop(sprintf("method_entry(%s): `headline` must be TRUE or FALSE", id))
+
   structure(list(id = id, kind = kind, family = family,
                  estimate = estimate, columns = columns,
                  classes = classes, fold_kinds = fold_kinds,
                  config = config, needs = needs, dev_deps = dev_deps,
                  requires_program = requires_program, cost = cost,
+                 headline = headline,
                  components = components, rule = rule,
                  description = description),
             class = "loobench_method")
@@ -978,6 +985,9 @@ resolve_methods <- function(ids, spec = NULL) {
     stop("resolve_methods(): keyword \"headline\" needs a `spec`")
   ids <- Filter(function(id) identical(METHOD_REGISTRY[[id]]$kind, "estimator"),
                 names(METHOD_REGISTRY))
+  ## An estimator with `headline = FALSE` runs only when a sweep names
+  ## its id.
+  ids <- Filter(function(id) !isFALSE(METHOD_REGISTRY[[id]]$headline), ids)
   ids <- Filter(function(id) .method_valid_for(id, spec), ids)
   ## "headline" is "every method this cell has", so a method whose Stan
   ## program the cell does not ship is excluded, not an error

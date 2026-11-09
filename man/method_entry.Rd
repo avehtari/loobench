@@ -17,6 +17,7 @@ method_entry(
   dev_deps = character(0),
   requires_program = NULL,
   cost = c("fast", "slow"),
+  headline = TRUE,
   components = NULL,
   rule = NULL,
   description = ""
@@ -63,6 +64,9 @@ id on a cell without it and excludes the method from the
 
 \item{cost}{\code{"fast"} or \code{"slow"}; sets the master's batch-size
 default. Forced to \code{"slow"} when \code{needs} contains \code{"fold_refit"}.}
+
+\item{headline}{\code{FALSE} keeps an estimator out of the \code{"headline"}
+keyword. Such a method runs only when a sweep names its id.}
 
 \item{components}{Composite only: ids of the methods it is composed
 from.}
