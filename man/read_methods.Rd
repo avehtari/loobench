@@ -59,7 +59,10 @@ sweep runs it. Its rules are \code{kind = "derived"}, exactly one id in
 \code{needs}, and columns that its component also declares, with at least
 \verb{elpd_<id>}. The \code{flag} and \code{mcse_total} fields work as for an
 estimator; without a \code{flag} and without a \verb{k_<id>} column, the audit
-takes the \verb{k_<component>} column. A sweep that gets this list runs
+takes the \verb{k_<component>} column. The row takes the scope of its
+component: its \code{classes} and \code{fold_kinds} become the values that both
+entries have, and without its own \code{requires_program} it takes the one
+of the component. A sweep that gets this list runs
 the estimators of it, so \code{methods = read_methods(path)} runs the
 estimator and the audit scores both rows.
 }

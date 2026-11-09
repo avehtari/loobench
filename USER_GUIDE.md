@@ -1081,6 +1081,11 @@ Rules for a derived row:
   them.  The id therefore has the form `<component>_<suffix>`.
 - Give the estimator and its derived rows in one list: the check reads
   the component from the same list.
+- The row takes the scope of its component, because its columns exist
+  only where the component runs.  Its `classes` and `fold_kinds` become
+  the values that both entries have; the check stops when no value is
+  left.  Without its own `requires_program`, the row takes the one of
+  the component; a different value stops the check.
 - `methods = my_methods` selects the estimators of the list, so the
   sweep runs `is_raw` and the audit scores both rows.  The id of a
   derived row as a string (`methods = "is_raw_psis"`) stops the call,

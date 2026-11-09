@@ -268,7 +268,10 @@
 #' `needs`, and columns that its component also declares, with at least
 #' `elpd_<id>`. The `flag` and `mcse_total` fields work as for an
 #' estimator; without a `flag` and without a `k_<id>` column, the audit
-#' takes the `k_<component>` column. A sweep that gets this list runs
+#' takes the `k_<component>` column. The row takes the scope of its
+#' component: its `classes` and `fold_kinds` become the values that both
+#' entries have, and without its own `requires_program` it takes the one
+#' of the component. A sweep that gets this list runs
 #' the estimators of it, so `methods = read_methods(path)` runs the
 #' estimator and the audit scores both rows.
 #'
@@ -474,13 +477,37 @@ read_methods <- function(path) {
                             "is not a user estimator of this list; give the ",
                             "estimator and its derived row(s) together"),
                      where, id, comp), call. = FALSE)
-      extra <- setdiff(e$columns, methods[[match(comp, ids)]]$columns)
+      ce <- methods[[match(comp, ids)]]
+      extra <- setdiff(e$columns, ce$columns)
       if (length(extra))
         stop(sprintf(paste0("%s: derived row %s has column(s) %s that method ",
                             "%s does not write; the columns of a derived row ",
                             "are columns of its component"),
                      where, id, paste(extra, collapse = ", "), comp),
              call. = FALSE)
+      ## The columns of a derived row exist only on the cells where its
+      ## component runs. The row therefore takes the scope of the
+      ## component: the classes and fold kinds of both, and the program
+      ## role of the component.
+      for (fld in c("classes", "fold_kinds")) {
+        keep <- intersect(e[[fld]], ce[[fld]])
+        if (!length(keep))
+          stop(sprintf(paste0("%s: derived row %s: %s %s; component %s: %s ",
+                              "%s; no common value"),
+                       where, id, fld, paste(e[[fld]], collapse = ", "), comp,
+                       fld, paste(ce[[fld]], collapse = ", ")), call. = FALSE)
+        e[[fld]] <- keep
+      }
+      if (!is.null(e$requires_program) && !is.null(ce$requires_program) &&
+          !identical(e$requires_program, ce$requires_program))
+        stop(sprintf(paste0("%s: derived row %s requires program \"%s\" and ",
+                            "method %s requires \"%s\"; omit the field on the ",
+                            "derived row"),
+                     where, id, e$requires_program, comp, ce$requires_program),
+             call. = FALSE)
+      ## `list()` keeps a NULL element, as `method_entry()` writes it;
+      ## `e$requires_program <- NULL` would remove the element.
+      e["requires_program"] <- list(e$requires_program %||% ce$requires_program)
     }
     need <- if (derived) sprintf("elpd_%s", id)
             else sprintf(c("elpd_%s", "mcse_%s"), id)

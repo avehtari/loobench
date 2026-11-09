@@ -73,7 +73,8 @@ default. Forced to \code{"slow"} when \code{needs} contains \code{"fold_refit"}.
 keyword. Such a method runs only when a sweep names its id.}
 
 \item{components}{Composite: ids of the methods it is composed from.
-Derived row: the one estimator that writes its columns.}
+Derived row: the one estimator that writes its columns. A derived
+user row takes the scope of that estimator (\code{\link[=read_methods]{read_methods()}}).}
 
 \item{rule}{Composite only: function \code{(row)} returning the composite
 value for one assembled fold row.}

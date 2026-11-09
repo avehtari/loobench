@@ -168,7 +168,8 @@ est_ref <- function(id) {
 #' @param headline `FALSE` keeps an estimator out of the `"headline"`
 #'   keyword. Such a method runs only when a sweep names its id.
 #' @param components Composite: ids of the methods it is composed from.
-#'   Derived row: the one estimator that writes its columns.
+#'   Derived row: the one estimator that writes its columns. A derived
+#'   user row takes the scope of that estimator ([read_methods()]).
 #' @param rule Composite only: function `(row)` returning the composite
 #'   value for one assembled fold row.
 #' @param description One-line human description.

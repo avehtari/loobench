@@ -1340,6 +1340,12 @@ verdict <- function(scores) {
 .lb_methods_present <- function(df, spec) {
   Filter(function(id) {
     if (!.method_valid_for(id, spec)) return(FALSE)
+    ## A user method also needs the program of its `requires_program`
+    ## role. A derived row has the role of its component
+    ## (`.lb_check_user_methods()`), so an old column in the per-rep
+    ## files does not give the row a score on a cell without it.
+    if (identical(.lb_find_method(id)$family, "user") &&
+          !.method_program_for(id, spec)) return(FALSE)
     .lb_elpd_col(id) %in% names(df)
   }, names(.lb_method_set()))
 }

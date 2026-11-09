@@ -785,7 +785,12 @@ Definitions:
   rule is `k_<component> > 0.7`.  This rule belongs to a user entry;
   the table above gives the rule of the built-in derived row
   `brute_mmraw` (`k_brute_mmraw > 0.7`).  The caller gives the
-  estimator and its derived row(s) together in `methods`.
+  estimator and its derived row(s) together in `methods`.  The row
+  takes the classes, fold kinds and program role of its component, so
+  the audit scores it only on the cells where the component runs.
+- The audit scores a user method only on a cell that has the program
+  of its `requires_program` role, also when the per-rep files hold its
+  columns.
 
 ### 3.3 Cell-level PSIS-hostility override
 

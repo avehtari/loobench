@@ -322,6 +322,80 @@ test_that("a derived audit row takes the flag and mcse_total fields", {
                "is not in `columns`", fixed = TRUE)
 })
 
+test_that("a derived audit row takes the scope of its component", {
+  cols <- c("elpd_is_raw", "mcse_is_raw", "elpd_is_raw_psis")
+  mk_est <- function(...) method_entry("is_raw", columns = cols,
+                                       estimate = function(...) list(), ...)
+  mk_der <- function(...) method_entry("is_raw_psis", kind = "derived",
+                                       components = "is_raw",
+                                       columns = "elpd_is_raw_psis", ...)
+  ## The defaults of the row give way to the narrower component.
+  out <- .lb_check_user_methods(
+    list(mk_est(classes = "stan", fold_kinds = "logo",
+                requires_program = "int"), mk_der()), "methods")
+  d <- out$is_raw_psis
+  expect_identical(d$classes, "stan")
+  expect_identical(d$fold_kinds, "logo")
+  expect_identical(d$requires_program, "int")
+  ## A second check of the result changes nothing.
+  expect_identical(.lb_check_user_methods(out, "methods"), out)
+  ## A row narrower than its component keeps its own scope.
+  out2 <- .lb_check_user_methods(
+    list(mk_est(), mk_der(classes = "brms", requires_program = "int")),
+    "methods")
+  expect_identical(out2$is_raw_psis$classes, "brms")
+  expect_identical(out2$is_raw_psis$fold_kinds, c("loo", "logo"))
+  expect_identical(out2$is_raw_psis$requires_program, "int")
+  expect_null(out2$is_raw$requires_program)
+  ## No common value, or another program role, stops the check.
+  expect_error(.lb_check_user_methods(
+    list(mk_est(classes = "stan"), mk_der(classes = "brms")), "methods"),
+    "derived row is_raw_psis: classes brms; component is_raw: classes stan",
+    fixed = TRUE)
+  expect_error(.lb_check_user_methods(
+    list(mk_est(fold_kinds = "loo"), mk_der(fold_kinds = "logo")), "methods"),
+    "derived row is_raw_psis: fold_kinds logo; component is_raw: fold_kinds loo",
+    fixed = TRUE)
+  expect_error(.lb_check_user_methods(
+    list(mk_est(requires_program = "int"), mk_der(requires_program = "isc")),
+    "methods"), "requires program \"isc\" and method is_raw requires \"int\"",
+    fixed = TRUE)
+})
+
+test_that("the audit scores a derived row only where its component runs", {
+  cols <- c("elpd_is_raw", "mcse_is_raw", "elpd_is_raw_psis")
+  est <- function(...) method_entry("is_raw", columns = cols,
+                                    estimate = function(...) list(), ...)
+  der <- method_entry("is_raw_psis", kind = "derived", components = "is_raw",
+                      columns = "elpd_is_raw_psis")
+  ## Per-rep files that hold the columns of both rows, for example from
+  ## an older definition of the component.
+  df <- data.frame(elpd_is_raw = 0, mcse_is_raw = 0, elpd_is_raw_psis = 0)
+  present <- function(entries, cell) {
+    old <- .lb_push_methods(.lb_check_user_methods(entries, "methods"))
+    on.exit(.lb_pop_methods(old))
+    intersect(.lb_methods_present(df, resolve_model(cell)),
+              c("is_raw", "is_raw_psis"))
+  }
+  ## A brms LOO cell, a stan LOO cell, and a brms LOO cell without the
+  ## `int` program.
+  expect_identical(resolve_model("sleep")$class, "brms")
+  expect_identical(resolve_model("sleep")$fold_kind, "loo")
+  expect_identical(resolve_model("phase2a")$class, "stan")
+  expect_false("int" %in% names(resolve_model("voice")$programs))
+
+  expect_identical(present(list(est(classes = "stan"), der), "sleep"),
+                   character(0))
+  expect_identical(present(list(est(classes = "stan"), der), "phase2a"),
+                   c("is_raw", "is_raw_psis"))
+  expect_identical(present(list(est(fold_kinds = "logo"), der), "sleep"),
+                   character(0))
+  expect_identical(present(list(est(requires_program = "int"), der), "voice"),
+                   character(0))
+  expect_identical(present(list(est(requires_program = "int"), der), "sleep"),
+                   c("is_raw", "is_raw_psis"))
+})
+
 # ── One test per rule of a methods file ────────────────────────────────
 
 test_that("a methods file that breaks a rule is refused", {
