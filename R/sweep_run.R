@@ -154,7 +154,13 @@
   for (cl in plan$cells) {
     d <- resume_dir_for(cl$spec, cl$S, args$tag, root = root_eff)
     dir.create(d, recursive = TRUE, showWarnings = FALSE)
-    write_sweep_manifest(d, lb_sweep_manifest_entry(args, plan, cl, rep_ids),
+    ## The records of the methods whose output already is in the
+    ## directory stay in the manifest, so a later launch still finds
+    ## the tail rule and the user methods behind those columns
+    ## (`lb_sweep_carry_records()`).
+    write_sweep_manifest(d, lb_sweep_carry_records(
+                              d, lb_sweep_manifest_entry(args, plan, cl,
+                                                         rep_ids)),
                          git_sha, dev_deps = dev_src)
     dirs[[cl$id]] <- d
     lb_log("manifest: %s", file.path(d, "_sweep_manifest.json"))

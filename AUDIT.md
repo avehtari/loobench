@@ -782,9 +782,10 @@ Definitions:
   estimate that one user estimator writes in its own columns.  The
   audit scores it by the rules of this section, from the columns that
   the entry declares.  With `flag = NULL` and no `k_<id>` column, the
-  rule is `k_<component> > 0.7`, as for the built-in derived row.  The
-  caller gives the estimator and its derived row(s) together in
-  `methods`.
+  rule is `k_<component> > 0.7`.  This rule belongs to a user entry;
+  the table above gives the rule of the built-in derived row
+  `brute_mmraw` (`k_brute_mmraw > 0.7`).  The caller gives the
+  estimator and its derived row(s) together in `methods`.
 
 ### 3.3 Cell-level PSIS-hostility override
 

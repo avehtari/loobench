@@ -17,8 +17,9 @@
 ## importance_sampling.default, mcse_elpd, table_of_estimates and the
 ## warnings) are called from the loo namespace.
 
-## The loo internals that the copy calls. `add_step_to_total` is the
-## newest of them; a loo without it is too old for this copy.
+## The loo internals that the copy calls. `.lb_loo_mm_check()` stops
+## when the installed loo has none of them, or is below
+## `LB_LOO_MM_VERSION`.
 LB_LOO_MM_HELPERS <- c("add_step_to_total", "shift", "shift_and_scale",
                        "shift_and_cov", "importance_sampling.default", "mcse_elpd",
                        "table_of_estimates", "throw_pareto_warnings",
@@ -28,18 +29,30 @@ LB_LOO_MM_HELPERS <- c("add_step_to_total", "shift", "shift_and_scale",
 #' @noRd
 .lb_loo_fn <- function(name) utils::getFromNamespace(name, "loo")
 
-## Stop with the cause when the installed loo lacks a helper, so that an
-## MM run cannot fail silently into its PSIS passthrough.
+## The loo version the copy is taken from. The moment-matching methods
+## need it; the other methods of loobench run with the loo version of
+## DESCRIPTION, so the bound is checked here and not at load time.
+LB_LOO_MM_VERSION <- "2.10.1.9000"
+
+## Stop with the cause when the installed loo is older than the copy or
+## lacks a helper, so that an MM run cannot fail silently into its PSIS
+## passthrough.
 #' @noRd
 .lb_loo_mm_check <- function() {
+  have <- tryCatch(as.character(utils::packageVersion("loo")),
+                   error = function(e) NA_character_)
   ns <- asNamespace("loo")
   miss <- LB_LOO_MM_HELPERS[!vapply(LB_LOO_MM_HELPERS, exists, logical(1), envir = ns,
                                     inherits = FALSE)]
   if (length(miss))
     stop(sprintf(paste0("loo %s lacks %s, which the moment-matching copy ",
-                        "(R/est_mm_loo_copy.R) needs; install loo >= 2.10.1.9000"),
-                 as.character(utils::packageVersion("loo")),
-                 paste(miss, collapse = ", ")))
+                        "(R/est_mm_loo_copy.R) needs; install loo >= %s"),
+                 have, paste(miss, collapse = ", "), LB_LOO_MM_VERSION))
+  if (is.na(have) || utils::compareVersion(have, LB_LOO_MM_VERSION) < 0)
+    stop(sprintf(paste0("loo %s is older than the moment-matching copy ",
+                        "(R/est_mm_loo_copy.R), which follows loo %s; ",
+                        "install loo >= %s"),
+                 have, LB_LOO_MM_VERSION, LB_LOO_MM_VERSION))
   invisible(TRUE)
 }
 
@@ -59,7 +72,7 @@ LB_LOO_MM_HELPERS <- c("add_step_to_total", "shift", "shift_and_scale",
                                  log_lik_i_upars, max_iters = 30L,
                                  k_threshold = NULL, split = TRUE,
                                  cov = TRUE, tail_reff = "one", ...) {
-  if (!(tail_reff %in% c("one", "ess")))
+  if (!(tail_reff %in% LB_MM_TAIL_REFF))
     stop(sprintf(".lb_loo_moment_match(): tail_reff \"%s\" is not known", tail_reff))
   .lb_loo_mm_check()
   if (!("psis_loo" %in% class(loo)))

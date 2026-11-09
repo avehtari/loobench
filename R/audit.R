@@ -803,7 +803,9 @@ compose_hybrids <- function(df, spec = NULL) {
     if (nm %in% names(df)) return(simple(nm))
     ## A derived row is a second estimate of its component, and it often
     ## has no diagnostic of its own. It then takes the Pareto-k of the
-    ## component, as the built-in derived row does.
+    ## component. This rule applies to a user entry; the built-in
+    ## derived row `brute_mmraw` has its own rule in the `switch()`
+    ## below.
     if (identical(entry$kind, "derived")) {
       ck <- sprintf("k_%s", (entry$components %||% "")[[1L]])
       if (ck %in% names(df)) return(simple(ck))
@@ -928,9 +930,19 @@ compose_hybrids <- function(df, spec = NULL) {
     v <- v[is.finite(v)]
     ## Taken once per rep. A quadrature sum of a cell-total scalar over
     ## folds inflates it by sqrt(n_folds).
-    if (length(v))
+    ##
+    ## `mixed`: the column holds one scalar per rep, repeated on every
+    ## fold row. Values that differ inside a rep are not a cell total,
+    ## and the first one can be any of them.
+    ## `aggregate_per_rep()` reports it.
+    if (length(v)) {
+      spread <- if (length(v) > 1L)
+                  (max(v) - min(v)) / max(abs(v[[1L]]), .Machine$double.eps)
+                else 0
       return(list(value = v[[1L]],
-                  source = .LB_MCSE_TOTAL_SOURCE[[method]] %||% "total"))
+                  source = .LB_MCSE_TOTAL_SOURCE[[method]] %||% "total",
+                  mixed = isTRUE(spread > 1e-12)))
+    }
   }
   m <- .lb_method_mcse(d, method)
   if (is.null(m)) return(list(value = NA_real_, source = NA_character_))
@@ -1025,6 +1037,9 @@ aggregate_per_rep <- function(df, method, n_folds_expected = NULL,
                  if (length(short) > 1L)
                    sprintf(" (%d rep(s) affected)", length(short)) else ""))
 
+  ## The reps whose cell-total MCSE column holds more than one value
+  ## (`.lb_rep_mcse()`); one log line follows the loop.
+  mixed_reps <- integer(0)
   rows <- lapply(reps, function(r) {
     d <- df[df$rep_id == r, , drop = FALSE]
     e <- .lb_num_col(d, col)
@@ -1046,6 +1061,7 @@ aggregate_per_rep <- function(df, method, n_folds_expected = NULL,
     }
     ok <- is.finite(e)
     mc <- .lb_rep_mcse(d, method, ij[[as.character(r)]])
+    if (isTRUE(mc$mixed)) mixed_reps <<- c(mixed_reps, as.integer(r))
     ## The predicted bias of the rep: the sum over its finite folds.
     v <- .lb_method_bias_pred(d, method)
     bp <- if (!is.null(v) && any(is.finite(v))) sum(v[is.finite(v)]) else NA_real_
@@ -1061,6 +1077,12 @@ aggregate_per_rep <- function(df, method, n_folds_expected = NULL,
   })
   out <- do.call(rbind, rows)
   rownames(out) <- NULL
+  if (length(mixed_reps))
+    lb_log(paste0("audit WARNING: %s / %s: the cell-total MCSE column holds ",
+                  "more than one value inside a rep (%d rep(s), first rep ",
+                  "%d); the audit takes the first finite value"),
+           if ("cell" %in% names(df)) as.character(.lb_first(df$cell, "?")) else "?",
+           method, length(mixed_reps), mixed_reps[[1L]])
   attr(out, "method") <- method
   attr(out, "elpd_col") <- col
   attr(out, "n_folds_expected") <- expected
@@ -1486,6 +1508,73 @@ verdict <- function(scores) {
   invisible(NULL)
 }
 
+## The moment-matching tail rule that the sweep manifest of one arm
+## records for `id`, or `"ess"` when it records none: output without a
+## record comes from the rule of `loo::loo_moment_match()`
+## (`lb_mm_tail_conflict()` reads a missing record the same way).
+#' @noRd
+.lb_arm_tail_reff <- function(dir, id) {
+  mf <- if (is.null(dir) || !length(dir) || is.na(dir[[1L]])) NA_character_
+        else file.path(dir, "_sweep_manifest.json")
+  rec <- if (!is.na(mf) && file.exists(mf))
+           tryCatch(jsonlite::read_json(mf,
+                                        simplifyVector = TRUE)$method_settings,
+                    error = function(e) NULL)
+  v <- (rec %||% list())[[id]]$tail_reff
+  if (is.null(v) || !length(v) || is.na(v[[1L]])) "ess" else as.character(v[[1L]])
+}
+
+## One log line per cell and id when two arms of the cell hold the
+## output of two moment-matching tail rules. The rule changes the elpd,
+## the MCSE and the Pareto-k of every fold where MM runs, so such arms
+## are not one method (`METHODS.md` §4). The audit scores the row in
+## the arm of `LB_ARM_PRIORITY` and states the mixture.
+#' @noRd
+.lb_audit_tail_check <- function(spec, arms) {
+  if (!length(arms)) return(invisible(NULL))
+  for (id in .lb_tail_reff_ids(names(.lb_method_set()))) {
+    hits <- Filter(function(df) sprintf("elpd_%s", id) %in% names(df), arms)
+    if (length(hits) < 2L) next
+    rules <- vapply(hits, function(df)
+      .lb_arm_tail_reff(attr(df, "arm_dir"), id), character(1))
+    if (length(unique(rules)) < 2L) next
+    lb_log(paste0("audit WARNING: %s: method %s has output of two ",
+                  "moment-matching tail rules in one cell (%s); those arms ",
+                  "are not comparable"),
+           spec$id, id,
+           paste(sprintf("arm %s: %s", names(hits), rules), collapse = ", "))
+  }
+  invisible(NULL)
+}
+
+## The tail rule behind every scored row of a moment-matching method:
+## one row per (cell, method) with the arm that scored it and the rule
+## that the manifest of that arm records. NULL when the table has no
+## such row. One id scored from two rules in one audit gives one log
+## line: its rows are then not comparable across the cells.
+#' @noRd
+.lb_audit_tail_provenance <- function(root, tbl, S) {
+  ids <- .lb_tail_reff_ids(unique(as.character(tbl$method)))
+  if (!length(ids)) return(NULL)
+  sub <- tbl[tbl$method %in% ids, c("cell", "method", "arm"), drop = FALSE]
+  if (!nrow(sub)) return(NULL)
+  sub$tail_reff <- vapply(seq_len(nrow(sub)), function(i)
+    .lb_arm_tail_reff(resume_dir_for(resolve_model(sub$cell[[i]]), S,
+                                     tag = sub$arm[[i]], root = root),
+                      sub$method[[i]]), character(1))
+  rownames(sub) <- NULL
+  for (id in unique(sub$method)) {
+    r <- sub[sub$method == id, , drop = FALSE]
+    if (length(unique(r$tail_reff)) < 2L) next
+    lb_log(paste0("audit WARNING: method %s is scored with two ",
+                  "moment-matching tail rules in one audit (%s); its rows ",
+                  "are not comparable"),
+           id, paste(sprintf("%s/%s: %s", r$cell, r$arm, r$tail_reff),
+                     collapse = ", "))
+  }
+  sub
+}
+
 ## One log line per cell and id for every `elpd_` column of the arms
 ## that this process cannot score. `elpd_<id>` names the method of every
 ## column set (`method_columns()`), so such a column is the output of a
@@ -1497,9 +1586,8 @@ verdict <- function(scores) {
   known <- names(set)
   ## Every column of a method of this call. An `elpd_` column of a
   ## method that the call knows is not an unscored method: an estimator
-  ## can write the `elpd_` column of a derived row (`elpd_<id>_<suffix>`
-  ## of the derived id), and that row is scored when the caller gives
-  ## its entry.
+  ## can write `elpd_<derived id>`, the own column of a derived row, and
+  ## that row is scored when the caller gives its entry.
   known_cols <- unlist(lapply(set, function(e) e$columns), use.names = FALSE)
   cols <- unique(unlist(lapply(arms, function(df)
     grep("^elpd_", names(df), value = TRUE))))
@@ -1622,6 +1710,7 @@ LB_ARM_LAST <- "ij"
     return(NULL)
   }
   .lb_audit_user_method_check(spec, arms)
+  .lb_audit_tail_check(spec, arms)
   present <- unique(unlist(lapply(arms, .lb_methods_present, spec = spec)))
 
   ## Read the S = 16000 reference arm when it exists, else fall back to
@@ -1817,7 +1906,10 @@ audit_table <- function(root = lb_config()$refs_root,
     ## their methods file. character(0) and NA without any.
     user_methods = .lb_user_method_ids(),
     user_methods_md5 = .lb_user_method_md5s(),
-    methods_file = .lb_user_methods_file())
+    methods_file = .lb_user_methods_file(),
+    ## The moment-matching tail rule behind every scored row of such a
+    ## method: one row per (cell, method, arm). NULL without such a row.
+    method_settings = .lb_audit_tail_provenance(root, out, S))
   out
 }
 
@@ -1882,6 +1974,7 @@ audit_table <- function(root = lb_config()$refs_root,
     return(NULL)
   }
   .lb_audit_user_method_check(spec, arms)
+  .lb_audit_tail_check(spec, arms)
   present <- unique(unlist(lapply(arms, .lb_methods_present, spec = spec)))
   use <- intersect(methods %||% present, present)
   if (!length(use)) {
@@ -2011,7 +2104,8 @@ audit_table_noref <- function(root = lb_config()$refs_root, cells,
     arm_priority = arm_priority, user_cells = names(.lb_user_cells()),
     user_methods = .lb_user_method_ids(),
     user_methods_md5 = .lb_user_method_md5s(),
-    methods_file = .lb_user_methods_file())
+    methods_file = .lb_user_methods_file(),
+    method_settings = .lb_audit_tail_provenance(root, out, S))
   out
 }
 

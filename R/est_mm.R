@@ -108,9 +108,33 @@
 LB_MM_DEFAULTS <- list(k_threshold = 0.7, max_iters = 30L, split = TRUE,
                        cov = TRUE, tail_reff = "one")
 
+## The accepted values of `tail_reff`. The MM call runs inside a
+## `tryCatch()` that turns a failure into a PSIS passthrough, so a
+## value outside this set must stop the caller here.
+LB_MM_TAIL_REFF <- c("one", "ess")
+
+## One `tail_reff` value, or an error that lists the accepted values.
+## `who` names the source in the message.
 #' @noRd
-.lb_mm_config <- function(config) utils::modifyList(LB_MM_DEFAULTS,
-                                                    config %||% list())
+.lb_check_tail_reff <- function(value, who = "config") {
+  ok <- is.character(value) && length(value) == 1L && !is.na(value) &&
+    value %in% LB_MM_TAIL_REFF
+  if (!ok) {
+    shown <- if (is.null(value) || !length(value)) "NULL"
+             else paste(utils::head(format(value), 3L), collapse = ", ")
+    stop(sprintf("%s: tail_reff must be %s, not %s", who,
+                 paste(sprintf("\"%s\"", LB_MM_TAIL_REFF), collapse = " or "),
+                 shown), call. = FALSE)
+  }
+  as.character(value)
+}
+
+#' @noRd
+.lb_mm_config <- function(config) {
+  cfg <- utils::modifyList(LB_MM_DEFAULTS, config %||% list())
+  cfg$tail_reff <- .lb_check_tail_reff(cfg$tail_reff, "moment matching")
+  cfg
+}
 
 # ── Threshold arithmetic (pure; tested on synthetic inputs) ────────────
 

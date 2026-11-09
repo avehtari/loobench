@@ -276,8 +276,11 @@ inside MM.
   in `psis_mm`.  The input k̂ of a fold also uses `r_eff = 1`, so the
   acceptance test of MM (`k` improves) compares k̂ values of one tail
   rule.
-- `"ess"` gives the values of `loo::loo_moment_match()` exactly; a
-  test checks the two outputs for identity.
+- `"ess"` reproduces the values of `loo::loo_moment_match()`.  Two
+  test fixtures check the two outputs for identity: a one-parameter
+  model, also without the covariance step, without the split step, at
+  the iteration limit and with a failing log density; and a
+  two-parameter model with the covariance step.
 - `r_eff_i` sets the MCSE and `n_eff` under both values.
 - The rule changes the reported values of every fold where MM runs.
   The sweep manifest records it per method (`method_settings`), and a

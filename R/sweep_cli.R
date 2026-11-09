@@ -450,7 +450,34 @@ lb_parse_config <- function(s, registry = .lb_method_set()) {
            else if (!is.na(num)) num else raw
     out[[id]] <- c(out[[id]] %||% list(), stats::setNames(list(val), key))
   }
-  out
+  lb_check_config(out, "run_sweep.R: --config")
+}
+
+## Config keys whose value set is fixed, with the accepted values. The
+## estimator of such a key runs in a `tryCatch()`, so a wrong value
+## must stop the launch before any task runs.
+.LB_CONFIG_ENUM <- list(tail_reff = LB_MM_TAIL_REFF)
+
+## Check the values of a config patch and return it. The patch is a
+## named list of named lists (`lb_parse_config()` output, or the
+## `config` argument of `run_sweep()`). `who` names the source in the
+## message.
+lb_check_config <- function(config, who = "config") {
+  for (id in names(config %||% list())) {
+    keys <- config[[id]]
+    for (key in names(keys %||% list())) {
+      ok <- .LB_CONFIG_ENUM[[key]]
+      if (is.null(ok)) next
+      v <- keys[[key]]
+      if (!is.character(v) || length(v) != 1L || is.na(v) || !(v %in% ok))
+        stop(sprintf("%s: method '%s' key '%s' takes %s, not %s", who, id, key,
+                     paste(sprintf("\"%s\"", ok), collapse = " or "),
+                     if (is.null(v) || !length(v)) "NULL"
+                     else paste(utils::head(format(v), 3L), collapse = ", ")),
+             call. = FALSE)
+    }
+  }
+  config
 }
 
 ## One-line label of a `--config` list, for the banner and the log.
@@ -698,6 +725,44 @@ lb_sweep_user_cell <- function(user_cells, id) {
   f <- attr(user_cells, "file")
   list(entry = e, file = f %||% NULL,
        md5 = if (!is.null(f) && file.exists(f)) unname(tools::md5sum(f)) else NULL)
+}
+
+## ── Records of earlier output in the sweep manifest ───────────────────
+
+## Carry the per-method records of earlier output into the manifest of
+## this launch.
+##
+## `write_sweep_manifest()` replaces the manifest, and the entry of a
+## launch describes the methods of that launch only. Without this
+## merge, a launch of other methods into the same directory drops the
+## records of the methods whose output stays in it, and the resume
+## checks of a later launch then compare against nothing
+## (`lb_mm_tail_conflict()` reads a missing tail rule as `"ess"`,
+## `lb_user_method_conflict()` a missing user method as "not known").
+##
+## A record is carried when the output of the directory holds the
+## `elpd_` column of its id and the entry of this launch has no record
+## of that id. The records of this launch always win.
+lb_sweep_carry_records <- function(dir, entry,
+                                   fields = c("method_settings",
+                                              "user_methods")) {
+  if (!dir.exists(dir)) return(entry)
+  mf <- file.path(dir, "_sweep_manifest.json")
+  if (!file.exists(mf)) return(entry)
+  old <- tryCatch(jsonlite::read_json(mf, simplifyVector = TRUE),
+                  error = function(e) NULL)
+  if (is.null(old)) return(entry)
+  have <- .lb_arm_columns(dir)
+  for (field in fields) {
+    rec_old <- old[[field]]
+    if (!is.list(rec_old) || !length(names(rec_old) %||% character(0))) next
+    mine <- names(entry[[field]] %||% list())
+    add <- Filter(function(id) !(id %in% mine) &&
+                    sprintf("elpd_%s", id) %in% have, names(rec_old))
+    if (length(add))
+      entry[[field]] <- c(entry[[field]] %||% list(), rec_old[add])
+  }
+  entry
 }
 
 ## ── Method settings in the sweep manifest ─────────────────────────────

@@ -92,7 +92,10 @@
   ## S is passed apart from the patch. A patch with other chains makes the
   ## daemon use `S / chains` sampling iterations.
   if (!is.null(patch$chains) || isTRUE(given$iter_sampling) || smoke) patch$chains <- chains
-  config <- if (is.null(config) || is.character(config)) lb_parse_config(config) else config
+  ## `lb_parse_config()` checks the values of a string; a list given by
+  ## the caller takes the same check (`lb_check_config()`).
+  config <- if (is.null(config) || is.character(config)) lb_parse_config(config)
+            else lb_check_config(config, "run_sweep(config=)")
   user_cells <- ca$entries
   src <- if (is.list(cells)) attr(cells, "file") else NULL
   if (length(user_cells) && !is.null(src)) attr(user_cells, "file") <- src

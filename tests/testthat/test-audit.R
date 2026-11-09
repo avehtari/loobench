@@ -334,6 +334,32 @@ test_that("aggregate_per_rep falls back to the per-fold RSS", {
   expect_identical(agg_b$mcse_source, rep("rss", 3L))
 })
 
+test_that("aggregate_per_rep reports a cell-total column with two values", {
+  ## The column holds one scalar per rep, repeated on every fold row.
+  ## Differing values are not a cell total, and the audit takes the
+  ## first finite one; one log line names the cell and the method.
+  d <- data.frame(cell = "sleep", rep_id = 1L, fold = 1:4,
+                  elpd_mixis = -1, mcse_mixis = 0.1, k_mixis = 0.1,
+                  k_mixis_common = 0.1,
+                  mcse_mixis_total = c(1.5, 1.5, 2.5, 1.5),
+                  stringsAsFactors = FALSE)
+  out <- utils::capture.output(agg <- aggregate_per_rep(d, "mixis"))
+  expect_equal(agg$mcse_total, 1.5)
+  expect_identical(agg$mcse_source, "total")
+  said <- grep("more than one value inside a rep", out, value = TRUE)
+  expect_length(said, 1L)
+  expect_match(said, "sleep / mixis", fixed = TRUE)
+  expect_match(said, "first rep 1", fixed = TRUE)
+  ## One value per rep, and a difference below the tolerance: no line.
+  for (v in list(rep(1.5, 4L), 1.5 * c(1, 1, 1 + 1e-15, 1))) {
+    d2 <- d
+    d2$mcse_mixis_total <- v
+    expect_length(grep("more than one value",
+                       utils::capture.output(aggregate_per_rep(d2, "mixis"))),
+                  0L)
+  }
+})
+
 test_that("an NA fold MCSE is counted, and an MCSE patch file fills it", {
   root <- audit_toy_root()
   dir <- resume_dir_for(resolve_model("sleep"), 400L, root = root)

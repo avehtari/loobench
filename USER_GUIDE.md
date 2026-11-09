@@ -633,7 +633,10 @@ output of another rule stops before it writes anything.  The message
 names the method and both values.  Use another `tag`, or run with
 `config = "psis_mm.tail_reff=ess"` (`--config psis_mm.tail_reff=ess`)
 to keep the rule of the directory.  A directory whose manifest records
-no rule holds output of the `ess` rule.
+no rule holds output of the `ess` rule.  A launch of other methods into
+the same directory keeps the records of the methods whose output stays
+there, so the rule behind every column is still in the manifest.  A
+value other than `one` or `ess` stops the launch.
 
 The results are reproducible.  Every random step has a fixed seed: the
 seed of each MCMC fit is a function of the cell id, the rep id and the
@@ -1077,6 +1080,10 @@ Rules for a derived row:
 - `flag` and `mcse_total` work as in the table above.  Without a
   `flag`, and without a `k_<id>` column in the per-rep files, the audit
   takes the `k_<component>` column.
+- A derived row without a `mcse_<id>` column and without a
+  `mcse_total` column gets `tot_mcse` `NA` and `mcse_source` `NA`: the
+  audit has no MCSE of that estimate.  Declare one of the two columns
+  to get a cell-total MCSE.
 - `check_cell()` gives a derived row no table row: it runs on no cell.
 
 ### 14.3 What the methods file can call
