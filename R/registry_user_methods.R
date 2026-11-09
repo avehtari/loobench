@@ -3,7 +3,7 @@
 ## A user describes an estimator with `method_entry()`, in R or in a
 ## methods file that `read_methods()` reads, and passes the entries to
 ## the functions as an argument (`methods = ...`). The built-in registry
-## `METHOD_REGISTRY` does not change, and there is no session state:
+## `METHOD_REGISTRY` does not change, and no state stays after a call:
 ##
 ##   * inside one call, the given entries are registered in this process
 ##     (`.lb_push_methods()`, restored by `.lb_pop_methods()` on exit),

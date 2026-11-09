@@ -154,8 +154,10 @@ test_that("the estimate function of a methods file runs in a fresh R process", {
                                   stdout = TRUE, stderr = TRUE, timeout = 300))
   log <- paste(out, collapse = "\n")
   line <- grep("^elpd=", out, value = TRUE)
-  expect_length(line, 1L)
-  skip_if(!length(line), paste("the child process printed no result:", log))
+  if (length(line) != 1L) {
+    fail(paste("the child process printed no result:", log))
+    return(invisible())
+  }
   got <- as.numeric(strsplit(sub("^elpd=", "", line), " k=")[[1L]])
   expect_equal(got[[1L]], want$elpd_is_raw)
   expect_equal(got[[2L]], want$k_is_raw)

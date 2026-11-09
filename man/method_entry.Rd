@@ -95,6 +95,9 @@ must supply \code{components} and a \code{rule} applied at assembly by
 \code{compose_hybrids()}.
 }
 \examples{
-method_entry("demo", family = "psis", estimate = est_ref("demo"),
+method_entry("demo",
+             estimate = function(ad, spec, full, fold, config, rep_id,
+                                 sampling, memo)
+               list(elpd_demo = 0, mcse_demo = 0),
              columns = c("elpd_demo", "mcse_demo"), needs = "log_lik")
 }

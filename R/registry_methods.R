@@ -180,7 +180,10 @@ est_ref <- function(id) {
 #' @return A list of class `loobench_method`.
 #' @export
 #' @examples
-#' method_entry("demo", family = "psis", estimate = est_ref("demo"),
+#' method_entry("demo",
+#'              estimate = function(ad, spec, full, fold, config, rep_id,
+#'                                  sampling, memo)
+#'                list(elpd_demo = 0, mcse_demo = 0),
 #'              columns = c("elpd_demo", "mcse_demo"), needs = "log_lik")
 method_entry <- function(id, family = "user",
                          kind = c("estimator", "composite", "derived"),
