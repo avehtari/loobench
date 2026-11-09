@@ -333,6 +333,119 @@ test_that("the flag result is read by exact name", {
                         fixed = TRUE)))
 })
 
+# ── The cell-total MCSE field (`mcse_total`) ──────────────────────────
+
+## Per-rep cell-total MCSE of the `is_raw` arm. Every value differs
+## from the per-fold RSS (0.2 = sqrt(4 * 0.1^2)), so the two sources
+## give different numbers.
+IS_RAW_TOTAL <- c(0.4, 0.5, 0.6)
+
+## A results root whose `is_raw` arm also carries `mcse_is_raw_total`:
+## one value per rep, repeated on every fold row of that rep.
+user_total_root <- function(values = IS_RAW_TOTAL) {
+  root <- new_tempdir()
+  invisible(lapply(1:3, function(r) {
+    audit_write_rep(root, "sleep", 1600L, audit_ref_rep("sleep", r), "ref")
+    d <- is_raw_rep(r)
+    d$mcse_is_raw_total <- values[[r]]
+    audit_write_rep(root, "sleep", 400L, d, "is_raw")
+  }))
+  root
+}
+
+## The `is_raw` entry with the cell-total column, named in `mcse_total`
+## or left out of it.
+is_raw_total_entry <- function(mcse_total = "mcse_is_raw_total") {
+  cols <- c(IS_RAW_COLS, "mcse_is_raw_total")
+  method_entry("is_raw", columns = cols, needs = "log_lik",
+               mcse_total = mcse_total,
+               estimate = function(ad, spec, full, fold, config, rep_id,
+                                   sampling, memo)
+                 stats::setNames(as.list(rep(0, length(cols))), cols))
+}
+
+test_that("mcse_total is the cell-total MCSE of the user method row", {
+  root <- user_total_root()
+  e <- is_raw_total_entry()
+  row <- with(audit_with_log(root, e), tbl[tbl$method == "is_raw", ])
+  expect_equal(nrow(row), 1L)
+  expect_equal(row$mcse_source, "total")
+  ## One scalar per rep, then the mean over reps (`score_vs_reference()`).
+  expect_equal(row$tot_mcse, mean(IS_RAW_TOTAL), tolerance = 1e-12)
+  ## Not the RSS of the four per-fold MCSEs of 0.1.
+  expect_false(isTRUE(all.equal(row$tot_mcse, sqrt(4 * 0.1^2))))
+  ## The rest of the row is the row of any user method.
+  expect_equal(row$tot_bias, 0, tolerance = 1e-9)
+  expect_equal(row$pct_flagged, 25)
+  expect_true(is.na(row$tot_bias_pred))
+
+  ## Per rep: the value of the column, taken once and never summed over
+  ## folds.
+  local_user_methods(list(is_raw = e))
+  d <- is_raw_rep(2L)
+  d$mcse_is_raw_total <- IS_RAW_TOTAL[[2L]]
+  agg <- aggregate_per_rep(d, "is_raw")
+  expect_identical(agg$mcse_source, "total")
+  expect_equal(agg$mcse_total, IS_RAW_TOTAL[[2L]])
+})
+
+test_that("the audit falls back to the RSS without a usable mcse_total column", {
+  rss <- sqrt(4 * 0.1^2)
+  ## The column is in every rep and `NA` in every row.
+  na_row <- with(audit_with_log(user_total_root(rep(NA_real_, 3L)),
+                                is_raw_total_entry()),
+                 tbl[tbl$method == "is_raw", ])
+  expect_equal(na_row$mcse_source, "rss")
+  expect_equal(na_row$tot_mcse, rss, tolerance = 1e-9)
+
+  ## The arm does not carry the column at all.
+  gone <- with(audit_with_log(user_audit_root(), is_raw_total_entry()),
+               tbl[tbl$method == "is_raw", ])
+  expect_equal(gone$mcse_source, "rss")
+  expect_equal(gone$tot_mcse, rss, tolerance = 1e-9)
+
+  ## The column is there and the entry does not name it.
+  unused <- with(audit_with_log(user_total_root(), is_raw_total_entry(NULL)),
+                 tbl[tbl$method == "is_raw", ])
+  expect_equal(unused$mcse_source, "rss")
+  expect_equal(unused$tot_mcse, rss, tolerance = 1e-9)
+
+  ## One rep without a finite value: that rep takes the RSS, and the
+  ## sources of the reps are joined.
+  mixed <- with(audit_with_log(user_total_root(c(0.4, NA_real_, 0.6)),
+                               is_raw_total_entry()),
+                tbl[tbl$method == "is_raw", ])
+  expect_equal(mixed$mcse_source, "total+rss")
+  expect_equal(mixed$tot_mcse, mean(c(0.4, rss, 0.6)), tolerance = 1e-9)
+})
+
+test_that("the mcse_total lookup reads the entry, also for a derived row", {
+  ## A derived row is scored from the columns of its component, so the
+  ## lookup must read the entry and not a list of estimator ids.
+  d <- is_raw_rep(1L)
+  d$elpd_d1 <- d$elpd_is_raw
+  d$mcse_d1 <- 0.2
+  d$mcse_d1_total <- 0.75
+  cols <- c("elpd_d1", "mcse_d1", "mcse_d1_total")
+  with_entry <- method_entry("d1", kind = "derived", components = "is_raw",
+                             columns = cols, mcse_total = "mcse_d1_total")
+  old <- .lb_push_methods(list(d1 = with_entry))
+  mc <- .lb_rep_mcse(d, "d1", NULL)
+  .lb_pop_methods(old)
+  expect_identical(mc$source, "total")
+  expect_equal(mc$value, 0.75)
+
+  ## The same frame without the field: the per-fold RSS of `mcse_d1`.
+  plain <- method_entry("d1", kind = "derived", components = "is_raw",
+                        columns = cols)
+  old2 <- .lb_push_methods(list(d1 = plain))
+  mc2 <- .lb_rep_mcse(d, "d1", NULL)
+  .lb_pop_methods(old2)
+  expect_identical(mc2$source, "rss")
+  expect_equal(mc2$value, sqrt(4 * 0.2^2), tolerance = 1e-12)
+  expect_null(.lb_find_method("d1"))
+})
+
 # ── The sweep manifest of the arm ─────────────────────────────────────
 
 test_that("the audit warns when the manifest records another definition", {

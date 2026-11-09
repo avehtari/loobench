@@ -177,6 +177,15 @@ est_ref <- function(id) {
 #'   returns `list(fired, keep, rule)`. `fired` and `keep` are logical
 #'   vectors with one element per row of `df`, and `rule` is a string
 #'   that names the rule in the audit report.
+#' @param mcse_total Optional single name of `columns`: the column that
+#'   holds the cell-total MCSE that the method computes itself, as one
+#'   scalar repeated on every fold row of the rep. The audit then takes
+#'   the cell-total MCSE of a rep from that column, with
+#'   `mcse_source = "total"`, instead of the root sum of squares of the
+#'   per-fold `mcse_<id>` values. It falls back to that sum when the
+#'   column is absent, or has no finite value in a rep (`AUDIT.md`
+#'   section 2.4). The built-in methods leave the field `NULL`; the
+#'   audit knows their cell-total columns.
 #' @return A list of class `loobench_method`.
 #' @export
 #' @examples
@@ -185,6 +194,16 @@ est_ref <- function(id) {
 #'                                  sampling, memo)
 #'                list(elpd_demo = 0, mcse_demo = 0),
 #'              columns = c("elpd_demo", "mcse_demo"), needs = "log_lik")
+#' ## An entry whose estimator also reports the cell-total MCSE of the
+#' ## rep. The audit reads that column once per rep.
+#' method_entry("demo_t",
+#'              estimate = function(ad, spec, full, fold, config, rep_id,
+#'                                  sampling, memo)
+#'                list(elpd_demo_t = 0, mcse_demo_t = 0,
+#'                     mcse_demo_t_total = 0),
+#'              columns = c("elpd_demo_t", "mcse_demo_t",
+#'                          "mcse_demo_t_total"),
+#'              needs = "log_lik", mcse_total = "mcse_demo_t_total")
 method_entry <- function(id, family = "user",
                          kind = c("estimator", "composite", "derived"),
                          estimate = NULL,
@@ -200,7 +219,8 @@ method_entry <- function(id, family = "user",
                          components = NULL,
                          rule = NULL,
                          description = "",
-                         flag = NULL) {
+                         flag = NULL,
+                         mcse_total = NULL) {
   kind <- match.arg(kind)
   cost <- match.arg(cost)
 
@@ -255,6 +275,20 @@ method_entry <- function(id, family = "user",
       stop(sprintf("method_entry(%s): `flag` column %s is not in `columns` (%s)",
                    id, flag, paste(columns, collapse = ", ")))
   }
+  ## `mcse_total` names the cell-total MCSE column of the method, so the
+  ## audit reads a column that the estimator writes. The value is one
+  ## scalar per rep; the audit takes it once per rep and does not sum it
+  ## over folds.
+  if (!is.null(mcse_total)) {
+    if (!is.character(mcse_total) || length(mcse_total) != 1L ||
+          is.na(mcse_total))
+      stop(sprintf(paste0("method_entry(%s): `mcse_total` must be NULL or one ",
+                          "name of `columns`"), id))
+    if (!(mcse_total %in% columns))
+      stop(sprintf(paste0("method_entry(%s): `mcse_total` column %s is not in ",
+                          "`columns` (%s)"), id, mcse_total,
+                   paste(columns, collapse = ", ")))
+  }
   if (!is.null(requires_program) &&
       (!is.character(requires_program) || length(requires_program) != 1L ||
          !(requires_program %in% METHOD_PROGRAM_ROLES)))
@@ -301,7 +335,8 @@ method_entry <- function(id, family = "user",
                  requires_program = requires_program, cost = cost,
                  headline = headline,
                  components = components, rule = rule,
-                 description = description, flag = flag),
+                 description = description, flag = flag,
+                 mcse_total = mcse_total),
             class = "loobench_method")
 }
 

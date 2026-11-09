@@ -43,6 +43,36 @@ test_that("method_entry() takes a flag column, a flag function or NULL", {
   expect_null(METHOD_REGISTRY$psis$flag)
 })
 
+test_that("method_entry() takes a mcse_total column or NULL", {
+  mk <- function(...) method_entry(
+    "u1", estimate = function(...) list(),
+    columns = c("elpd_u1", "mcse_u1", "mcse_u1_total"), ...)
+  expect_null(mk()$mcse_total)
+  expect_identical(mk(mcse_total = "mcse_u1_total")$mcse_total,
+                   "mcse_u1_total")
+  ## A column of another method, or no column at all, is refused, and
+  ## the message names the method id.
+  expect_error(mk(mcse_total = "mcse_psis_ij"),
+               "method_entry(u1): `mcse_total` column mcse_psis_ij is not in",
+               fixed = TRUE)
+  expect_error(mk(mcse_total = "mcse_u1_gone"), "is not in `columns`",
+               fixed = TRUE)
+  for (bad in list(NA_character_, c("elpd_u1", "mcse_u1"), 1, ""))
+    expect_error(mk(mcse_total = bad),
+                 if (identical(bad, "")) "is not in `columns`"
+                 else "must be NULL or one name of `columns`", fixed = TRUE)
+  ## No built-in entry sets the field: the audit knows the cell-total
+  ## column of every built-in method.
+  expect_true(all(vapply(METHOD_REGISTRY,
+                         function(e) is.null(e$mcse_total), logical(1))))
+  ## A methods file can name the column, and the column rules accept it.
+  f <- local_methods_file(c(
+    'methods <- list(method_entry("u_tot", estimate = function(...) list(),',
+    '  columns = c("elpd_u_tot", "mcse_u_tot", "mcse_u_tot_total"),',
+    '  mcse_total = "mcse_u_tot_total"))'))
+  expect_identical(read_methods(f)$u_tot$mcse_total, "mcse_u_tot_total")
+})
+
 # ── The two exported fold helpers ──────────────────────────────────────
 
 test_that("fold_log_lik() and fold_n_chains() are the shared fold helpers", {

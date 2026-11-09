@@ -703,9 +703,9 @@ lb_sweep_user_cell <- function(user_cells, id) {
 ##
 ## The record describes the definition of the method without the entry
 ## itself: the columns, the configuration, the shared intermediates, the
-## batch-size cost, the methods file and the digest of the estimator
-## (`.lb_method_md5()`). `lb_user_method_conflict()` compares a later
-## launch with it.
+## batch-size cost, the cell-total MCSE column, the methods file and the
+## digest of the estimator (`.lb_method_md5()`).
+## `lb_user_method_conflict()` compares a later launch with it.
 lb_sweep_user_methods <- function(user_methods, ids) {
   um <- user_methods %||% list()
   mine <- intersect(names(um), as.character(ids))
@@ -715,6 +715,10 @@ lb_sweep_user_methods <- function(user_methods, ids) {
     e <- um[[id]]
     list(id = id, columns = e$columns, config = e$config %||% list(),
          needs = e$needs %||% character(0), cost = e$cost %||% "fast",
+         ## The cell-total MCSE column of the entry, for the record
+         ## only: it changes the audit, not the per-fold values, so a
+         ## resume with another value is not a conflict.
+         mcse_total = e$mcse_total %||% NA_character_,
          ## The file of the list, else the file of the entry: a subset
          ## of a `read_methods()` result keeps only the second one.
          file = f %||% .lb_method_entry_file(e),
@@ -808,9 +812,10 @@ lb_sweep_user_methods <- function(user_methods, ids) {
 ##     launch runs under the same id. A resume would put two estimators
 ##     in one column set. The comparison reads `estimate_md5`,
 ##     `columns`, `config` and `needs`: each one changes the numbers of
-##     the output. The manifest records `cost` and `file` without
-##     comparing them: `cost` sets the folds per task, and the same
-##     estimator can come from another path.
+##     the output. The manifest records `cost`, `mcse_total` and `file`
+##     without comparing them: `cost` sets the folds per task,
+##     `mcse_total` changes the audit and not the stored values, and the
+##     same estimator can come from another path.
 ##   * the manifest records no definition of a method of this launch,
 ##     and the output of the directory carries the `elpd_` column of
 ##     that id. The estimator of those numbers is not known.

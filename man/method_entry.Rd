@@ -21,7 +21,8 @@ method_entry(
   components = NULL,
   rule = NULL,
   description = "",
-  flag = NULL
+  flag = NULL,
+  mcse_total = NULL
 )
 }
 \arguments{
@@ -84,6 +85,16 @@ threshold 0.7), or a function \code{(df)} of the per-fold frame that
 returns \code{list(fired, keep, rule)}. \code{fired} and \code{keep} are logical
 vectors with one element per row of \code{df}, and \code{rule} is a string
 that names the rule in the audit report.}
+
+\item{mcse_total}{Optional single name of \code{columns}: the column that
+holds the cell-total MCSE that the method computes itself, as one
+scalar repeated on every fold row of the rep. The audit then takes
+the cell-total MCSE of a rep from that column, with
+\code{mcse_source = "total"}, instead of the root sum of squares of the
+per-fold \verb{mcse_<id>} values. It falls back to that sum when the
+column is absent, or has no finite value in a rep (\code{AUDIT.md}
+section 2.4). The built-in methods leave the field \code{NULL}; the
+audit knows their cell-total columns.}
 }
 \value{
 A list of class \code{loobench_method}.
@@ -100,4 +111,14 @@ method_entry("demo",
                                  sampling, memo)
                list(elpd_demo = 0, mcse_demo = 0),
              columns = c("elpd_demo", "mcse_demo"), needs = "log_lik")
+## An entry whose estimator also reports the cell-total MCSE of the
+## rep. The audit reads that column once per rep.
+method_entry("demo_t",
+             estimate = function(ad, spec, full, fold, config, rep_id,
+                                 sampling, memo)
+               list(elpd_demo_t = 0, mcse_demo_t = 0,
+                    mcse_demo_t_total = 0),
+             columns = c("elpd_demo_t", "mcse_demo_t",
+                         "mcse_demo_t_total"),
+             needs = "log_lik", mcse_total = "mcse_demo_t_total")
 }

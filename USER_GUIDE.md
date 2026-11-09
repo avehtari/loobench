@@ -999,6 +999,7 @@ The estimator:
 | `classes` | no | `c("brms", "stan")` by default: the adapter classes the method runs on |
 | `requires_program` | no | one role of `METHOD_PROGRAM_ROLES` (`mixis`, `int`, `isc`, `marg`).  The method then runs only on a cell that declares that program |
 | `flag` | no | the `%flag` rule of the audit (section 14.5) |
+| `mcse_total` | no | one column of `columns` that holds the cell-total MCSE of the rep, as one scalar on every fold row of that rep.  The audit reads it instead of the per-fold RSS (section 14.5) |
 | `description` | no | one line, for the method table of `check_cell()` |
 
 `kind` is `"estimator"`: composites and derived audit rows are
@@ -1142,13 +1143,38 @@ The row of a user method has the columns of every other row
 `tot_rmse`, `tot_mcse`, `pct_flagged`, `verdict` and `diag_OK`.  Three
 things differ from a built-in row:
 
-- the cell-total MCSE is the root sum of squares of the per-fold
-  `mcse_<id>` values (`mcse_source` is `rss`); the IJ cell-total MCSE
-  and the per-rep `_total` column exist for built-in methods only;
+- the cell-total MCSE is the root sum of squares (RSS) of the per-fold
+  `mcse_<id>` values (`mcse_source` is `rss`), unless the entry names a
+  `mcse_total` column; the IJ cell-total MCSE and the IJ sidecar of the
+  bridge methods exist for built-in methods only;
 - `tot_bias_pred` and `rmse_pred` are `NA`, because a user method has
   no bias predictor;
 - the cell-level PSIS-hostility override of `psis_mm` does not apply
   (`AUDIT.md` §3.3).
+
+The `mcse_total` field names the column that holds the cell-total MCSE
+that the method computes itself:
+
+```r
+method_entry(
+  id = "is_raw",
+  estimate = est_is_raw,
+  columns = c("elpd_is_raw", "mcse_is_raw", "k_is_raw",
+              "mcse_is_raw_total"),
+  needs = "log_lik",
+  mcse_total = "mcse_is_raw_total")
+```
+
+- The estimator writes the same value on every fold row of the rep.
+  The audit reads it once per rep and never sums it over folds.
+  `mcse_source` is then `total`, and `tot_mcse` is the mean of the
+  per-rep values.
+- The RSS assumes that the fold errors are independent.  An estimator
+  that reweights one set of draws for every fold has positively
+  correlated fold errors, so its RSS is too small (`AUDIT.md` §2.4).
+- The audit falls back to the RSS for a rep in which the column is
+  absent or has no finite value.  `mcse_source` shows `total+rss` when
+  the reps differ.
 
 The `flag` field of the entry gives the `%flag` rule, in three forms.
 `AUDIT.md` §3.2 defines them:
@@ -1175,10 +1201,10 @@ flag = function(df)         # your own rule on the per-fold frame
 ### 14.6 Resume, the sweep manifest and the cluster
 
 The sweep manifest of each arm records, per user method: the id, the
-columns, the `config`, the `needs`, the `cost`, the methods file and
-an md5 of the definition.  For an entry from a methods file, the md5
-covers the `estimate` function and every other function and object
-that the file defines.  It leaves out `methods` and the helpers of
+columns, the `config`, the `needs`, the `cost`, the `mcse_total`
+column, the methods file and an md5 of the definition.  For an entry
+from a methods file, the md5 covers the `estimate` function and every
+other function and object that the file defines.  It leaves out `methods` and the helpers of
 section 14.3.  A change of a helper body or of a constant of the file
 therefore changes the md5.  For an entry that you build in an R
 session, the md5 covers the `estimate` function alone.  loobench sorts
@@ -1192,8 +1218,10 @@ three cases:
 
 - the manifest holds another definition of the same id.  loobench
   compares the md5, the columns, the `config` and the `needs`; it
-  ignores the `cost` and the methods file.  The error names the fields
-  that differ.  Use a new `tag` for the new definition.
+  ignores the `cost`, the `mcse_total` column and the methods file.
+  `mcse_total` changes the audit and not the stored values, so a resume
+  with another value is allowed.  The error names the fields that
+  differ.  Use a new `tag` for the new definition.
 - the output of the directory holds `elpd_<id>` of the user method,
   and the manifest records no definition of that id.  loobench cannot
   identify the estimator behind that output.  The check reads a

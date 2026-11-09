@@ -295,6 +295,41 @@ test_that("the manifest record names the methods file of a subset of a read", {
   expect_null(rec2$is_plain$file)
 })
 
+test_that("the manifest records mcse_total and does not compare it", {
+  cols <- c("elpd_tot", "mcse_tot", "mcse_tot_total")
+  est <- function(ad, spec, full, fold, config, rep_id, sampling, memo)
+    list(elpd_tot = 0, mcse_tot = 0, mcse_tot_total = 0)
+  with_tot <- method_entry("tot", estimate = est, columns = cols,
+                           mcse_total = "mcse_tot_total")
+  without <- method_entry("tot", estimate = est, columns = cols)
+  rec <- lb_sweep_user_methods(list(tot = with_tot), "tot")
+  expect_identical(rec$tot$mcse_total, "mcse_tot_total")
+  expect_identical(
+    lb_sweep_user_methods(list(tot = without), "tot")$tot$mcse_total,
+    NA_character_)
+
+  d <- withr::local_tempdir()
+  writeLines("x", file.path(d, "sleep_rep001.rds"))
+  write_sweep_manifest(d, list(cells = "sleep", methods = "tot", S = 400L,
+                               reps = 1L, root = d, site = "local",
+                               user_methods = rec))
+  m <- jsonlite::read_json(file.path(d, "_sweep_manifest.json"),
+                           simplifyVector = TRUE)
+  expect_identical(m$user_methods$tot$mcse_total, "mcse_tot_total")
+  ## The field changes the audit and not the stored values, so a resume
+  ## that drops it is not a conflict.
+  expect_null(lb_user_method_conflict(d, "sleep", "tot",
+                                      list(tot = without))$error)
+  ## An estimator with another body still stops the resume.
+  other <- with_tot
+  other$estimate <- function(ad, spec, full, fold, config, rep_id, sampling,
+                             memo)
+    list(elpd_tot = 1, mcse_tot = 0, mcse_tot_total = 0)
+  expect_match(lb_user_method_conflict(d, "sleep", "tot",
+                                       list(tot = other))$error,
+               "estimate_md5")
+})
+
 test_that("a resume with another definition of a user method stops", {
   my <- read_methods(local_methods_file(IS_RAW))
   manifest <- function(dir, recs) {

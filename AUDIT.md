@@ -19,7 +19,8 @@ correct: update this document.
    `se` and `rmse` summarize this error over reps.  → §2
 2. The MCSE of one rep is a cell total.  It comes from the IJ sidecar
    (bridge methods), from a per-rep `_ij` or `_total` column (PSIS and
-   MixIS families), or from the per-fold root sum of squares.  → §2.4
+   MixIS families, and a user method that names one in `mcse_total`),
+   or from the per-fold root sum of squares.  → §2.4
 3. `%flag` is the share of (rep, fold) records where the primary
    diagnostic of the method fires.  The threshold is `k > 0.7` for
    most methods.  It is `NA` when the frame has no rule column.
@@ -466,6 +467,7 @@ value in that rep.
 | `ij` | `psis_int_an`, `_la`, `_qu`, `_la_isc` | per-rep column `mcse_<id>_ij` |
 | `total` | `mixis`, `mixis_bal` | per-rep column `mcse_<id>_total` |
 | `total` | `mixis_int_<m>`, `mixis_bal_int_<m>` | per-rep column `mcse_<id>_total` |
+| `total` | a user method whose entry names `mcse_total` | the named per-rep column |
 | `rss` | every method; the fallback | `sqrt(sum_f mcse_f^2)` over finite folds |
 
 - A cell-total value is a scalar per rep.  The audit takes it once
@@ -475,6 +477,9 @@ value in that rep.
   the `ij` arm, then in the sidecars of the scoring arm.
 - The fallback to `rss` applies when the cell-total source is absent,
   or present but `NA` in that rep.
+- A user method takes a cell-total value only when its
+  `method_entry()` names the column in the field `mcse_total`
+  (`USER_GUIDE.md` §14.5).  Every other user method takes `rss`.
 - `mcse_source` joins the sources of the reps with `+` when they
   differ, for example `ij+rss`.
 - The `rss` sum uses the finite fold MCSEs only.  A fold with a finite
@@ -503,7 +508,9 @@ positively correlated, and the RSS is too small.
   them.  Thus the value is in a sidecar file, not in a column.
 - The `total` value is the joint MCSE of the cell total of mixture
   importance sampling (Silva and Zanella 2024).  It includes the
-  covariance between folds through the shared mixture draws.
+  covariance between folds through the shared mixture draws.  A user
+  method that names `mcse_total` supplies its own cell-total value;
+  the audit reports it and does not check how the estimator formed it.
 
 The per-fold `mcse_f` of the `rss` source:
 
@@ -768,7 +775,9 @@ Definitions:
   Without a `%flag` rule, `pct_flagged` and `flag_rule` are `NA` and
   `diag_OK` is the string `"N/A"`.  A user method has no bias
   predictor (`tot_bias_pred` and `rmse_pred` are `NA`).  No
-  cell-level override applies to it (§3.3).
+  cell-level override applies to it (§3.3).  Its cell-total MCSE is
+  the per-fold RSS, unless the entry names a `mcse_total` column
+  (§2.4).
 
 ### 3.3 Cell-level PSIS-hostility override
 

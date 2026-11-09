@@ -320,8 +320,9 @@ Rules for a user method:
   `methods` must name it.  A queue row of `exec/run_queue.R` names
   built-in ids only.
 - The audit row of a user method has no bias predictor, and its
-  cell-total MCSE is the root sum of squares of the per-fold MCSEs
-  (`USER_GUIDE.md` section 14.5).
+  cell-total MCSE is the root sum of squares of the per-fold MCSEs,
+  unless the entry names a `mcse_total` column that holds a cell-total
+  MCSE per rep (`USER_GUIDE.md` section 14.5).
 
 ## Run a sweep
 

@@ -40,10 +40,13 @@
 ## (`sd_signal`, `mcse_signal`): both are "above 1 nat".
 .LB_SIGNAL_NAT <- 1
 
-## Which methods carry a per-rep cell-total MCSE, and in which column.
-## The worker writes these columns, so the whole PSIS family and the
-## MixIS methods take the cell total and not the per-fold RSS.
-## `mcse_source` records which branch ran.
+## Which built-in methods carry a per-rep cell-total MCSE, and in which
+## column. The worker writes these columns, so the whole PSIS family and
+## the MixIS methods take the cell total and not the per-fold RSS.
+## `mcse_source` records which branch ran. A user entry names its own
+## column in the field `mcse_total` ([method_entry()]), and
+## `.lb_rep_mcse()` reads that field for an id that this map does not
+## hold.
 .LB_MCSE_TOTAL_COL <- list(
   psis            = "mcse_psis_ij",
   psis_int_an     = "mcse_psis_int_an_ij",
@@ -904,7 +907,10 @@ compose_hybrids <- function(df, spec = NULL) {
     if (!is.null(v) && length(v) == 1L && is.finite(v))
       return(list(value = as.numeric(v), source = "sidecar"))
   }
-  col <- .LB_MCSE_TOTAL_COL[[method]]
+  ## The built-in map first, then the `mcse_total` field of the entry.
+  ## The lookup is by entry, so it also serves a user entry of kind
+  ## `"derived"`.
+  col <- .LB_MCSE_TOTAL_COL[[method]] %||% .lb_find_method(method)$mcse_total
   if (!is.null(col) && col %in% names(d)) {
     v <- .lb_num_col(d, col)
     v <- v[is.finite(v)]
@@ -912,7 +918,7 @@ compose_hybrids <- function(df, spec = NULL) {
     ## folds inflates it by sqrt(n_folds).
     if (length(v))
       return(list(value = v[[1L]],
-                  source = .LB_MCSE_TOTAL_SOURCE[[method]]))
+                  source = .LB_MCSE_TOTAL_SOURCE[[method]] %||% "total"))
   }
   m <- .lb_method_mcse(d, method)
   if (is.null(m)) return(list(value = NA_real_, source = NA_character_))
@@ -955,7 +961,7 @@ compose_hybrids <- function(df, spec = NULL) {
 #' |---|---|
 #' | `"sidecar"` | `ij_total_mcse` of the IJ sidecar (the bridge methods) |
 #' | `"ij"` | the per-rep `mcse_<id>_ij` column (the PSIS family) |
-#' | `"total"` | the per-rep `mcse_<id>_total` column (the MixIS methods) |
+#' | `"total"` | the per-rep `mcse_<id>_total` column (the MixIS methods), or the column that the `mcse_total` field of a user entry names ([method_entry()]) |
 #' | `"rss"` | `sqrt(sum_folds mcse^2)`, the fallback |
 #' | `NA` | the method reports no MCSE |
 #'
