@@ -16,10 +16,10 @@ fold_n_chains(sampling = NULL, full = NULL)
 One integer, at least 1.
 }
 \description{
-The number of MCMC chains behind the draws, for the autocorrelation
-(r_eff) corrections of an MCSE. The fit object is authoritative; a
-bundle with draws only falls back to the sampler settings, then to
-1.
+The number of MCMC chains that produced the draws, for the
+autocorrelation (r_eff) corrections of an MCSE. The fit object is
+authoritative; a draws-only bundle falls back to the sampler
+settings, then to 1.
 }
 \examples{
 fold_n_chains(list(chains = 4L))

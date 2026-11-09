@@ -329,13 +329,13 @@
 }
 
 ## The `methods` argument of `check_cell()`: `NULL`, one
-## `method_entry()`, or a list of them. The checked entries, keyed by id,
-## for `.lb_push_methods()`.
+## `method_entry()`, or a list of them. Returns the checked entries,
+## keyed by id, for `.lb_push_methods()`.
 ##
-## Method ids are refused. The method table lists every estimator of the
-## method set with `available` and `reason`, so it already covers every
-## built-in id; an id in this argument would change nothing and would
-## read as a selection.
+## This argument refuses a method id. The method table lists every
+## estimator of the method set with `available` and `reason`, so it
+## already covers every built-in id. An id here changes nothing, and a
+## caller could read it as a selection of methods.
 #' @noRd
 .lb_cc_methods_arg <- function(methods) {
   if (is.null(methods)) return(list())
@@ -381,11 +381,11 @@
 #'   [read_cells()]).
 #' @param methods User methods: one [method_entry()] object, or
 #'   a list of them (for example the result of [read_methods()]).
-#'   `NULL` checks the built-in methods only. Each entry is registered
-#'   for the call, so the method table has its row with `available` and
-#'   `reason`. Method ids are refused: the table already lists every
-#'   built-in estimator. No step runs an estimator, also with
-#'   `fit = TRUE`; the steps compile the programs of the cell and check
+#'   `NULL` checks the built-in methods only. The call registers each
+#'   entry, so the method table gets a row for it with `available` and
+#'   `reason`. The argument refuses a method id: the table already lists
+#'   every built-in estimator. No step runs an estimator, also with
+#'   `fit = TRUE`: the steps compile the programs of the cell and check
 #'   the log-density identities.
 #' @param fit Also run the compile and short-fit steps.
 #' @param chains,iter_warmup,iter_sampling Arguments of cmdstanr

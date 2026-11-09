@@ -109,8 +109,8 @@ lb_register_cells_arg <- function(argv) {
 ## method set of this process, so it must already know the user
 ## methods. This function evaluates the file; the parser does not.
 ##
-## `--methods-file` registers; it selects nothing. A user method runs
-## when `--methods` names its id, as for a built-in method.
+## `--methods-file` only registers the methods. A user method runs when
+## `--methods` names its id, as a built-in method does.
 ##
 ## Returns the entries (an empty list without the flag); the caller puts
 ## them in `args$user_methods` with `lb_methods_file_arg()`.
@@ -125,11 +125,11 @@ lb_register_methods_arg <- function(argv) {
 }
 
 ## The user methods of a script's argument list: the entries that
-## `lb_register_methods_arg()` read, and the absolute path of their
-## methods file. These are the two fields that `run_sweep()` sets
-## (`.lb_sweep_args()`), so the sweep manifest, the task runtime of the
-## daemons and the resume check of the script and of the R call are the
-## same. Unchanged when the launch has no methods file.
+## `lb_register_methods_arg()` reads, and the absolute path of their
+## methods file. `run_sweep()` sets the same two fields
+## (`.lb_sweep_args()`), so the script and the R call write the same
+## sweep manifest, send the same task runtime to the daemons and run the
+## same resume check. Without a methods file, `args` keeps its values.
 lb_methods_file_arg <- function(args, user_methods = list()) {
   args$user_methods <- user_methods %||% list()
   f <- attr(args$user_methods, "file")
@@ -701,9 +701,9 @@ lb_sweep_user_cell <- function(user_cells, id) {
 ## id, or NULL when the cell runs built-in methods only. `ids` are the
 ## resolved method ids of the cell (`plan$cells[[i]]$methods`).
 ##
-## The record is the definition of the method, not its entry: the
-## columns, the configuration, the shared intermediates, the batch-size
-## cost, the methods file and the digest of the estimator
+## The record describes the definition of the method without the entry
+## itself: the columns, the configuration, the shared intermediates, the
+## batch-size cost, the methods file and the digest of the estimator
 ## (`.lb_method_md5()`). `lb_user_method_conflict()` compares a later
 ## launch with it.
 lb_sweep_user_methods <- function(user_methods, ids) {
@@ -724,8 +724,8 @@ lb_sweep_user_methods <- function(user_methods, ids) {
 }
 
 ## One value of a manifest record as text, so that the comparison below
-## does not depend on the type that `jsonlite` read back (an integer and
-## a double of the same value give the same text).
+## does not depend on the type that `jsonlite` reads back (an integer
+## and a double of the same value give the same text).
 .lb_json_txt <- function(x) {
   if (is.null(x) || !length(x)) return("none")
   as.character(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null",
@@ -778,7 +778,7 @@ lb_sweep_user_methods <- function(user_methods, ids) {
 ## `.lb_check_user_methods()` holds inside one call only: the id `is`
 ## can declare `elpd_is_raw`, the column of the method `is_raw` of
 ## another launch. `recs` are the records of this launch, `rec_old` the
-## user-method records of the manifest. Returns one text per clash.
+## user-method records of the manifest. Returns one message per clash.
 .lb_user_column_clash <- function(recs, rec_old) {
   builtin <- .lb_builtin_columns()
   out <- character(0)
@@ -798,19 +798,19 @@ lb_sweep_user_methods <- function(user_methods, ids) {
   unique(out)
 }
 
-## A launch into a directory that already holds output, compared with
-## the user methods of this launch. Returns `list(error, info)`, each
-## NULL or one message.
+## Compare the user methods of a launch with the manifest of a sweep
+## directory that already holds output. Returns `list(error, info)`,
+## each NULL or one message.
 ##
 ## The error names every reason to use another tag:
 ##
 ##   * the manifest records another definition of a method that this
 ##     launch runs under the same id. A resume would put two estimators
-##     in one column set. The fields that decide are `estimate_md5`,
+##     in one column set. The comparison reads `estimate_md5`,
 ##     `columns`, `config` and `needs`: each one changes the numbers of
-##     the output. `cost` and `file` are recorded and not compared:
-##     `cost` sets the folds per task, and the same estimator can come
-##     from another path.
+##     the output. The manifest records `cost` and `file` without
+##     comparing them: `cost` sets the folds per task, and the same
+##     estimator can come from another path.
 ##   * the manifest records no definition of a method of this launch,
 ##     and the output of the directory carries the `elpd_` column of
 ##     that id. The estimator of those numbers is not known.

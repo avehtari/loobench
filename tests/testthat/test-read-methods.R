@@ -204,7 +204,8 @@ test_that("a column of a built-in method or of another user method is refused", 
   f <- local_methods_file(sprintf("methods <- list(%s)", entry_code("psis_ij")))
   expect_error(read_methods(f), "mcse_psis_ij are also columns of another method",
                fixed = TRUE)
-  ## Two user ids whose columns meet: `a` with `elpd_a_b`, and `a_b`.
+  ## Two user ids whose column sets overlap: `a` with `elpd_a_b`, and
+  ## `a_b`.
   a <- method_entry("a", estimate = function(...) list(),
                     columns = c("elpd_a", "mcse_a", "elpd_a_b"))
   ab <- method_entry("a_b", estimate = function(...) list(),
@@ -289,7 +290,8 @@ test_that("a repeated method id is dropped and the first order stays", {
                    allow_reduced_reps = TRUE)
   expect_identical(pl$args$methods, "psis")
   expect_identical(as.data.frame(pl)$methods, "psis")
-  ## An empty selection names the two keywords.
+  ## An empty selection stops with a message that names the two
+  ## keywords.
   for (fn in list(plan_sweep, run_sweep))
     expect_error(fn("sleep", methods = character(0), reps = 2,
                     allow_reduced_reps = TRUE),
@@ -330,6 +332,6 @@ test_that("an entry of a methods file registers and resolves by id", {
   expect_identical(resolve_methods("is_raw"), "is_raw")
   expect_identical(method_columns("is_raw"),
                    c("elpd_is_raw", "mcse_is_raw", "k_is_raw"))
-  ## The keyword keeps the built-in methods.
+  ## The keyword selects the built-in methods only.
   expect_false("is_raw" %in% resolve_methods("headline", resolve_model("sleep")))
 })

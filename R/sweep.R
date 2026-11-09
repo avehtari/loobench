@@ -19,8 +19,9 @@
 }
 
 ## The `methods` argument of `plan_sweep()` and `run_sweep()`,
-## registered for the call. An empty argument names the two keywords,
-## as the check of `.lb_sweep_args()` does for an empty string.
+## registered for the call. An empty argument stops with a message that
+## names the two keywords, as `.lb_sweep_args()` does for an empty
+## string.
 #' @noRd
 .lb_register_sweep_methods <- function(methods) {
   if (!length(methods))
@@ -33,10 +34,10 @@
 ## says which of `reps`, `chains`, `iter_warmup`, `iter_sampling` the
 ## caller set: an unset sampler argument keeps the cell's own value.
 ##
-## `methods` is a character vector of ids and keywords here: the caller
-## splits the `methods` argument with `.lb_register_sweep_methods()` and
-## passes the user entries as `user_methods`, because the ids must
-## already be registered when this function parses `config`.
+## `methods` is a character vector of ids and keywords here. The caller
+## splits its own `methods` argument with `.lb_register_sweep_methods()`
+## and passes the user entries as `user_methods`. The ids must be
+## registered before this function parses `config`.
 #' @noRd
 .lb_sweep_args <- function(cells, methods, reps, chains, iter_warmup,
                            iter_sampling, adapt_delta, max_treedepth,
@@ -131,7 +132,7 @@
 #'   the cell supports) and `"reference"` (the cell's reference method),
 #'   [method_entry()] objects, or a list of them (for example the result
 #'   of [read_methods()]). A user method runs on the cells of the sweep
-#'   next to the built-in methods, and the sweep sends its entry to the
+#'   with the built-in methods, and the sweep sends its entry to the
 #'   daemons.
 #' @param reps Reps per cell. Fewer than 100 needs
 #'   `allow_reduced_reps = TRUE`.

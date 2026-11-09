@@ -29,8 +29,7 @@ The log-likelihood of the held-out part of one fold, evaluated at
 every draw of the full fit. On a LOO cell the fold is one
 observation; on a LOGO cell it is the sum over the observations of
 the group. An estimator in a methods file (\code{\link[=read_methods]{read_methods()}}) calls
-this function to get the vector that its importance-sampling recipe
-needs.
+this function to get the vector that its importance sampling needs.
 }
 \examples{
 \dontrun{

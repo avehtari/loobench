@@ -68,11 +68,10 @@
   max(1L, as.integer(n))
 }
 
-# ── The two fold helpers for a methods file ───────────────────────────
-##
-## A method from a methods file sees only exported functions
-## (`read_methods()`), so each of the two fold helpers above has an
-## exported wrapper.
+# ── Exported fold helpers for a methods file ──────────────────────────
+
+## A user method sees exported functions only (`read_methods()`), so the
+## two fold helpers above have exported wrappers.
 
 #' Per-draw log-likelihood of one fold
 #'
@@ -80,8 +79,7 @@
 #' every draw of the full fit. On a LOO cell the fold is one
 #' observation; on a LOGO cell it is the sum over the observations of
 #' the group. An estimator in a methods file ([read_methods()]) calls
-#' this function to get the vector that its importance-sampling recipe
-#' needs.
+#' this function to get the vector that its importance sampling needs.
 #'
 #' @param ad Adapter of the cell, as `run_task()` passes it to the
 #'   estimator.
@@ -105,10 +103,10 @@ fold_log_lik <- function(ad, spec, full, fold, memo = NULL)
 
 #' Chain count of a fit
 #'
-#' The number of MCMC chains behind the draws, for the autocorrelation
-#' (r_eff) corrections of an MCSE. The fit object is authoritative; a
-#' bundle with draws only falls back to the sampler settings, then to
-#' 1.
+#' The number of MCMC chains that produced the draws, for the
+#' autocorrelation (r_eff) corrections of an MCSE. The fit object is
+#' authoritative; a draws-only bundle falls back to the sampler
+#' settings, then to 1.
 #'
 #' @param sampling The sampler settings of the task
 #'   ([SAMPLING_DEFAULTS]), or `NULL`.

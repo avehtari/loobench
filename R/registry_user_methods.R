@@ -12,13 +12,13 @@
 ##   * a sweep sends the entries to its daemons in the task runtime,
 ##     which registers them there before it runs the methods of a fold.
 ##
-## The pattern is the one of `R/registry_user.R` for cells. A user entry
+## `R/registry_user.R` follows the same pattern for cells. A user entry
 ## whose id is also a built-in id is an error, so an id always means one
-## entry. A user method never joins the `"headline"` keyword
-## (`.headline_ids()`): the caller names its id.
+## entry. The `"headline"` keyword (`.headline_ids()`) selects built-in
+## methods only; a user method runs when the caller names its id.
 ##
-## `.lb_method_set()` keeps the built-in ids first, so every list that a
-## caller sees stays in registry order.
+## `.lb_method_set()` keeps the built-in ids first, so every list of
+## methods stays in registry order.
 
 ## The user methods registered in this process, a list keyed by id.
 .lb_user_method_cache <- new.env(parent = emptyenv())
@@ -81,9 +81,9 @@
 .lb_user_method_ids <- function()
   names(.lb_user_methods()) %||% character(0)
 
-## The methods file of the registered user methods, or NA when the
-## entries were made in an R session. The attribute of the registered
-## list comes first; without it, the attribute of the entries answers
+## The methods file of the registered user methods, or NA for entries
+## that a session builds. The attribute of the registered list comes
+## first; without it, the attribute of the entries gives the path
 ## (`.lb_methods_list_file()`).
 #' @noRd
 .lb_user_methods_file <- function()
@@ -102,9 +102,9 @@
 
 # ── The digest of a method definition ─────────────────────────────────
 
-## The md5 of a text, through a temporary file. The value is a function
-## of the characters only, so two hosts and two R sessions give the same
-## digest for the same text.
+## The md5 of a text, through a temporary file. The value depends on the
+## characters only, so two hosts and two R sessions give the same digest
+## for the same text.
 #' @noRd
 .lb_text_md5 <- function(txt) {
   f <- tempfile("lb_md5")
@@ -115,9 +115,9 @@
   unname(tools::md5sum(f))
 }
 
-## The deparse control of a method definition. A function loses its
-## source reference first, so the text is the code and not the
-## formatting of the reading session.
+## The deparse control of a method definition. `.lb_deparse_def()`
+## removes the source reference first, so the text is the code and not
+## the layout of the file.
 .LB_METHOD_DEPARSE <- c("keepInteger", "keepNA", "niceNames")
 
 #' @noRd
@@ -146,10 +146,10 @@
 ## (`.LB_METHOD_FILE_SHARE`, which the package provides).
 ##
 ## For an entry that a session builds, the digest covers the `estimate`
-## function alone. The environment of that function is any environment
-## of the session, and a value that the estimator reads from there is
-## not part of the digest; `.lb_same_method_entry()` compares those
-## values.
+## function alone. The environment of that function can be any
+## environment of the session, so a value that the estimator reads from
+## there stays outside the digest; `.lb_same_method_entry()` compares
+## those values.
 ##
 ## The digest is the md5 of a text, so two hosts and two sessions give
 ## the same value for one R version and one locale. `deparse()` output
@@ -176,8 +176,8 @@
 ## A sweep sends its entries to the daemons in the task runtime, and a
 ## daemon deserializes that runtime once per task. The entries of two
 ## tasks are therefore copies with their own environments, and
-## `identical()` compares the environment of a closure by address and
-## calls such copies different. Two entries are the same definition
+## `identical()` compares the environment of a closure by address, so it
+## reports two copies as different. Two entries are the same definition
 ## when all three hold:
 ##
 ##   * `identical(ignore.environment = TRUE)`: every field agrees, and
@@ -186,9 +186,8 @@
 ##     (`.lb_method_md5()`);
 ##   * the objects of the environment of `estimate` agree.
 ##
-## Two different definitions under one id still differ, also when their
-## estimators have the same text and read another value from their
-## environment.
+## Two definitions whose estimators have the same text, but read
+## different values from their environments, still differ.
 #' @noRd
 .lb_same_method_entry <- function(a, b) {
   if (identical(a, b)) return(TRUE)
@@ -216,7 +215,7 @@
 
 ## The names a methods file sees, besides the base R functions:
 ## `method_entry()` and the helper set that an estimator needs. The file
-## reaches any other package with `pkg::fun`, and no internal function
+## calls another package with `pkg::fun`. It sees no internal function
 ## of loobench.
 .LB_METHOD_FILE_SHARE <- c("method_entry", "fold_log_lik", "fold_n_chains",
                            "psis_elpd_fold", "memo_get", "fold_obs",
@@ -251,7 +250,7 @@
 #' `(ad, spec, full, fold, config, rep_id, sampling, memo)` and returns
 #' a named list of scalars whose names are exactly `columns`, in order.
 #' `headline` is `FALSE` on every entry: the keyword `"headline"` selects
-#' only built-in methods, and a user method runs when the caller names
+#' built-in methods only, and a user method runs when the caller names
 #' its id.
 #'
 #' @param path Path of the methods file.
@@ -287,10 +286,10 @@ read_methods <- function(path) {
          call. = FALSE)
   path <- normalizePath(path, mustWork = TRUE)
   methods <- .lb_read_methods_file(path)
-  ## The file is on the list and on every entry. A caller that takes a
-  ## subset (`my["is_raw"]`) or builds another list (`c(list("psis"),
-  ## my)`) keeps the attribute of the entry, so the sweep manifest and
-  ## the provenance of an audit table still name the file.
+  ## The path is on the list and on every entry, so a subset
+  ## (`my["is_raw"]`) and a list built by hand (`c(list("psis"), my)`)
+  ## keep the attribute of the entry. The sweep manifest and the
+  ## provenance of an audit table read it.
   methods <- lapply(methods, function(e) {
     attr(e, "methods_file") <- path
     e
@@ -300,7 +299,7 @@ read_methods <- function(path) {
 }
 
 ## The methods file of one entry (`read_methods()` sets the attribute),
-## or NULL for an entry that a session built.
+## or NULL for an entry that a session builds.
 #' @noRd
 .lb_method_entry_file <- function(entry) {
   f <- attr(entry, "methods_file")
@@ -326,11 +325,11 @@ read_methods <- function(path) {
   path <- normalizePath(path, mustWork = TRUE)
   ns <- topenv(environment())
   env <- new.env(parent = baseenv())
-  ## The mark of a methods-file environment (`.lb_is_methods_file_env()`).
-  ## The digest of an estimator of this file covers the helper functions
-  ## and the constants of the file, which are the other objects of this
-  ## environment (`.lb_method_md5()`). The mark is an attribute, so the
-  ## file does not see it.
+  ## Mark the environment as a methods-file environment
+  ## (`.lb_is_methods_file_env()`). The digest of an estimator of this
+  ## file covers the other objects of this environment, the helper
+  ## functions and the constants of the file (`.lb_method_md5()`). The
+  ## mark is an attribute, so the file does not see it.
   attr(env, "lb_methods_file_env") <- TRUE
   ## `removeSource()`: the environment of the file is the environment of
   ## its estimators, and a sweep sends those functions to its daemons.
@@ -443,7 +442,8 @@ read_methods <- function(path) {
       stop(sprintf(paste0("%s: method %s has no column %s; the audit reads ",
                           "elpd_%s and mcse_%s by name"), where, id,
                    paste(miss, collapse = " and "), id, id), call. = FALSE)
-    ## A user method runs when the caller names its id.
+    ## `"headline"` selects built-in methods only; the caller names a
+    ## user method by id.
     e$headline <- FALSE
     methods[[i]] <- e
   }
@@ -472,10 +472,10 @@ read_methods <- function(path) {
 ## ids in order and the user entries (checked, keyed by id; built-in
 ## entries passed as objects count as their id).
 ##
-## A repeated id is dropped and the first place in the order stays, as
-## `resolve_methods()` does: `methods = c("psis", "psis")` runs `psis`
-## once, and an id given both as a string and as its entry names one
-## method. Two different entries under one id are an error
+## A repeated id appears once, at its first position, as in
+## `resolve_methods()`: `methods = c("psis", "psis")` runs `psis` once,
+## and an id given both as a string and as its entry names one method.
+## Two different entries under one id are an error
 ## (`.lb_check_user_methods()`).
 #' @noRd
 .lb_methods_arg <- function(methods, who = "methods") {
@@ -540,13 +540,13 @@ read_methods <- function(path) {
 ## [audit_table_noref()], [build_audit()]), registered for the rest of
 ## the call.
 ##
-## A character vector, and `NULL`, keep their meaning: the ids restrict
-## the scored set, `NULL` scores every method that the per-rep files
-## carry. A `method_entry()`, or a list of them (a `read_methods()`
-## result), is registered here, so that the audit finds the columns, the
-## `flag` rule and the MCSE of the method. Entries alone do not restrict
-## the scored set: they add their ids to the methods of the frames. A
-## named id restricts it, as a character vector does.
+## A character vector restricts the scored set to its ids; `NULL` scores
+## every method that the per-rep files carry. This function registers a
+## `method_entry()`, or a list of them (a `read_methods()` result), so
+## that the audit finds the columns, the `flag` rule and the MCSE of the
+## method. Entries alone do not restrict the scored set: they add their
+## ids to the methods of the frames. A named id restricts it, as a
+## character vector does.
 ##
 ## Returns `list(ids, entries, old)`. `ids` is the restriction (`NULL`
 ## for "every method present"). The caller restores the method set with

@@ -69,7 +69,7 @@ test_that("plan_sweep takes a methods file, a mixed list, and leaves no state", 
                     allow_reduced_reps = TRUE)
   expect_true(is.na(pl4$args$methods_file))
 
-  ## Character input is unchanged: no entries, no methods file.
+  ## A character argument gives no entries and no methods file.
   pc <- plan_sweep("sleep", methods = "psis", reps = 2,
                    allow_reduced_reps = TRUE)
   expect_length(pc$args$user_methods, 0L)
@@ -109,8 +109,9 @@ test_that("a config patch reaches the config of a user method", {
 
 test_that("the estimate function of a methods file runs in a fresh R process", {
   ## The child process loads the package source with
-  ## `devtools::load_all()`, as a daemon does. Both guards below also
-  ## hold on CRAN, where neither the source tree nor devtools is there.
+  ## `devtools::load_all()`, as a daemon does. The guards below skip the
+  ## test where the source tree or devtools is missing, for example on
+  ## CRAN.
   skip_if_not_installed("devtools")
   rscript <- file.path(R.home("bin"), "Rscript")
   skip_if_not(file.exists(rscript), "Rscript not found")
@@ -119,9 +120,9 @@ test_that("the estimate function of a methods file runs in a fresh R process", {
               "package source not found")
 
   e <- read_methods(local_methods_file(IS_RAW))$is_raw
-  ## The environment of the estimator is the methods file's own
-  ## environment, whose parent is `baseenv()`: nothing else of the
-  ## reading session is sent with the entry.
+  ## The environment of the estimator is the environment of the methods
+  ## file, whose parent is `baseenv()`, so the entry carries nothing
+  ## else of the reading session.
   expect_identical(parent.env(environment(e$estimate)), baseenv())
   ## The sweep sends the entry to every daemon, so it must stay small.
   ## The shared helpers in that environment carry no source reference
@@ -171,8 +172,9 @@ test_that("the sweep manifest records the definition of each user method", {
   my <- read_methods(f)
   root <- withr::local_tempdir()
   ## The whole `read_methods()` result: its attribute `file` is the
-  ## methods file of the record. A hand-built list of one entry and one
-  ## id has no such attribute, and then the record has no file.
+  ## methods file of the record. A list built by hand has no such
+  ## attribute, and then the `methods_file` attribute of each entry
+  ## names the file. Only an entry that a session builds has no file.
   capture.output(res <- run_sweep("sleep", methods = my, reps = 2,
                                   allow_reduced_reps = TRUE,
                                   site = "local", root = root, dry_run = TRUE))
@@ -270,7 +272,8 @@ test_that("the manifest record names the methods file of a subset of a read", {
   f <- local_methods_file(IS_RAW)
   my <- read_methods(f)
   ## A subset of the read, and a list of an id and an entry: the list
-  ## has no file attribute and the entry answers.
+  ## has no `file` attribute, so the attribute of the entry gives the
+  ## path.
   for (m in list(my["is_raw"], c(list("psis"), my))) {
     rec <- lb_sweep_user_methods(m, c("psis", "is_raw"))
     expect_identical(names(rec), "is_raw")
@@ -334,7 +337,7 @@ test_that("a resume with another definition of a user method stops", {
   expect_null(lb_user_method_conflict(d_num, "sleep", "is_raw", num)$error)
 
   ## A sweep directory without output, and a manifest of a sweep that
-  ## recorded no user method.
+  ## records no user method.
   d_empty <- withr::local_tempdir()
   expect_null(lb_user_method_conflict(d_empty, "sleep", "is_raw", my)$error)
   ## A manifest that records no user method, and output that carries no
@@ -377,8 +380,8 @@ test_that("an unrecorded method whose column the output holds stops the resume",
   expect_null(chk2$error)
   expect_match(chk2$info, "holds no output of method is_raw", fixed = TRUE)
 
-  ## The fold checkpoints of a rep answer when no per-rep file is
-  ## assembled yet.
+  ## The check reads the fold checkpoints of a rep when the directory
+  ## holds no per-rep file.
   d3 <- withr::local_tempdir()
   p <- fold_ckpt_path(d3, resolve_model("sleep"), 1L, 1L)
   dir.create(dirname(p), recursive = TRUE)
@@ -481,7 +484,7 @@ test_that("the task runtime of a sweep carries the user method entries", {
   expect_identical(names(seen$methods), "is_raw")
   expect_identical(seen$methods$is_raw$columns, my$is_raw$columns)
   expect_true(is.function(seen$methods$is_raw$estimate))
-  ## The cells of the same runtime are untouched by this argument.
+  ## This argument does not change the cells of the same runtime.
   expect_identical(seen$cells, list())
   ## A sweep of built-in methods sends an empty method set.
   capture.output(run_sweep("sleep", methods = "psis", reps = 2,
@@ -533,7 +536,7 @@ test_that("a task of a user method writes its columns through run_task_on_daemon
   expect_true(all(c("elpd_is_plain", "mcse_is_plain", "k_is_plain") %in%
                     names(df)))
   expect_identical(names(df), schema_for(c("psis", "is_plain")))
-  ## The `--config` patch reached the estimator on the daemon side.
+  ## The `--config` patch reaches the estimator on the daemon side.
   expect_equal(df$elpd_is_plain, -6)
   expect_true(is.finite(df$elpd_is_plain))
   expect_equal(df$k_is_plain, 0.3)
@@ -595,11 +598,11 @@ test_that("a user estimator that returns other names fails its fold", {
   expect_length(err$folds_done, 0L)
   expect_length(err$errors, 2L)
   msg <- vapply(err$errors, function(x) x$message, character(1))
-  ## The message names the method, the names it returned and the
+  ## The message names the method, the names it returns and the
   ## contract.
   expect_true(all(grepl("method is_bad returned", msg, fixed = TRUE)))
   expect_true(all(grepl("mcse_is_bad_typo", msg, fixed = TRUE)))
   expect_true(all(grepl("elpd_is_bad, mcse_is_bad", msg, fixed = TRUE)))
-  ## No fold checkpoint is written for a fold whose method failed.
+  ## The task writes no fold checkpoint for a fold whose method fails.
   expect_false(file.exists(fold_ckpt_path(d, resolve_model("sleep"), 1L, 1L)))
 })

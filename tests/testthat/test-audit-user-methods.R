@@ -37,7 +37,7 @@ is_raw_rep <- function(rep_id, S = 400L) {
               fit_full_init_kind = rep("random", n),
               fit_mix_init_kind = rep(NA_character_, n))
   ## The key set of a real per-rep file, so a change of the contract
-  ## breaks this fixture instead of making it test nothing.
+  ## breaks this fixture.
   stopifnot(identical(names(key), KEY_COLUMNS))
   df <- as.data.frame(key, stringsAsFactors = FALSE)
   df$elpd_is_raw <- AUDIT_BASE + IS_RAW_ERR[[rep_id]] / n
@@ -76,7 +76,7 @@ is_raw_file <- function(flag_text = "NULL", columns = NULL,
 }
 
 ## An entry of the same method with the given `flag`, without a methods
-## file. The estimator is never called here: the audit reads columns.
+## file. The audit reads columns, so no test calls the estimator.
 is_raw_entry <- function(flag = NULL, columns = IS_RAW_COLS) {
   method_entry("is_raw", columns = columns, needs = "log_lik", flag = flag,
                estimate = function(ad, spec, full, fold, config, rep_id,
@@ -91,7 +91,7 @@ local_user_methods <- function(entries, env = parent.frame()) {
   invisible(entries)
 }
 
-## The audit of the toy root, with the log lines it printed.
+## The audit of the toy root, with the log lines it prints.
 audit_with_log <- function(root, methods, cells = "sleep") {
   tbl <- NULL
   out <- utils::capture.output(
@@ -155,7 +155,7 @@ test_that("without the entry the user method has no row", {
   prov <- attr(tbl, "provenance")
   expect_identical(prov$user_methods, character(0))
   expect_identical(prov$methods_file, NA_character_)
-  ## A character `methods` keeps its meaning.
+  ## A character `methods` restricts the scored set.
   only <- audit_table(root, cells = "sleep", methods = "psis", S = 400L,
                       ref_S = 1600L)
   expect_identical(only$method, "psis")
@@ -320,8 +320,8 @@ test_that("a flag function with the wrong result length leaves no %flag", {
 })
 
 test_that("the flag result is read by exact name", {
-  ## `$` matches a list name partially, so a function that returns
-  ## `keeper` would answer for `keep`.
+  ## `$` matches a list name partially, so `$keep` would return an
+  ## element named `keeper`.
   d <- is_raw_rep(1L)
   entry <- is_raw_entry(flag = function(df)
     list(fired = df$k_is_raw > 0.3, keeper = rep(TRUE, nrow(df))))
@@ -365,7 +365,7 @@ test_that("the audit warns when the manifest records another definition", {
   expect_match(warn2, "ran with another definition", fixed = TRUE)
   expect_match(warn2, "is_raw", fixed = TRUE)
   expect_match(warn2, substr(.lb_method_md5(my$is_raw), 1L, 8L), fixed = TRUE)
-  ## The row is scored anyway: this is a warning, not an error.
+  ## The audit warns and scores the row anyway.
   expect_true("is_raw" %in% differ$tbl$method)
 
   ## The same definition gives no warning, and an arm without a user
@@ -420,7 +420,7 @@ test_that("build_audit scores a user method and records it", {
   prov <- attr(res$table, "provenance")
   expect_identical(prov$user_methods, "is_raw")
   expect_identical(prov$methods_file, attr(my, "file"))
-  ## The build prints the digest of the method it scored.
+  ## The build prints the digest of the method it scores.
   line <- .lb_audit_provenance_lines(prov)
   expect_true(any(grepl("user methods = is_raw@", line)))
   ## The report has the row of the method.

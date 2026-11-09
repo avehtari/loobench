@@ -39,7 +39,7 @@ them (for example the result of \code{\link[=read_cells]{read_cells()}}).}
 the cell supports) and \code{"reference"} (the cell's reference method),
 \code{\link[=method_entry]{method_entry()}} objects, or a list of them (for example the result
 of \code{\link[=read_methods]{read_methods()}}). A user method runs on the cells of the sweep
-next to the built-in methods, and the sweep sends its entry to the
+with the built-in methods, and the sweep sends its entry to the
 daemons.}
 
 \item{reps}{Reps per cell. Fewer than 100 needs

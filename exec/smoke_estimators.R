@@ -38,8 +38,8 @@
 ## `reference`.
 ##
 ## `--methods-file FILE` registers the `method_entry()` methods of FILE
-## (`read_methods()`) before the ids are resolved, so `--methods` can
-## name them. The flag registers; it selects nothing.
+## (`read_methods()`) before the script resolves the ids, so `--methods`
+## can name them. The flag only registers the methods.
 ##
 ## The smoke test matrix:
 ##
@@ -83,7 +83,7 @@ suppressPackageStartupMessages(devtools::load_all(".", quiet = TRUE))
 dev <- lb_load_dev_deps()
 lb_log("dev deps from source: %s",
        paste(sprintf("%s=%s", names(dev), dev), collapse = " "))
-## The user methods, registered before the ids are resolved.
+## Register the user methods before the script resolves the ids.
 if (!is.na(METHODS_FILE)) {
   .my <- read_methods(METHODS_FILE)
   .lb_push_methods(.my)

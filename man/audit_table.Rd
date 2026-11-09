@@ -20,13 +20,13 @@ audit_table(
 
 \item{methods}{\code{NULL} (score every method the sweep carries), method
 ids (score those ids only), \code{\link[=method_entry]{method_entry()}} objects, or a list of
-ids and entries (for example the result of \code{\link[=read_methods]{read_methods()}}). An
-entry is registered for the call, so the audit reads the columns,
-the \code{flag} rule (AUDIT.md §3.2) and the MCSE of that method. Ids
-restrict the scored set; entries alone do not, they add their ids
-to the methods of the per-rep files. A user method whose
-columns are in the per-rep files, but whose entry this argument
-does not give, is not scored.}
+ids and entries (for example the result of \code{\link[=read_methods]{read_methods()}}). The
+call registers an entry, so the audit reads the columns, the \code{flag}
+rule (AUDIT.md §3.2) and the MCSE of that method. Ids restrict the
+scored set; entries alone do not: they add their ids to the methods
+of the per-rep files. The audit skips a user method whose columns
+are in the per-rep files when this argument does not give its
+entry.}
 
 \item{S}{Method draw count (4000 in the deliverable).}
 
@@ -43,7 +43,7 @@ GLOSSARY.md §4), with
 arguments. For the user methods it records
 \code{user_methods} (the ids), \code{user_methods_md5} (the md5 of each
 \code{estimate} function, named by id) and \code{methods_file} (the methods
-file, \code{NA} for entries made in an R session).
+file, \code{NA} for an entry that a session builds).
 }
 \description{
 One table for every cell, with one row per \verb{(cell, method)} at one

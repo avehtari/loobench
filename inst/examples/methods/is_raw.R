@@ -22,7 +22,7 @@ est_is_raw <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
   ll <- fold_log_lik(ad, spec, full, fold, memo)
   n_chains <- fold_n_chains(sampling, full)
   S <- length(ll)
-  ## Scale the ratios by their largest value, so that exp() cannot
+  ## Divide the ratios by their largest value, so that exp() cannot
   ## overflow. The scale cancels in the ratio sd(r) / mean(r).
   lr <- -ll
   m <- max(lr)

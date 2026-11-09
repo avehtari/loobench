@@ -13,8 +13,8 @@ local_methods_file <- function(lines, env = parent.frame()) {
 }
 
 ## The example method of the documentation: raw importance sampling
-## without Pareto smoothing, with the PSIS MCSE and Pareto-k of the same
-## fold vector as its diagnostics.
+## without Pareto smoothing. Its diagnostics are the PSIS MCSE and
+## Pareto-k of the same fold vector.
 IS_RAW <- c(
   'est_is_raw <- function(ad, spec, full, fold, config, rep_id, sampling,',
   '                       memo) {',
@@ -30,7 +30,7 @@ IS_RAW <- c(
   '  description = "Raw importance sampling, no Pareto smoothing"))')
 
 ## S draws of mu and the S x N log-likelihood of N independent normal
-## observations, plus an adapter that serves the cell data.
+## observations, plus an adapter that returns the cell data.
 user_fixture <- function(S = 400L, N = 5L, seed = 20261108L) {
   set.seed(seed)
   y <- stats::rnorm(N, 0, 1)

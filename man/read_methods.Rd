@@ -47,7 +47,7 @@ The \code{estimate} function has the estimator contract
 \verb{(ad, spec, full, fold, config, rep_id, sampling, memo)} and returns
 a named list of scalars whose names are exactly \code{columns}, in order.
 \code{headline} is \code{FALSE} on every entry: the keyword \code{"headline"} selects
-only built-in methods, and a user method runs when the caller names
+built-in methods only, and a user method runs when the caller names
 its id.
 }
 \examples{

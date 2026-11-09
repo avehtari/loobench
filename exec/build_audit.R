@@ -44,8 +44,8 @@
 ##                  `--cells` can name them and the default cell set
 ##                  includes those that declare a reference
 ##   --methods-file FILE  register the `method_entry()` methods of FILE
-##                  (`read_methods()`), so the audit scores them next to
-##                  the built-in methods, each with its own `flag` rule.
+##                  (`read_methods()`), so the audit scores them with
+##                  the built-in methods, each under its own `flag` rule.
 ##                  The entries add their ids to the scored set;
 ##                  `--methods` restricts it. With both flags the audit
 ##                  scores the ids of `--methods` and the methods of the
@@ -136,7 +136,7 @@ ba_args <- function(args) {
 ## `.lb_audit_methods_arg()` reads that form as `build_audit()` does:
 ## the ids restrict the scored set, the entries add their methods to it.
 ## Without `--methods-file` the value is the ids alone (`NULL` without
-## `--methods`), which keeps the meaning of a character vector.
+## `--methods`), which that function reads as a plain restriction.
 ba_methods <- function(a) {
   if (is.null(a$methods_file) || is.na(a$methods_file)) return(a$methods)
   my <- read_methods(a$methods_file)
@@ -159,8 +159,8 @@ if (!.lb_sourcing) {
   .a <- ba_args(.argv)
   .res <- tryCatch({
     if (!is.na(.a$cells_file)) .lb_push_cells(read_cells(.a$cells_file))
-    ## The user methods are registered for the whole build, as
-    ## `build_audit()` registers them; `.ma$ids` is the restriction.
+    ## Register the user methods for the whole build, as
+    ## `build_audit()` does; `.ma$ids` is the restriction.
     .ma <- .lb_audit_methods_arg(ba_methods(.a), "build_audit.R")
     ba_run(root = .a$root, out = .a$out, cells = .a$cells,
            methods = .ma$ids, S = .a$S, ref_S = .a$ref_S,

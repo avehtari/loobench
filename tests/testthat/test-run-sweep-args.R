@@ -933,8 +933,9 @@ test_that("a launch that adds reps next to done files of another column set stop
 ## `--methods` and parses `--config <id>.<key>=<value>` against the
 ## method set of this process. The flag registers; `--methods` selects.
 ## `lb_methods_file_arg()` then sets the two fields that `run_sweep()`
-## sets, so the sweep manifest, the task runtime of the daemons and the
-## resume check are the same for the script and for the R call.
+## sets, so the script and the R call write the same sweep manifest,
+## send the same task runtime to the daemons and run the same resume
+## check.
 ## (`IS_RAW` and `local_methods_file()` are in `helper-user-methods.R`.)
 
 ## The example method with one config key, so `--config` has a key to
@@ -954,7 +955,7 @@ test_that("--methods-file registers the methods before --methods and --config", 
   expect_identical(reg(c("--models", "sleep", "--methods", "psis")), list())
   expect_identical(.lb_user_methods(), list())
   ## Without the registration the parser does not know the id, so the
-  ## order of the two steps is what makes the config patch work.
+  ## config patch works only in this order.
   expect_error(parse_args(c("--models", "sleep", "--methods", "psis,is_raw",
                             "--config", "is_raw.scale=2")),
                "unknown method id")

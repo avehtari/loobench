@@ -661,8 +661,8 @@ compose_hybrids <- function(df, spec = NULL) {
   }
   ## A method that the built-in registry does not have is a user method
   ## (`method_entry()`, `read_methods()`), registered for this call. Its
-  ## `flag` field gives the rule; the arms below are the built-in ids
-  ## only.
+  ## `flag` field gives the rule; the `switch()` below covers the
+  ## built-in ids only.
   if (is.null(METHOD_REGISTRY[[method]])) {
     entry <- .lb_find_method(method)
     if (!is.null(entry))
@@ -768,9 +768,8 @@ compose_hybrids <- function(df, spec = NULL) {
     none)
 }
 
-## The `%flag` rule of a method that the built-in registry does not
-## have: the `flag` field of its entry (`method_entry()`), in three
-## forms.
+## The `%flag` rule of a user method: the `flag` field of its entry
+## (`method_entry()`), in three forms.
 ##
 ##   a column name   `<column> > 0.7`, the rule of `simple()`; no
 ##                   `%flag` when the frame does not carry the column
@@ -784,10 +783,10 @@ compose_hybrids <- function(df, spec = NULL) {
 ## `pct_flagged` is NA and `diag_OK` is "N/A".
 ##
 ## A flag function runs inside `tryCatch()`. A function that fails, or
-## returns another shape, gives `none` and one log line that names the
-## method and the reason. The audit of the other methods continues. In
-## the result, NA in `fired` counts as not fired and NA in `keep` as not
-## counted.
+## returns a shape other than `list(fired, keep, rule)`, gives `none`
+## and one log line that names the method and the reason. The audit of
+## the other methods continues. In the result, NA in `fired` counts as
+## not fired and NA in `keep` as not counted.
 #' @noRd
 .lb_user_flag_fired <- function(df, entry, simple, none) {
   id <- entry$id
@@ -805,8 +804,8 @@ compose_hybrids <- function(df, spec = NULL) {
   r <- tryCatch(flag(df), error = function(e) e)
   if (inherits(r, "error"))
     return(reject(sprintf("failed (%s)", conditionMessage(r))))
-  ## `[[` and not `$`: `$` matches a list name partially, so a function
-  ## that returns `keeper` would answer for `keep`.
+  ## `[[` and not `$`: `$` matches a list name partially, so `$keep`
+  ## would return an element named `keeper`.
   if (!is.list(r) || is.null(r[["fired"]]) || is.null(r[["keep"]]))
     return(reject("returned no list with `fired` and `keep`"))
   as_mask <- function(x) {
@@ -830,7 +829,7 @@ compose_hybrids <- function(df, spec = NULL) {
 ## Returns `pct`, the `rule` string and whether the override applied.
 ##
 ## The override reads the method id, so it applies to `psis_mm` only. A
-## user method takes its own rule and no override.
+## user method uses its own rule, with no override.
 #' @noRd
 .lb_flag_rate <- function(df, method, hostile = TRUE) {
   f <- .lb_flag_fired(df, method)
@@ -1416,21 +1415,22 @@ verdict <- function(scores) {
   Filter(Negate(is.null), out)
 }
 
-## The user methods of the loaded arms, against the record of each arm's
-## sweep manifest, and the method columns that no entry describes.
+## Check the user methods of the loaded arms against the record in the
+## sweep manifest of each arm, and report the method columns that no
+## entry describes.
 ##
 ## `_sweep_manifest.json` records, per user method of the sweep, the md5
 ## of its `estimate` function (`lb_sweep_user_methods()`). The audit
 ## warns and continues when the entry of this call has another md5, or
 ## when the manifest has no record of the method: the numbers of the arm
-## then come from another estimator than the entry describes. Each
+## then come from an estimator that the entry does not describe. Each
 ## manifest is read once, and only for an arm that carries the `elpd_`
 ## column of a user method.
 ##
-## An `elpd_<id>` column of an id that is neither built in nor given in
-## `methods` gets one line per cell and id: the audit cannot read the
-## columns, the MCSE or the flag rule of that method, so it skips it
-## (`.lb_methods_present()`).
+## The audit writes one log line per cell and id for an `elpd_<id>`
+## column whose id is neither built in nor given in `methods`. It cannot
+## read the columns, the MCSE or the flag rule of that method, so it
+## skips the method (`.lb_methods_present()`).
 #' @noRd
 .lb_audit_user_method_check <- function(spec, arms) {
   .lb_audit_unknown_methods(spec, arms)
@@ -1463,10 +1463,9 @@ verdict <- function(scores) {
   invisible(NULL)
 }
 
-## The ids whose `elpd_` column the arms carry and which this process
-## cannot score: one log line per cell and id. `elpd_<id>` names the
-## method of every column set (`method_columns()`), so an `elpd_`
-## column of an id that the method set does not have is the output of a
+## One log line per cell and id for every `elpd_` column of the arms
+## that this process cannot score. `elpd_<id>` names the method of every
+## column set (`method_columns()`), so such a column is the output of a
 ## user method whose entry the call does not give.
 #' @noRd
 .lb_audit_unknown_methods <- function(spec, arms) {
@@ -1727,13 +1726,13 @@ LB_ARM_LAST <- "ij"
 #' @param cells Cell ids to score.
 #' @param methods `NULL` (score every method the sweep carries), method
 #'   ids (score those ids only), [method_entry()] objects, or a list of
-#'   ids and entries (for example the result of [read_methods()]). An
-#'   entry is registered for the call, so the audit reads the columns,
-#'   the `flag` rule (AUDIT.md §3.2) and the MCSE of that method. Ids
-#'   restrict the scored set; entries alone do not, they add their ids
-#'   to the methods of the per-rep files. A user method whose
-#'   columns are in the per-rep files, but whose entry this argument
-#'   does not give, is not scored.
+#'   ids and entries (for example the result of [read_methods()]). The
+#'   call registers an entry, so the audit reads the columns, the `flag`
+#'   rule (AUDIT.md §3.2) and the MCSE of that method. Ids restrict the
+#'   scored set; entries alone do not: they add their ids to the methods
+#'   of the per-rep files. The audit skips a user method whose columns
+#'   are in the per-rep files when this argument does not give its
+#'   entry.
 #' @param S Method draw count (4000 in the deliverable).
 #' @param ref_S Reference draw count (16000; REFERENCES.md).
 #' @param arm_priority Tag preference when several arms carry a method;
@@ -1745,7 +1744,7 @@ LB_ARM_LAST <- "ij"
 #'   arguments. For the user methods it records
 #'   `user_methods` (the ids), `user_methods_md5` (the md5 of each
 #'   `estimate` function, named by id) and `methods_file` (the methods
-#'   file, `NA` for entries made in an R session).
+#'   file, `NA` for an entry that a session builds).
 #' @export
 #' @examples
 #' # audit_table("refs_loobench", cells = "sleep", S = 4000)
@@ -1755,7 +1754,7 @@ audit_table <- function(root = lb_config()$refs_root,
                         arm_priority = LB_ARM_PRIORITY) {
   if (!is.character(cells) || !length(cells))
     stop("audit_table(): `cells` must be a non-empty character vector")
-  ## The user methods are registered before any column is read:
+  ## Register the user methods before any column is read:
   ## `.lb_methods_present()` and `.lb_flag_fired()` both read the method
   ## set of this process.
   ma <- .lb_audit_methods_arg(methods, "audit_table()")
@@ -1782,10 +1781,9 @@ audit_table <- function(root = lb_config()$refs_root,
     ## The ids of the user cells (model_entry() objects given to the
     ## call), character(0) without any.
     user_cells = names(.lb_user_cells()),
-    ## The user methods (method_entry() objects given to the
-    ## call): their ids, the md5 of each `estimate` function, named by
-    ## id, and the methods file they came from. character(0) and NA
-    ## without any.
+    ## The user methods (method_entry() objects given to the call):
+    ## their ids, the md5 of each `estimate` function named by id, and
+    ## their methods file. character(0) and NA without any.
     user_methods = .lb_user_method_ids(),
     user_methods_md5 = .lb_user_method_md5s(),
     methods_file = .lb_user_methods_file())

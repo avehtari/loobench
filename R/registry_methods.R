@@ -10,8 +10,8 @@
 #' Method families
 #'
 #' Estimator families recognized by [method_entry()]. One family per
-#' estimator module in `R/est_*.R`, plus `"user"` for a method that a
-#' methods file defines ([read_methods()]).
+#' estimator module in `R/est_*.R`, plus `"user"` for a user method
+#' ([read_methods()]).
 #'
 #' @format Character vector.
 #' @export
@@ -241,9 +241,9 @@ method_entry <- function(id, family = "user",
                  paste(METHOD_DEV_DEPS, collapse = ", ")))
   if (!is.character(description) || length(description) != 1L)
     stop(sprintf("method_entry(%s): `description` must be a single string", id))
-  ## `flag` names the method's per-fold diagnostic for the audit. A
-  ## string must be one of the method's own columns, so the rule reads a
-  ## column that the estimator writes.
+  ## `flag` names the per-fold diagnostic of the method for the audit. A
+  ## string must be one of its own columns, so the rule reads a column
+  ## that the estimator writes.
   if (!is.null(flag) && !is.function(flag)) {
     if (!is.character(flag) || length(flag) != 1L || is.na(flag))
       stop(sprintf(paste0("method_entry(%s): `flag` must be NULL, one name of ",
@@ -1011,8 +1011,8 @@ resolve_methods <- function(ids, spec = NULL) {
 .headline_ids <- function(spec) {
   if (is.null(spec))
     stop("resolve_methods(): keyword \"headline\" needs a `spec`")
-  ## The keyword lists the built-in methods only. A method from a
-  ## methods file runs when the caller names its id.
+  ## The keyword selects the built-in methods only. A user method runs
+  ## when the caller names its id.
   ids <- Filter(function(id) identical(METHOD_REGISTRY[[id]]$kind, "estimator"),
                 names(METHOD_REGISTRY))
   ## An estimator with `headline = FALSE` runs only when a sweep names

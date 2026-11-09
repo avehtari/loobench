@@ -58,15 +58,16 @@
 ##                        manifest records each user entry, the file
 ##                        and its md5.
 ##   --methods-file F     read the methods of the methods file F
-##                        (`read_methods()`) before the other flags are
-##                        read, so `--methods` can name its ids and
-##                        `--config <id>.<key>=<value>` can patch their
-##                        configuration. The file is R code that assigns
-##                        a list of `method_entry()` results to
-##                        `methods`. The flag registers; it selects
-##                        nothing: a user method runs when `--methods`
+##                        (`read_methods()`) before the script reads the
+##                        other flags, so `--methods` can name its ids
+##                        and `--config <id>.<key>=<value>` can patch
+##                        their configuration. The file is R code that
+##                        assigns a list of `method_entry()` results to
+##                        `methods`. The flag only registers the
+##                        methods: a user method runs when `--methods`
 ##                        names its id, as a built-in method does. The
-##                        keyword `headline` keeps the built-in methods.
+##                        keyword `headline` selects the built-in
+##                        methods only.
 ##                        The entries go to the daemons with the task
 ##                        runtime, so only the master reads the file;
 ##                        the sweep manifest records each definition

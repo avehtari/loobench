@@ -984,9 +984,9 @@ run_task_on_daemon <- function(task_row, pkg_dir, runtime = list()) {
     push <- get0(".lb_push_cells", envir = asNamespace("loobench"), mode = "function")
     push(runtime$cells)
   }
-  ## User methods (method_entry() objects with their `estimate`
-  ## function) are passed the same way; register them before the task
-  ## resolves its method ids.
+  ## The user methods (method_entry() objects with their `estimate`
+  ## function) come the same way; register them before the task resolves
+  ## its method ids.
   if (length(runtime$methods)) {
     push_m <- get0(".lb_push_methods", envir = asNamespace("loobench"),
                    mode = "function")

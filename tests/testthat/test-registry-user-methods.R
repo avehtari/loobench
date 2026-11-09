@@ -122,12 +122,12 @@ test_that("a copy of an entry is the same definition, another value is not", {
 
   ## A copy of an entry that a session built is the same definition too.
   expect_true(.lb_same_method_entry(FAKE, unserialize(serialize(FAKE, NULL))))
-  ## Two estimators with the same text that read another value from
-  ## their environment are two definitions.
+  ## Two estimators with the same text that read different values from
+  ## their environments are two definitions.
   v1 <- fake_entry("fake_user", value = 1)
   expect_identical(.lb_method_md5(FAKE), .lb_method_md5(v1))
   expect_false(.lb_same_method_entry(FAKE, v1))
-  ## So is an entry with another field.
+  ## An entry with another field is another definition too.
   other <- a
   other$description <- "another method"
   expect_false(.lb_same_method_entry(a, other))

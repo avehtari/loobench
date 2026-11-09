@@ -300,11 +300,13 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
              stringsAsFactors = FALSE)
 }
 
-## The result of a user method against its contract: a named list whose
-## names are exactly the `columns` of the entry, in order. The message
-## names the method, the names it returned and the contract. The caller
-## runs this inside the `tryCatch()` of the method, so a wrong name set
-## fails that method on that fold, as an error of the estimator does.
+## Check the result of a user method against its contract: a named list
+## whose names are exactly the `columns` of the entry, in order. The
+## message names the method, the names it returns and the contract. The
+## caller runs this inside the `tryCatch()` of the method, so a wrong
+## name set fails the fold, as an error of the estimator does:
+## `run_task()` writes no checkpoint for the fold, continues with the
+## next fold and fails after its last fold.
 #' @noRd
 .lb_check_user_out <- function(out, entry) {
   got <- if (is.list(out)) names(out) else NULL
@@ -330,10 +332,10 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
     e <- entries[[id]]
     out <- tryCatch({
       r <- e$estimate(ad, spec, full, fold, e$config, rep_id, sampling, memo)
-      ## A user method is checked here, before the fold checkpoint is
-      ## written: a wrong name set would reach the per-rep file and the
-      ## audit as a missing or an unknown column. A built-in estimator
-      ## checks itself (`.lb_assert_columns()`).
+      ## Check a user method here, before the fold checkpoint: a wrong
+      ## name set would reach the per-rep file and the audit as a
+      ## missing or an unknown column. A built-in estimator checks
+      ## itself (`.lb_assert_columns()`).
       if (is.null(METHOD_REGISTRY[[id]])) .lb_check_user_out(r, e)
       r
     }, error = function(err)
