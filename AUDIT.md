@@ -598,10 +598,10 @@ The audit prints one line for each skip.  A skip gives no row.
   reference has a fold without a finite value.  The audit then reports
   the cell without a reference (§2.8), and the status is 2.
 - A method with fewer than two usable reps in every arm.
-- A method whose `elpd_<id>` column is in the per-rep files, and whose
+- A method whose `elpd_<id>` column is in the per-rep files and whose
   id is neither built in nor given in `methods`.  The audit writes one
-  line per cell and id.  Give the `method_entry()` of the method in
-  `methods` (`--methods-file`) to score it (§3.2).
+  line per cell and id.  Give its `method_entry()` in `methods`
+  (`--methods-file`) to score it (§3.2).
 - The self-audit rule: at a method S at or above the S of the
   reference arm, the audit does not score the reference method.  For
   a composite reference, it does not score the two components either.
@@ -747,10 +747,11 @@ Definitions:
 - A record of `mixis`, `mixis_bal` or an integrated MixIS id with both
   k values `NA` comes from a degenerate mixture.  The diagnostic gives
   no information about that fold, so the record counts as flagged.
-- A user method (`GLOSSARY.md` §1) is a `method_entry()` that the
-  caller gives to the audit in its `methods` argument.  The entry
-  normally comes from a methods file (`read_methods()`).
-  The `flag` field of the entry gives the rule, in three forms:
+- A user method (`GLOSSARY.md` §1) is an estimator that the caller
+  defines with `method_entry()` and gives in the `methods` argument of
+  the audit, usually from a methods file (`read_methods()`).  The
+  `flag` field of the entry gives the `%flag` rule in one of three
+  forms:
   - one column name of the method: the rule is `<column> > 0.7`.  The
     counted records are the records with a finite value in that
     column.  A per-rep file without the column gives no `%flag` rule.
@@ -766,8 +767,8 @@ Definitions:
 
   Without a `%flag` rule, `pct_flagged` and `flag_rule` are `NA` and
   `diag_OK` is the string `"N/A"`.  A user method has no bias
-  predictor (`tot_bias_pred` and `rmse_pred` are `NA`).  It takes no
-  cell-level override (§3.3).
+  predictor (`tot_bias_pred` and `rmse_pred` are `NA`).  No
+  cell-level override applies to it (§3.3).
 
 ### 3.3 Cell-level PSIS-hostility override
 
