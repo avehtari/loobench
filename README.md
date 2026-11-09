@@ -315,10 +315,11 @@ Rules for a user method:
   the methods file and an md5 of the definition.  A launch into a sweep
   directory stops before it writes anything in the three cases of
   `USER_GUIDE.md` section 14.6.  Use a new `tag` for a new definition.
-- A user method is an estimator: composites and derived audit rows are
-  built-in only.  The keyword `"headline"` does not select it, so
-  `methods` must name it.  A queue row of `exec/run_queue.R` names
-  built-in ids only.
+- A user method is an estimator, or a derived audit row of one
+  (`kind = "derived"`, `USER_GUIDE.md` section 14.2); a composite is
+  built-in only.  The keyword `"headline"` does not select a user
+  method, so `methods` must name it.  A queue row of
+  `exec/run_queue.R` names built-in ids only.
 - The audit row of a user method has no bias predictor, and its
   cell-total MCSE is the root sum of squares of the per-fold MCSEs,
   unless the entry names a `mcse_total` column that holds a cell-total

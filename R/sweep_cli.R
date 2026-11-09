@@ -702,18 +702,31 @@ lb_sweep_user_cell <- function(user_cells, id) {
 ## resolved method ids of the cell (`plan$cells[[i]]$methods`).
 ##
 ## The record describes the definition of the method without the entry
-## itself: the columns, the configuration, the shared intermediates, the
-## batch-size cost, the cell-total MCSE column, the methods file and the
-## digest of the estimator (`.lb_method_md5()`).
-## `lb_user_method_conflict()` compares a later launch with it.
+## itself: the kind, the component of a derived row, the columns, the
+## configuration, the shared intermediates, the batch-size cost, the
+## cell-total MCSE column, the methods file and the digest of the
+## estimator (`.lb_method_md5()`; NA for a derived row, which has no
+## `estimate` function). `lb_user_method_conflict()` compares a later
+## launch with it.
 lb_sweep_user_methods <- function(user_methods, ids) {
   um <- user_methods %||% list()
-  mine <- intersect(names(um), as.character(ids))
+  ids <- as.character(ids)
+  ## A derived audit row is not dispatched, so its id is not among the
+  ## method ids of the cell. It is recorded when the cell runs its
+  ## component, because the audit of this output can score it.
+  mine <- Filter(function(id) {
+    e <- um[[id]]
+    if (identical(e$kind, "derived")) any(as.character(e$components) %in% ids)
+    else id %in% ids
+  }, names(um))
   if (!length(mine)) return(NULL)
   f <- attr(um, "file")
   recs <- lapply(mine, function(id) {
     e <- um[[id]]
-    list(id = id, columns = e$columns, config = e$config %||% list(),
+    list(id = id, kind = e$kind %||% "estimator",
+         ## The estimator of a derived row; NA for an estimator.
+         components = as.character(e$components %||% NA_character_),
+         columns = e$columns, config = e$config %||% list(),
          needs = e$needs %||% character(0), cost = e$cost %||% "fast",
          ## The cell-total MCSE column of the entry, for the record
          ## only: it changes the audit, not the per-fold values, so a
@@ -783,7 +796,17 @@ lb_sweep_user_methods <- function(user_methods, ids) {
 ## can declare `elpd_is_raw`, the column of the method `is_raw` of
 ## another launch. `recs` are the records of this launch, `rec_old` the
 ## user-method records of the manifest. Returns one message per clash.
+##
+## A derived audit row writes no column of its own: its columns are
+## columns of its component, so both sides keep the estimator records
+## only. A record without a `kind` field comes from an older manifest
+## and is an estimator.
 .lb_user_column_clash <- function(recs, rec_old) {
+  est_only <- function(x)
+    Filter(function(r) !identical(as.character(r$kind %||% "estimator"),
+                                 "derived"), x %||% list())
+  recs <- est_only(recs)
+  rec_old <- est_only(rec_old)
   builtin <- .lb_builtin_columns()
   out <- character(0)
   for (id in names(recs)) {
@@ -815,7 +838,10 @@ lb_sweep_user_methods <- function(user_methods, ids) {
 ##     the output. The manifest records `cost`, `mcse_total` and `file`
 ##     without comparing them: `cost` sets the folds per task,
 ##     `mcse_total` changes the audit and not the stored values, and the
-##     same estimator can come from another path.
+##     same estimator can come from another path. The comparison reads
+##     the estimator records only: a derived audit row writes the
+##     columns of its component, so the record of that estimator covers
+##     them.
 ##   * the manifest records no definition of a method of this launch,
 ##     and the output of the directory carries the `elpd_` column of
 ##     that id. The estimator of those numbers is not known.
@@ -845,6 +871,10 @@ lb_user_method_conflict <- function(dir, cell, methods, user_methods) {
   differ <- character(0)
   unknown <- character(0)
   added <- character(0)
+  ## The estimator records only. A derived audit row has no `estimate`
+  ## function and writes no column of its own, so the record of its
+  ## component covers the values of the directory.
+  recs <- Filter(function(r) !identical(r$kind, "derived"), recs)
   for (id in names(recs)) {
     o <- rec_old[[id]]
     if (is.null(o)) {

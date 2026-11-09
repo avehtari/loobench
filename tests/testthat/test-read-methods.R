@@ -206,6 +206,122 @@ test_that("an estimator of a methods file calls integrated_log_lik() and n_folds
                "fold 6 of 5 folds", fixed = TRUE)
 })
 
+# ── A derived audit row ────────────────────────────────────────────────
+
+test_that("read_methods() accepts a derived audit row of a user estimator", {
+  my <- read_methods(local_methods_file(IS_RAW_PSIS))
+  expect_identical(names(my), c("is_raw", "is_raw_psis"))
+  d <- my$is_raw_psis
+  expect_identical(d$kind, "derived")
+  expect_identical(d$components, "is_raw")
+  expect_identical(d$family, "user")
+  expect_null(d$estimate)
+  expect_length(d$needs, 0L)
+  expect_false(d$headline)
+  ## Its columns are columns of its component, which is not a clash.
+  expect_true(all(d$columns %in% my$is_raw$columns))
+
+  old <- .lb_push_methods(my)
+  withr::defer(.lb_pop_methods(old))
+  expect_identical(method_columns("is_raw_psis"), d$columns)
+  ## The audit reads `elpd_<id>` of the derived row.
+  expect_identical(.lb_elpd_col("is_raw_psis"), "elpd_is_raw_psis")
+  ## No sweep runs it: the id as a string is refused, and the keyword
+  ## selects built-in methods only.
+  expect_error(resolve_methods("is_raw_psis"), "derived audit row")
+  expect_identical(resolve_methods("is_raw"), "is_raw")
+  expect_false("is_raw_psis" %in% resolve_methods("headline",
+                                                  resolve_model("sleep")))
+})
+
+test_that("a derived audit row that breaks a rule is refused", {
+  est_cols <- c("elpd_is_raw", "mcse_is_raw", "elpd_is_raw_psis",
+                "mcse_is_raw_psis")
+  mk_est <- function() method_entry("is_raw", columns = est_cols,
+                                    estimate = function(...) list())
+  mk_der <- function(...) method_entry("is_raw_psis", kind = "derived",
+                                       components = "is_raw", ...)
+  ok <- list(mk_est(), mk_der(columns = c("elpd_is_raw_psis",
+                                          "mcse_is_raw_psis")))
+  expect_identical(names(.lb_check_user_methods(ok, "methods")),
+                   c("is_raw", "is_raw_psis"))
+  ## `mcse_<id>` is not required; `elpd_<id>` is.
+  expect_identical(names(.lb_check_user_methods(
+    list(mk_est(), mk_der(columns = "elpd_is_raw_psis")), "methods")),
+    c("is_raw", "is_raw_psis"))
+  expect_error(.lb_check_user_methods(
+    list(mk_est(), mk_der(columns = "mcse_is_raw_psis")), "methods"),
+    "method is_raw_psis has no column elpd_is_raw_psis", fixed = TRUE)
+  ## The component is not in the list.
+  expect_error(.lb_check_user_methods(list(ok[[2L]]), "methods"),
+               "names the component is_raw, which is not a user estimator",
+               fixed = TRUE)
+  ## The component is another derived row, not an estimator.
+  chain <- mk_der(columns = "elpd_is_raw_psis")
+  chain2 <- method_entry("is_raw_psis_x", kind = "derived",
+                         components = "is_raw_psis",
+                         columns = "elpd_is_raw_psis_x")
+  expect_error(.lb_check_user_methods(list(mk_est(), chain, chain2),
+                                      "methods"),
+               "names the component is_raw_psis, which is not a user estimator",
+               fixed = TRUE)
+  ## More than one component.
+  expect_error(.lb_check_user_methods(
+    list(mk_est(), method_entry("is_raw_psis", kind = "derived",
+                                components = c("is_raw", "psis"),
+                                columns = "elpd_is_raw_psis")), "methods"),
+    "needs exactly one id in `components`", fixed = TRUE)
+  ## A column that the component does not write.
+  expect_error(.lb_check_user_methods(
+    list(mk_est(), mk_der(columns = c("elpd_is_raw_psis", "k_is_raw_psis"))),
+    "methods"),
+    "column(s) k_is_raw_psis that method is_raw does not write", fixed = TRUE)
+  ## A column of the component that does not carry the derived id.
+  expect_error(.lb_check_user_methods(
+    list(mk_est(), mk_der(columns = c("elpd_is_raw_psis", "mcse_is_raw"))),
+    "methods"), "has column(s) mcse_is_raw without its id", fixed = TRUE)
+  ## method_entry() refuses an estimator field on a derived entry.
+  for (extra in list(list(estimate = function(...) list()),
+                     list(needs = "log_lik"),
+                     list(rule = function(row) 0)))
+    expect_error(do.call(method_entry,
+                         c(list("d1", kind = "derived", components = "is_raw",
+                                columns = "elpd_d1"), extra)),
+                 "a derived row has no `estimate`, `rule` or `needs`",
+                 fixed = TRUE)
+  expect_error(method_entry("d1", kind = "derived", columns = "elpd_d1"),
+               "a derived row needs `components`", fixed = TRUE)
+  ## A composite is still built-in only.
+  expect_error(.lb_check_user_methods(list(method_entry(
+    "c1", kind = "composite", components = "psis", columns = "elpd_c1",
+    rule = function(row) 0)), "methods"), "has kind 'composite'",
+    fixed = TRUE)
+})
+
+test_that("a derived audit row takes the flag and mcse_total fields", {
+  cols <- c("elpd_is_raw", "mcse_is_raw", "elpd_is_raw_psis",
+            "mcse_is_raw_psis", "k_is_raw_psis", "mcse_is_raw_psis_total")
+  est <- method_entry("is_raw", columns = cols,
+                      estimate = function(...) list())
+  der <- method_entry("is_raw_psis", kind = "derived", components = "is_raw",
+                      columns = c("elpd_is_raw_psis", "mcse_is_raw_psis",
+                                  "k_is_raw_psis", "mcse_is_raw_psis_total"),
+                      flag = "k_is_raw_psis",
+                      mcse_total = "mcse_is_raw_psis_total")
+  out <- .lb_check_user_methods(list(est, der), "methods")
+  expect_identical(out$is_raw_psis$flag, "k_is_raw_psis")
+  expect_identical(out$is_raw_psis$mcse_total, "mcse_is_raw_psis_total")
+  ## Both fields must be columns of the entry, as for an estimator.
+  expect_error(method_entry("is_raw_psis", kind = "derived",
+                            components = "is_raw", columns = "elpd_is_raw_psis",
+                            mcse_total = "mcse_is_raw_psis"),
+               "is not in `columns`", fixed = TRUE)
+  expect_error(method_entry("is_raw_psis", kind = "derived",
+                            components = "is_raw", columns = "elpd_is_raw_psis",
+                            flag = "k_is_raw_psis"),
+               "is not in `columns`", fixed = TRUE)
+})
+
 # ── One test per rule of a methods file ────────────────────────────────
 
 test_that("a methods file that breaks a rule is refused", {
@@ -248,7 +364,8 @@ test_that("a methods file that breaks a rule is refused", {
            badname = "named 'b'", dup = "duplicate id",
            builtin = "built-in methods", keyword = "selection keywords",
            oldid = "old ids of built-in methods",
-           composite = "has kind 'composite'", derived = "has kind 'derived'",
+           composite = "has kind 'composite'",
+           derived = "not a user estimator of this list",
            family = "has family 'psis'", devdeps = "declares `dev_deps`",
            othercol = "without its id", nomcse = "has no column mcse_a1",
            error = "`family` must be one of", sandbox = "resolve_model")

@@ -7,7 +7,8 @@
 method_ids(kind = NULL)
 }
 \arguments{
-\item{kind}{Optional filter: \code{"estimator"} or \code{"composite"}.}
+\item{kind}{Optional filter: \code{"estimator"}, \code{"composite"} or
+\code{"derived"}.}
 }
 \value{
 Character vector of method ids, in registry order.

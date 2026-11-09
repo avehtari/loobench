@@ -489,6 +489,122 @@ test_that("the audit warns when the manifest records another definition", {
   expect_true("is_raw" %in% same$tbl$method)
 })
 
+# ── A derived audit row of a user method ──────────────────────────────
+
+## One rep of an `is_raw` arm that also carries the columns of the
+## derived row `is_raw_psis`: a second estimate of every fold, 0.25 nat
+## above the first one, with its own per-rep cell-total MCSE.
+is_raw_derived_rep <- function(rep_id, total = 0.3) {
+  d <- is_raw_rep(rep_id)
+  n <- length(AUDIT_FOLDS)
+  d$elpd_is_raw_psis <- d$elpd_is_raw + 0.25 / n
+  d$mcse_is_raw_psis <- 0.2
+  d$mcse_is_raw_psis_total <- total
+  d
+}
+
+## A results root whose `is_raw` arm carries both column sets, next to
+## the reference arm and the built-in arm of `user_audit_root()`.
+derived_audit_root <- function() {
+  root <- new_tempdir()
+  invisible(lapply(1:3, function(r) {
+    audit_write_rep(root, "sleep", 1600L, audit_ref_rep("sleep", r), "ref")
+    audit_write_rep(root, "sleep", 400L, audit_method_rep("sleep", r), "fast")
+    audit_write_rep(root, "sleep", 400L, is_raw_derived_rep(r), "is_raw")
+  }))
+  root
+}
+
+## The estimator that writes both column sets, and the derived row of
+## the second set. `...` holds further `method_entry()` arguments of the
+## derived entry.
+is_raw_derived_entries <- function(..., with_total = TRUE) {
+  dcols <- c("elpd_is_raw_psis", "mcse_is_raw_psis")
+  if (with_total) dcols <- c(dcols, "mcse_is_raw_psis_total")
+  cols <- c(IS_RAW_COLS, dcols)
+  list(method_entry("is_raw", columns = cols, needs = "log_lik",
+                    flag = "k_is_raw",
+                    estimate = function(ad, spec, full, fold, config, rep_id,
+                                        sampling, memo)
+                      stats::setNames(as.list(rep(0, length(cols))), cols)),
+       method_entry("is_raw_psis", kind = "derived", components = "is_raw",
+                    columns = dcols, ...))
+}
+
+test_that("the audit scores a derived row of a user method", {
+  root <- derived_audit_root()
+  r <- audit_with_log(root,
+                      is_raw_derived_entries(
+                        mcse_total = "mcse_is_raw_psis_total"))
+  tbl <- r$tbl
+  expect_true(all(c("psis", "is_raw", "is_raw_psis") %in% tbl$method))
+  row <- tbl[tbl$method == "is_raw_psis", ]
+  expect_equal(nrow(row), 1L)
+  expect_equal(row$arm, "is_raw")
+  expect_equal(row$n_reps, 3L)
+  expect_equal(row$n_folds, length(AUDIT_FOLDS))
+  ## Its own `elpd_` column: the second estimate is 0.25 nat above the
+  ## reference, and the estimator row keeps its own bias of 0.
+  expect_equal(row$tot_bias, 0.25, tolerance = 1e-9)
+  expect_equal(tbl$tot_bias[tbl$method == "is_raw"], 0, tolerance = 1e-9)
+  ## The `mcse_total` column of the derived entry.
+  expect_equal(row$mcse_source, "total")
+  expect_equal(row$tot_mcse, 0.3, tolerance = 1e-12)
+  ## No `flag` and no `k_is_raw_psis` column: the Pareto-k of the
+  ## component gives the rule.
+  expect_equal(row$flag_rule, "k_is_raw > 0.7")
+  expect_equal(row$pct_flagged, 25)
+  ## A derived row of a user method has no bias predictor either.
+  expect_true(is.na(row$tot_bias_pred))
+  expect_true(is.na(row$rmse_pred))
+  ## The provenance names both entries.
+  prov <- attr(tbl, "provenance")
+  expect_identical(prov$user_methods, c("is_raw", "is_raw_psis"))
+  expect_null(.lb_find_method("is_raw_psis"))
+
+  ## Without `mcse_total`, the row takes the RSS of its own per-fold
+  ## MCSE column.
+  plain <- audit_with_log(root, is_raw_derived_entries(with_total = FALSE))
+  prow <- plain$tbl[plain$tbl$method == "is_raw_psis", ]
+  expect_equal(prow$mcse_source, "rss")
+  expect_equal(prow$tot_mcse, sqrt(4 * 0.2^2), tolerance = 1e-9)
+  ## A `flag` column that the frame does not carry gives no %flag.
+  flagged <- audit_with_log(root,
+                            is_raw_derived_entries(flag = "mcse_is_raw_psis"))
+  frow <- flagged$tbl[flagged$tbl$method == "is_raw_psis", ]
+  expect_equal(frow$flag_rule, "mcse_is_raw_psis > 0.7")
+  expect_equal(frow$pct_flagged, 0)
+})
+
+test_that("the derived columns of a given component are no unknown method", {
+  root <- derived_audit_root()
+  ## Without any entry both ids are named, one line each.
+  out <- utils::capture.output(
+    tbl <- audit_table(root, cells = "sleep", S = 400L, ref_S = 1600L))
+  said <- grep("neither built in nor given", out, value = TRUE)
+  expect_length(said, 2L)
+  expect_true(any(grepl("elpd_is_raw\\b", said)))
+  expect_true(any(grepl("elpd_is_raw_psis", said, fixed = TRUE)))
+  expect_false(any(c("is_raw", "is_raw_psis") %in% tbl$method))
+
+  ## With the estimator entry alone, `elpd_is_raw_psis` is a column of
+  ## that method, so no line names it. The row is not scored, because
+  ## the call gives no entry of the derived row.
+  r <- audit_with_log(root, is_raw_derived_entries()[[1L]])
+  expect_length(grep("neither built in nor given", r$out), 0L)
+  expect_true("is_raw" %in% r$tbl$method)
+  expect_false("is_raw_psis" %in% r$tbl$method)
+})
+
+test_that("check_cell lists the estimator and not its derived row", {
+  my <- is_raw_derived_entries()
+  r <- check_cell("sleep", methods = my)
+  expect_true("is_raw" %in% r$methods$method)
+  expect_false("is_raw_psis" %in% r$methods$method)
+  expect_output(print(r), "is_raw")
+  expect_null(.lb_find_method("is_raw_psis"))
+})
+
 # ── The audit without a reference ─────────────────────────────────────
 
 test_that("audit_table_noref takes the same `methods` argument", {

@@ -382,11 +382,13 @@
 #' @param methods User methods: one [method_entry()] object, or
 #'   a list of them (for example the result of [read_methods()]).
 #'   `NULL` checks the built-in methods only. The call registers each
-#'   entry, so the method table gets a row for it with `available` and
-#'   `reason`. The argument refuses a method id: the table already lists
-#'   every built-in estimator. No step runs an estimator, also with
-#'   `fit = TRUE`: the steps compile the programs of the cell and check
-#'   the log-density identities.
+#'   entry, so the method table gets a row for every estimator with
+#'   `available` and `reason`. A derived audit row
+#'   (`kind = "derived"`) gets no row: it runs on no cell, and the audit
+#'   scores it from the columns of its component. The argument refuses a
+#'   method id: the table already lists every built-in estimator. No
+#'   step runs an estimator, also with `fit = TRUE`: the steps compile
+#'   the programs of the cell and check the log-density identities.
 #' @param fit Also run the compile and short-fit steps.
 #' @param chains,iter_warmup,iter_sampling Arguments of cmdstanr
 #'   `$sample()` for the short fit (`fit = TRUE`).

@@ -90,7 +90,7 @@ correct: update this document.
 | record | one (rep, fold) row of a per-rep file |
 | reference | the method that `MODEL_REGISTRY` declares for the cell |
 | composite | `cvbridge_mm`: a method that picks one of two components per fold |
-| derived row | `brute_mmraw`: a row that the audit scores from the columns of `brute_mm` |
+| derived row | `brute_mmraw`: a row that the audit scores from the columns of `brute_mm`. A user entry of kind `derived` is the same outside the registry (§3.2) |
 | elpd | expected log predictive density (Vehtari et al. 2017); in nats |
 
 ### 1.2 Sweep directories and per-rep files
@@ -778,6 +778,13 @@ Definitions:
   cell-level override applies to it (§3.3).  Its cell-total MCSE is
   the per-fold RSS, unless the entry names a `mcse_total` column
   (§2.4).
+- A user entry of kind `derived` is a derived row (§1.1): a second
+  estimate that one user estimator writes in its own columns.  The
+  audit scores it by the rules of this section, from the columns that
+  the entry declares.  With `flag = NULL` and no `k_<id>` column, the
+  rule is `k_<component> > 0.7`, as for the built-in derived row.  The
+  caller gives the estimator and its derived row(s) together in
+  `methods`.
 
 ### 3.3 Cell-level PSIS-hostility override
 

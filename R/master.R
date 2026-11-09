@@ -986,7 +986,8 @@ run_task_on_daemon <- function(task_row, pkg_dir, runtime = list()) {
   }
   ## The user methods (method_entry() objects with their `estimate`
   ## function) come the same way; register them before the task resolves
-  ## its method ids.
+  ## its method ids. The list can hold a derived audit row, which the
+  ## daemon registers and never runs: the task names estimator ids only.
   if (length(runtime$methods)) {
     push_m <- get0(".lb_push_methods", envir = asNamespace("loobench"),
                    mode = "function")

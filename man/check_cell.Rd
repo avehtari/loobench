@@ -21,11 +21,13 @@ of them (a character vector or a list, for example the result of
 \item{methods}{User methods: one \code{\link[=method_entry]{method_entry()}} object, or
 a list of them (for example the result of \code{\link[=read_methods]{read_methods()}}).
 \code{NULL} checks the built-in methods only. The call registers each
-entry, so the method table gets a row for it with \code{available} and
-\code{reason}. The argument refuses a method id: the table already lists
-every built-in estimator. No step runs an estimator, also with
-\code{fit = TRUE}: the steps compile the programs of the cell and check
-the log-density identities.}
+entry, so the method table gets a row for every estimator with
+\code{available} and \code{reason}. A derived audit row
+(\code{kind = "derived"}) gets no row: it runs on no cell, and the audit
+scores it from the columns of its component. The argument refuses a
+method id: the table already lists every built-in estimator. No
+step runs an estimator, also with \code{fit = TRUE}: the steps compile
+the programs of the cell and check the log-density identities.}
 
 \item{fit}{Also run the compile and short-fit steps.}
 

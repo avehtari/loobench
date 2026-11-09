@@ -239,8 +239,9 @@
 #'
 #' Rules for the file:
 #'
-#' * each element of `methods` is a [method_entry()] result with
-#'   `kind = "estimator"` and an `estimate` function;
+#' * each element of `methods` is a [method_entry()] result. An
+#'   estimator has `kind = "estimator"` and an `estimate` function; a
+#'   derived audit row has `kind = "derived"` (below);
 #' * an id starts with a letter and has only letters, digits and `_`
 #'   (the id is part of every column name of the method);
 #' * ids are unique, and no id is a built-in method id, a method
@@ -248,7 +249,7 @@
 #'   [method_id_map()];
 #' * every column is `<prefix><id>` or starts with `<prefix><id>_` for a
 #'   prefix of [METHOD_COLUMN_PREFIXES], and `elpd_<id>` and
-#'   `mcse_<id>` are both there;
+#'   `mcse_<id>` are both there (a derived row needs `elpd_<id>`);
 #' * `family` is `"user"` (the default of [method_entry()]) and
 #'   `dev_deps` is empty;
 #' * when `methods` has names, each name equals the id of its entry.
@@ -259,6 +260,17 @@
 #' `headline` is `FALSE` on every entry: the keyword `"headline"` selects
 #' built-in methods only, and a user method runs when the caller names
 #' its id.
+#'
+#' A derived audit row is a second estimate that one estimator writes in
+#' its own columns. The audit scores it as a row of its own, and no
+#' sweep runs it. Its rules are `kind = "derived"`, exactly one id in
+#' `components` (an estimator of the same list), no `estimate` and no
+#' `needs`, and columns that its component also declares, with at least
+#' `elpd_<id>`. The `flag` and `mcse_total` fields work as for an
+#' estimator; without a `flag` and without a `k_<id>` column, the audit
+#' takes the `k_<component>` column. A sweep that gets this list runs
+#' the estimators of it, so `methods = read_methods(path)` runs the
+#' estimator and the audit scores both rows.
 #'
 #' @param path Path of the methods file.
 #' @return A named list of [method_entry()] objects, keyed by id, with
@@ -418,14 +430,20 @@ read_methods <- function(path) {
                         "(method_id_map()); choose other ids"), where,
                  paste(old, collapse = ", ")), call. = FALSE)
 
+  ## The estimators of this list. A derived row names one of them in
+  ## `components`, so the whole set is checked in one call.
+  est_ids <- ids[vapply(methods, function(e) identical(e$kind, "estimator"),
+                        logical(1))]
   for (i in seq_along(methods)) {
     e <- methods[[i]]
     id <- ids[[i]]
-    if (!identical(e$kind, "estimator"))
+    derived <- identical(e$kind, "derived")
+    if (!derived && !identical(e$kind, "estimator"))
       stop(sprintf(paste0("%s: method %s has kind '%s'; a user method is an ",
-                          "estimator (a composite and a derived row are built ",
-                          "in)"), where, id, e$kind %||% "?"), call. = FALSE)
-    if (!is.function(e$estimate))
+                          "estimator or a derived audit row (a composite is ",
+                          "built in)"), where, id, e$kind %||% "?"),
+           call. = FALSE)
+    if (!derived && !is.function(e$estimate))
       stop(sprintf("%s: method %s needs an `estimate` function", where, id),
            call. = FALSE)
     if (!identical(e$family, "user"))
@@ -443,7 +461,29 @@ read_methods <- function(path) {
                           "with a prefix of METHOD_COLUMN_PREFIXES"),
                    where, id, paste(bad, collapse = ", "), id, id),
            call. = FALSE)
-    need <- sprintf(c("elpd_%s", "mcse_%s"), id)
+    ## A derived row is a second estimate that one estimator writes in
+    ## its own columns. The audit scores it; no sweep runs it.
+    if (derived) {
+      comp <- as.character(e$components %||% character(0))
+      if (length(comp) != 1L)
+        stop(sprintf(paste0("%s: derived row %s needs exactly one id in ",
+                            "`components`: the estimator that writes its ",
+                            "columns"), where, id), call. = FALSE)
+      if (!(comp %in% est_ids))
+        stop(sprintf(paste0("%s: derived row %s names the component %s, which ",
+                            "is not a user estimator of this list; give the ",
+                            "estimator and its derived row(s) together"),
+                     where, id, comp), call. = FALSE)
+      extra <- setdiff(e$columns, methods[[match(comp, ids)]]$columns)
+      if (length(extra))
+        stop(sprintf(paste0("%s: derived row %s has column(s) %s that method ",
+                            "%s does not write; the columns of a derived row ",
+                            "are columns of its component"),
+                     where, id, paste(extra, collapse = ", "), comp),
+             call. = FALSE)
+    }
+    need <- if (derived) sprintf("elpd_%s", id)
+            else sprintf(c("elpd_%s", "mcse_%s"), id)
     miss <- setdiff(need, e$columns)
     if (length(miss))
       stop(sprintf(paste0("%s: method %s has no column %s; the audit reads ",
@@ -463,7 +503,11 @@ read_methods <- function(path) {
       c(e$columns, sprintf("mm_%s_applied", e$id))
     else e$columns
   }), use.names = FALSE)
-  user_cols <- unlist(lapply(methods, function(e) e$columns), use.names = FALSE)
+  ## A derived row writes no column of its own: every column of it is a
+  ## column of its component (checked above), so it is not a clash.
+  user_cols <- unlist(lapply(Filter(function(e) !identical(e$kind, "derived"),
+                                    methods),
+                             function(e) e$columns), use.names = FALSE)
   taken <- unique(c(intersect(user_cols, builtin),
                     user_cols[duplicated(user_cols)]))
   if (length(taken))
@@ -514,7 +558,12 @@ read_methods <- function(path) {
     same <- Filter(function(y) identical(y$id, x$id) &&
                      .lb_same_method_entry(y, x), entries)
     if (!length(same)) entries[[length(entries) + 1L]] <- x
-    ids <- c(ids, x$id)
+    ## A derived audit row is registered and selects nothing: no sweep
+    ## runs it, and the audit scores it from the columns of its
+    ## component. So a whole `read_methods()` list selects its
+    ## estimators. A caller who names the id of a derived row as a
+    ## string still gets the refusal of `resolve_methods()`.
+    if (!identical(x$kind, "derived")) ids <- c(ids, x$id)
   }
   if (length(entries)) entries <- .lb_check_user_methods(entries, who)
   list(ids = unique(ids), entries = entries)

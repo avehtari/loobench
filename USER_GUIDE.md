@@ -1002,7 +1002,7 @@ The estimator:
 | `mcse_total` | no | one column of `columns` that holds the cell-total MCSE of the rep, as one scalar on every fold row of that rep.  The audit reads it instead of the per-fold RSS (section 14.5) |
 | `description` | no | one line, for the method table of `check_cell()` |
 
-`kind` is `"estimator"`: composites and derived audit rows are
+`kind` is `"estimator"` or `"derived"` (see below); a composite is
 built-in only.  `family` is `"user"`, the default of `method_entry()`.
 `dev_deps` stays empty: a user method calls installed packages only.
 `headline` is `FALSE` on every user method, so the keyword
@@ -1011,6 +1011,61 @@ method when `methods` names its id.
 
 Every column carries the id, and no column is a column of another
 method.  The audit reads `elpd_<id>` and `mcse_<id>` by name.
+
+A derived audit row is a second estimate that one estimator writes in
+its own columns.  The audit scores it as a row of its own, and no
+sweep runs it; the built-in example is `brute_mmraw`, which `brute_mm`
+writes.  An estimator that computes two estimates of the same fold
+declares the columns of both, and a second entry makes the second set
+a row:
+
+```r
+est_is_raw <- function(ad, spec, full, fold, config, rep_id, sampling,
+                       memo) {
+  ll <- fold_log_lik(ad, spec, full, fold, memo)
+  d <- psis_elpd_fold(ll, n_chains = fold_n_chains(sampling, full))
+  m <- max(-ll)
+  list(elpd_is_raw = -m - log(mean(exp(-ll - m))),
+       mcse_is_raw = as.numeric(d$mcse),
+       k_is_raw = as.numeric(d$k),
+       ## The smoothed estimate of the same fold.
+       elpd_is_raw_psis = as.numeric(d$elpd),
+       mcse_is_raw_psis = as.numeric(d$mcse))
+}
+
+methods <- list(
+  method_entry(
+    id = "is_raw",
+    estimate = est_is_raw,
+    columns = c("elpd_is_raw", "mcse_is_raw", "k_is_raw",
+                "elpd_is_raw_psis", "mcse_is_raw_psis"),
+    needs = "log_lik",
+    flag = "k_is_raw"),
+  method_entry(
+    id = "is_raw_psis",
+    kind = "derived",
+    components = "is_raw",
+    columns = c("elpd_is_raw_psis", "mcse_is_raw_psis"),
+    description = "Smoothed estimate of the is_raw folds (audit row)")
+)
+```
+
+Rules for a derived row:
+
+- `kind = "derived"`, one id in `components`, no `estimate` and no
+  `needs`.
+- Its columns are columns of its component, and `elpd_<id>` is one of
+  them.  The id therefore has the form `<component>_<suffix>`.
+- Give the estimator and its derived rows in one list: the check reads
+  the component from the same list.
+- `methods = my_methods` selects the estimators of the list, so the
+  sweep runs `is_raw` and the audit scores both rows.  The id of a
+  derived row as a string (`methods = "is_raw_psis"`) stops the call,
+  as `brute_mmraw` does.
+- `flag` and `mcse_total` work as in the table above.  Without a
+  `flag`, and without a `k_<id>` column in the per-rep files, the audit
+  takes the `k_<component>` column.
+- `check_cell()` gives a derived row no table row: it runs on no cell.
 
 ### 14.3 What the methods file can call
 
@@ -1140,8 +1195,9 @@ must name the id of each method that the sweep runs.  In
 
 The row of a user method has the columns of every other row
 (`AUDIT.md`): the arm, the reference, `tot_bias`, `tot_sd`,
-`tot_rmse`, `tot_mcse`, `pct_flagged`, `verdict` and `diag_OK`.  Three
-things differ from a built-in row:
+`tot_rmse`, `tot_mcse`, `pct_flagged`, `verdict` and `diag_OK`.  A
+derived row of a user method (section 14.2) is scored by the same
+rules.  Three things differ from a built-in row:
 
 - the cell-total MCSE is the root sum of squares (RSS) of the per-fold
   `mcse_<id>` values (`mcse_source` is `rss`), unless the entry names a
@@ -1201,10 +1257,13 @@ flag = function(df)         # your own rule on the per-fold frame
 ### 14.6 Resume, the sweep manifest and the cluster
 
 The sweep manifest of each arm records, per user method: the id, the
-columns, the `config`, the `needs`, the `cost`, the `mcse_total`
-column, the methods file and an md5 of the definition.  For an entry
-from a methods file, the md5 covers the `estimate` function and every
-other function and object that the file defines.  It leaves out `methods` and the helpers of
+`kind`, the component of a derived row, the columns, the `config`, the
+`needs`, the `cost`, the `mcse_total` column, the methods file and an
+md5 of the definition.  A derived row has no `estimate` function, so
+its md5 is `null` and the resume check leaves it out; the record of its
+component covers the values.  For an entry from a methods file, the md5
+covers the `estimate` function and every other function and object that
+the file defines.  It leaves out `methods` and the helpers of
 section 14.3.  A change of a helper body or of a constant of the file
 therefore changes the md5.  For an entry that you build in an R
 session, the md5 covers the `estimate` function alone.  loobench sorts
@@ -1250,7 +1309,9 @@ A queue row of `exec/run_queue.R` names built-in method ids only.  Run
 a user method with `run_sweep()` or
 `exec/run_sweep.R --methods-file`.
 
-The other limits are in the sections above: the method kind and the
-entry fields (section 14.2), the method selection of `run_sweep()`,
-`check_cell()` and `build_audit()` (section 14.4), and the audit row
-(section 14.5).
+A composite is built-in only: a user entry is an estimator or a
+derived audit row (section 14.2).
+
+The other limits are in the sections above: the entry fields
+(section 14.2), the method selection of `run_sweep()`, `check_cell()`
+and `build_audit()` (section 14.4), and the audit row (section 14.5).

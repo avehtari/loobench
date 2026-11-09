@@ -188,14 +188,16 @@
 }
 
 ## The `elpd_` column one method id owns. A composite owns the single
-## column its registry entry declares.
+## column its registry entry declares. A derived row owns `elpd_<id>`
+## when it declares that column, in any position of `columns`.
 #' @noRd
 .lb_elpd_col <- function(id) {
   entry <- .lb_find_method(id)
   if (is.null(entry))
     stop(sprintf("unknown method id: %s", paste(id, collapse = ", ")))
-  if (!identical(entry$kind, "estimator")) entry$columns[[1L]]
-  else sprintf("elpd_%s", id)
+  own <- sprintf("elpd_%s", id)
+  if (identical(entry$kind, "estimator") || own %in% entry$columns) return(own)
+  entry$columns[[1L]]
 }
 
 # ── The bridge trust rule ──────────────────────────────────────────────
@@ -777,8 +779,10 @@ compose_hybrids <- function(df, spec = NULL) {
 ##   a column name   `<column> > 0.7`, the rule of `simple()`; no
 ##                   `%flag` when the frame does not carry the column
 ##   a function (df) its result, `list(fired, keep, rule)`
-##   NULL            `k_<id> > 0.7` when the frame carries `k_<id>`,
-##                   else no `%flag` for the method
+##   NULL            `k_<id> > 0.7` when the frame carries `k_<id>`; for
+##                   a derived row without that column, the component's
+##                   `k_<component> > 0.7`; else no `%flag` for the
+##                   method
 ##
 ## `simple` and `none` are the helpers of `.lb_flag_fired()`, so a column
 ## rule reads the same threshold and writes the same rule text as a
@@ -796,7 +800,15 @@ compose_hybrids <- function(df, spec = NULL) {
   flag <- entry$flag
   if (is.null(flag)) {
     nm <- sprintf("k_%s", id)
-    return(if (nm %in% names(df)) simple(nm) else none)
+    if (nm %in% names(df)) return(simple(nm))
+    ## A derived row is a second estimate of its component, and it often
+    ## has no diagnostic of its own. It then takes the Pareto-k of the
+    ## component, as the built-in derived row does.
+    if (identical(entry$kind, "derived")) {
+      ck <- sprintf("k_%s", (entry$components %||% "")[[1L]])
+      if (ck %in% names(df)) return(simple(ck))
+    }
+    return(none)
   }
   if (!is.function(flag)) return(simple(as.character(flag)[[1L]]))
   reject <- function(why) {
@@ -1446,7 +1458,12 @@ verdict <- function(scores) {
   short <- function(x) substr(as.character(x), 1L, 8L)
   for (tag in names(arms)) {
     df <- arms[[tag]]
-    ids <- Filter(function(id) sprintf("elpd_%s", id) %in% names(df), names(um))
+    ## A derived row has no `estimate` function and no digest. Its
+    ## numbers come from its component, and the component is checked
+    ## here, so a derived id is left out.
+    ids <- Filter(function(id)
+      !identical(um[[id]]$kind, "derived") &&
+        sprintf("elpd_%s", id) %in% names(df), names(um))
     if (!length(ids)) next
     dir <- attr(df, "arm_dir") %||% NA_character_
     where <- if (is.na(dir)) "?" else basename(dir)
@@ -1476,10 +1493,18 @@ verdict <- function(scores) {
 #' @noRd
 .lb_audit_unknown_methods <- function(spec, arms) {
   if (!length(arms)) return(invisible(NULL))
-  known <- names(.lb_method_set())
+  set <- .lb_method_set()
+  known <- names(set)
+  ## Every column of a method of this call. An `elpd_` column of a
+  ## method that the call knows is not an unscored method: an estimator
+  ## can write the `elpd_` column of a derived row (`elpd_<id>_<suffix>`
+  ## of the derived id), and that row is scored when the caller gives
+  ## its entry.
+  known_cols <- unlist(lapply(set, function(e) e$columns), use.names = FALSE)
   cols <- unique(unlist(lapply(arms, function(df)
     grep("^elpd_", names(df), value = TRUE))))
-  ids <- setdiff(sub("^elpd_", "", cols %||% character(0)), known)
+  cols <- setdiff(cols %||% character(0), known_cols)
+  ids <- setdiff(sub("^elpd_", "", cols), known)
   for (id in sort(ids))
     lb_log(paste0("audit: %s: the per-rep files carry elpd_%s of a method that ",
                   "is neither built in nor given; the audit skips it. Give its ",

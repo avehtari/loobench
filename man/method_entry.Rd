@@ -31,8 +31,10 @@ the audit tables.}
 
 \item{family}{One of \link{METHOD_FAMILIES}.}
 
-\item{kind}{\code{"estimator"} (computed by a worker) or \code{"composite"}
-(composed from other methods' columns at assembly).}
+\item{kind}{\code{"estimator"} (computed by a worker), \code{"composite"}
+(composed from other methods' columns at assembly) or \code{"derived"}
+(a second estimate that the component estimator writes in its own
+columns; the audit scores it and no sweep runs it).}
 
 \item{estimate}{Estimator only: function
 \verb{(ad, spec, full, fold, config, rep_id, sampling, memo)} returning a
@@ -70,8 +72,8 @@ default. Forced to \code{"slow"} when \code{needs} contains \code{"fold_refit"}.
 \item{headline}{\code{FALSE} keeps an estimator out of the \code{"headline"}
 keyword. Such a method runs only when a sweep names its id.}
 
-\item{components}{Composite only: ids of the methods it is composed
-from.}
+\item{components}{Composite: ids of the methods it is composed from.
+Derived row: the one estimator that writes its columns.}
 
 \item{rule}{Composite only: function \code{(row)} returning the composite
 value for one assembled fold row.}

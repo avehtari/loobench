@@ -29,8 +29,9 @@ calls another package with \code{pkg::fun}.
 \details{
 Rules for the file:
 \itemize{
-\item each element of \code{methods} is a \code{\link[=method_entry]{method_entry()}} result with
-\code{kind = "estimator"} and an \code{estimate} function;
+\item each element of \code{methods} is a \code{\link[=method_entry]{method_entry()}} result. An
+estimator has \code{kind = "estimator"} and an \code{estimate} function; a
+derived audit row has \code{kind = "derived"} (below);
 \item an id starts with a letter and has only letters, digits and \verb{_}
 (the id is part of every column name of the method);
 \item ids are unique, and no id is a built-in method id, a method
@@ -38,7 +39,7 @@ selection keyword (\code{"headline"}, \code{"reference"}) or an old id of
 \code{\link[=method_id_map]{method_id_map()}};
 \item every column is \verb{<prefix><id>} or starts with \verb{<prefix><id>_} for a
 prefix of \link{METHOD_COLUMN_PREFIXES}, and \verb{elpd_<id>} and
-\verb{mcse_<id>} are both there;
+\verb{mcse_<id>} are both there (a derived row needs \verb{elpd_<id>});
 \item \code{family} is \code{"user"} (the default of \code{\link[=method_entry]{method_entry()}}) and
 \code{dev_deps} is empty;
 \item when \code{methods} has names, each name equals the id of its entry.
@@ -50,6 +51,17 @@ a named list of scalars whose names are exactly \code{columns}, in order.
 \code{headline} is \code{FALSE} on every entry: the keyword \code{"headline"} selects
 built-in methods only, and a user method runs when the caller names
 its id.
+
+A derived audit row is a second estimate that one estimator writes in
+its own columns. The audit scores it as a row of its own, and no
+sweep runs it. Its rules are \code{kind = "derived"}, exactly one id in
+\code{components} (an estimator of the same list), no \code{estimate} and no
+\code{needs}, and columns that its component also declares, with at least
+\verb{elpd_<id>}. The \code{flag} and \code{mcse_total} fields work as for an
+estimator; without a \code{flag} and without a \verb{k_<id>} column, the audit
+takes the \verb{k_<component>} column. A sweep that gets this list runs
+the estimators of it, so \code{methods = read_methods(path)} runs the
+estimator and the audit scores both rows.
 }
 \examples{
 f <- tempfile(fileext = ".R")

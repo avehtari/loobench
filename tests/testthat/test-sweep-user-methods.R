@@ -330,6 +330,108 @@ test_that("the manifest records mcse_total and does not compare it", {
                "estimate_md5")
 })
 
+test_that("a derived audit row registers, selects nothing and is recorded", {
+  f <- local_methods_file(IS_RAW_PSIS)
+  my <- read_methods(f)
+  a <- .lb_methods_arg(my)
+  ## The estimator is selected; the derived row is registered only.
+  expect_identical(a$ids, "is_raw")
+  expect_identical(names(a$entries), c("is_raw", "is_raw_psis"))
+
+  pl <- plan_sweep("sleep", methods = my, reps = 2, allow_reduced_reps = TRUE)
+  expect_identical(pl$args$methods, "is_raw")
+  expect_identical(as.data.frame(pl)$methods, "is_raw")
+  ## The id of a derived row as a string stops the call.
+  expect_error(plan_sweep("sleep", methods = c(list("is_raw_psis"), my),
+                          reps = 2, allow_reduced_reps = TRUE),
+               "derived audit row")
+  expect_null(.lb_find_method("is_raw_psis"))
+
+  root <- withr::local_tempdir()
+  capture.output(res <- run_sweep("sleep", methods = my, reps = 2,
+                                  allow_reduced_reps = TRUE, site = "local",
+                                  root = root, dry_run = TRUE))
+  m <- jsonlite::read_json(file.path(res$cells$dir, "_sweep_manifest.json"),
+                           simplifyVector = TRUE)
+  expect_identical(names(m$user_methods), c("is_raw", "is_raw_psis"))
+  expect_identical(m$selection$methods, "is_raw")
+  rec <- m$user_methods$is_raw_psis
+  expect_identical(rec$kind, "derived")
+  expect_identical(rec$components, "is_raw")
+  expect_identical(rec$columns, c("elpd_is_raw_psis", "mcse_is_raw_psis"))
+  ## A derived row has no estimator, so it has no digest.
+  expect_null(rec$estimate_md5)
+  expect_identical(m$user_methods$is_raw$kind, "estimator")
+  expect_identical(m$user_methods$is_raw$estimate_md5,
+                   .lb_method_md5(my$is_raw))
+  ## A cell that does not run the component records neither.
+  expect_null(lb_sweep_user_methods(my, "psis"))
+  expect_identical(names(lb_sweep_user_methods(my, "is_raw")),
+                   c("is_raw", "is_raw_psis"))
+})
+
+test_that("the task runtime ships a derived audit row and no daemon runs it", {
+  my <- read_methods(local_methods_file(IS_RAW_PSIS))
+  root <- withr::local_tempdir()
+  seen <- NULL
+  testthat::local_mocked_bindings(
+    build_tasks = function(..., runtime = list()) {
+      seen <<- runtime
+      .lb_empty_tasks()
+    })
+  capture.output(run_sweep("sleep", methods = my, reps = 2,
+                           allow_reduced_reps = TRUE, site = "local",
+                           root = root, dry_run = TRUE))
+  expect_identical(names(seen$methods), c("is_raw", "is_raw_psis"))
+  expect_identical(seen$methods$is_raw_psis$kind, "derived")
+
+  ## A daemon registers the whole set and runs the method ids of its
+  ## task, which are estimators.
+  old <- .lb_user_methods()
+  withr::defer(.lb_pop_methods(old))
+  testthat::local_mocked_bindings(
+    run_task = function(spec, methods, ...)
+      list(methods = methods, registered = sort(names(.lb_user_methods()))))
+  task <- list(cell = "sleep", methods = "is_raw", rep_id = 1L,
+               fold_set = 1L, out_dir = tempdir())
+  got <- run_task_on_daemon(task, pkg_dir = ".",
+                            runtime = list(S = 400L, methods = my))
+  expect_identical(got$methods, "is_raw")
+  expect_identical(got$registered, c("is_raw", "is_raw_psis"))
+})
+
+test_that("a resume compares the estimators and not the derived rows", {
+  my <- read_methods(local_methods_file(IS_RAW_PSIS))
+  d <- withr::local_tempdir()
+  writeLines("x", file.path(d, "sleep_rep001.rds"))
+  manifest <- function(um)
+    write_sweep_manifest(d, list(cells = "sleep", methods = "is_raw",
+                                 S = 400L, reps = 1L, root = d,
+                                 site = "local",
+                                 user_methods = lb_sweep_user_methods(um,
+                                                                      "is_raw")))
+  manifest(my)
+  ## The columns of the derived row are columns of its component, so
+  ## they are no clash and no unknown definition.
+  chk <- lb_user_method_conflict(d, "sleep", "is_raw", my)
+  expect_null(chk$error)
+  expect_null(chk$info)
+  ## The estimator alone resumes the same directory.
+  expect_null(lb_user_method_conflict(d, "sleep", "is_raw", my["is_raw"])$error)
+  ## A manifest written without the derived row: adding the row later
+  ## changes no stored value, so the resume continues.
+  manifest(my["is_raw"])
+  later <- lb_user_method_conflict(d, "sleep", "is_raw", my)
+  expect_null(later$error)
+  expect_null(later$info)
+  ## Another estimator under the same id still stops the resume.
+  other <- my
+  other$is_raw$estimate <- function(ad, spec, full, fold, config, rep_id,
+                                    sampling, memo) list()
+  expect_match(lb_user_method_conflict(d, "sleep", "is_raw", other)$error,
+               "another definition of method is_raw")
+})
+
 test_that("a resume with another definition of a user method stops", {
   my <- read_methods(local_methods_file(IS_RAW))
   manifest <- function(dir, recs) {

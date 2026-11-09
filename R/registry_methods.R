@@ -137,8 +137,10 @@ est_ref <- function(id) {
 #' @param id Method id as it appears in `inst/manifest/sweeps.csv` and in
 #'   the audit tables.
 #' @param family One of [METHOD_FAMILIES].
-#' @param kind `"estimator"` (computed by a worker) or `"composite"`
-#'   (composed from other methods' columns at assembly).
+#' @param kind `"estimator"` (computed by a worker), `"composite"`
+#'   (composed from other methods' columns at assembly) or `"derived"`
+#'   (a second estimate that the component estimator writes in its own
+#'   columns; the audit scores it and no sweep runs it).
 #' @param estimate Estimator only: function
 #'   `(ad, spec, full, fold, config, rep_id, sampling, memo)` returning a
 #'   named list of scalars whose names are exactly `columns`.
@@ -165,8 +167,8 @@ est_ref <- function(id) {
 #'   default. Forced to `"slow"` when `needs` contains `"fold_refit"`.
 #' @param headline `FALSE` keeps an estimator out of the `"headline"`
 #'   keyword. Such a method runs only when a sweep names its id.
-#' @param components Composite only: ids of the methods it is composed
-#'   from.
+#' @param components Composite: ids of the methods it is composed from.
+#'   Derived row: the one estimator that writes its columns.
 #' @param rule Composite only: function `(row)` returning the composite
 #'   value for one assembled fold row.
 #' @param description One-line human description.
@@ -851,7 +853,8 @@ METHOD_REGISTRY <- .method_registry(
 
 #' Method ids in the registry
 #'
-#' @param kind Optional filter: `"estimator"` or `"composite"`.
+#' @param kind Optional filter: `"estimator"`, `"composite"` or
+#'   `"derived"`.
 #' @return Character vector of method ids, in registry order.
 #' @export
 #' @examples
