@@ -1025,6 +1025,38 @@ the base R functions, `method_entry()` and these helpers:
 | `ij_total_mcse(log_lik, psis_loo, n_chains)` | the covariance-aware IJ cell-total MCSE of a fold matrix |
 | `memo_get(memo, key, compute)` | one value of the per-task cache; it computes the value on the first call |
 | `fold_obs(spec, data, fold)` | the observation indices of the fold |
+| `integrated_log_lik(ad, spec, full, fold, mode, memo)` | the integrated per-draw log-likelihood vector of the fold, from the cell's integrate-loo program |
+| `n_folds(spec, data)` | the fold count of the cell |
+
+`integrated_log_lik()` runs the cell's integrate-loo program as
+standalone generated quantities on the draws of the full fit, once per
+rep and mode through the `memo`.  A method that calls it declares
+`needs = "integrated_log_lik"` and `requires_program = "int"`, and
+takes the integration mode from its own `config$mode`, as the built-in
+`psis_int_<mode>` methods do.  loobench runs such a method only on a
+cell that ships the integrate-loo program and emits that mode;
+`check_cell()` names the missing program or mode in `reason`:
+
+```r
+est_int_user <- function(ad, spec, full, fold, config, rep_id, sampling,
+                         memo) {
+  ll <- integrated_log_lik(ad, spec, full, fold, mode = config$mode,
+                           memo = memo)
+  d <- psis_elpd_fold(ll, n_chains = fold_n_chains(sampling, full))
+  list(elpd_int_user = as.numeric(d$elpd),
+       mcse_int_user = as.numeric(d$mcse),
+       k_int_user = as.numeric(d$k))
+}
+```
+
+`n_folds()` takes the cell data.  Read the data through the `memo`
+under the key `"data"`, the key of the built-in estimators, so the
+methods of one fold load it once:
+
+```r
+data <- memo_get(memo, "data", function() ad$load_data(spec))
+nf <- n_folds(spec, data)
+```
 
 The file calls any other package with `pkg::fun`, as the example calls
 `posterior::ess_mean()`.  It cannot call the internal functions of

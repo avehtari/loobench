@@ -107,7 +107,7 @@ test_that("the estimator of a methods file runs on a synthetic bundle", {
 test_that("the methods file sees the shared names and no internal function", {
   shared <- c("method_entry", "fold_log_lik", "fold_n_chains",
               "psis_elpd_fold", "memo_get", "fold_obs", "ij_total_mcse",
-              "truncgpd_mcse")
+              "truncgpd_mcse", "integrated_log_lik", "n_folds")
   expect_identical(.LB_METHOD_FILE_SHARE, shared)
   probe <- c(
     sprintf("shared <- c(%s)", paste(sprintf('"%s"', shared), collapse = ", ")),
@@ -121,6 +121,59 @@ test_that("the methods file sees the shared names and no internal function", {
   f <- local_methods_file(c("x <- .lb_fold_log_lik()", IS_RAW))
   expect_error(read_methods(f), ".lb_fold_log_lik", fixed = TRUE)
   expect_error(read_methods(f), basename(f), fixed = TRUE)
+})
+
+test_that("an estimator of a methods file calls integrated_log_lik() and n_folds()", {
+  ## The GQ pass is the part that needs CmdStan, and its result is the
+  ## `integrated_log_lik_<mode>` entry of the memo. A pre-seeded memo
+  ## therefore runs the whole estimator without a compiler, as in
+  ## `test-est-integrated.R`.
+  code <- c(
+    'est_int_user <- function(ad, spec, full, fold, config, rep_id, sampling,',
+    '                         memo) {',
+    '  data <- memo_get(memo, "data", function() ad$load_data(spec))',
+    '  nf <- n_folds(spec, data)',
+    '  if (fold > nf) stop(sprintf("fold %d of %d folds", fold, nf))',
+    '  ll <- integrated_log_lik(ad, spec, full, fold, mode = config$mode,',
+    '                           memo = memo)',
+    '  d <- psis_elpd_fold(ll, n_chains = fold_n_chains(sampling, full))',
+    '  list(elpd_int_user = as.numeric(d$elpd),',
+    '       mcse_int_user = as.numeric(d$mcse),',
+    '       k_int_user = as.numeric(d$k))',
+    '}',
+    'methods <- list(method_entry("int_user", estimate = est_int_user,',
+    '  columns = c("elpd_int_user", "mcse_int_user", "k_int_user"),',
+    '  needs = "integrated_log_lik", requires_program = "int",',
+    '  config = list(mode = "an"), flag = "k_int_user",',
+    '  description = "PSIS on the integrated fold log-likelihood"))')
+  e <- read_methods(local_methods_file(code))$int_user
+  expect_identical(e$needs, "integrated_log_lik")
+  expect_identical(e$requires_program, "int")
+  expect_identical(e$config$mode, "an")
+
+  ## `sleep` is a brms LOO cell with an `int` program and one mode, so
+  ## the memo key is `integrated_log_lik_an`. The fixture data has 5
+  ## rows and the matrix has 6 columns, so fold 6 reaches the
+  ## `n_folds()` check of the estimator.
+  fx <- user_fixture()
+  set.seed(20261109L)
+  m <- matrix(stats::rnorm(nrow(fx$ll) * 6L, -2, 0.5), nrow(fx$ll), 6L)
+  memo <- memo_new()
+  assign("integrated_log_lik_an", m, envir = memo)
+  out <- e$estimate(fx$ad, resolve_model("sleep"), fx$bundle, 4L, e$config,
+                    1L, list(chains = 4L), memo)
+  expect_identical(names(out), e$columns)
+  ref <- psis_elpd_fold(m[, 4L], n_chains = 4L)
+  expect_equal(out$elpd_int_user, as.numeric(ref$elpd))
+  expect_equal(out$mcse_int_user, as.numeric(ref$mcse))
+  expect_equal(out$k_int_user, as.numeric(ref$k))
+  ## No GQ pass ran: the memo still holds the seeded matrix.
+  expect_identical(memo_get(memo, "integrated_log_lik_an", function() NULL), m)
+  ## `n_folds()` returned 5, the row count of the fixture data, although
+  ## the matrix has 6 columns.
+  expect_error(e$estimate(fx$ad, resolve_model("sleep"), fx$bundle, 6L,
+                          e$config, 1L, list(chains = 4L), memo),
+               "fold 6 of 5 folds", fixed = TRUE)
 })
 
 # ── One test per rule of a methods file ────────────────────────────────

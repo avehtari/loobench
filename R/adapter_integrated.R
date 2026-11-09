@@ -420,6 +420,14 @@ integration_resolve <- function(spec, mode = NULL,
 #' `psis_int_la` on a dual-variant cell run one GQ pass each. The folds
 #' of a rep after the first fold run no GQ pass.
 #'
+#' An estimator in a methods file ([read_methods()]) calls this function
+#' for the integrated vector of the fold. Its entry declares
+#' `needs = "integrated_log_lik"` and `requires_program = "int"`, and
+#' holds the integration mode in `config$mode`, as the built-in
+#' `psis_int_<mode>` entries do. [resolve_methods()] then runs the
+#' method only on a cell that ships the integrate-loo program and emits
+#' that mode. A cell with one mode also takes `mode = NULL`.
+#'
 #' @param ad Adapter, see [adapter_for()].
 #' @param spec Cell id or registry entry.
 #' @param bundle The full-fit bundle; `$fit` must still be available.
@@ -431,6 +439,15 @@ integration_resolve <- function(spec, mode = NULL,
 #'   blocks draw no random numbers, so it only has to exist.
 #' @return Numeric vector of length `S`.
 #' @export
+#' @examples
+#' \dontrun{
+#' ## Inside the `estimate` function of a method entry with
+#' ## `needs = "integrated_log_lik"`, `requires_program = "int"` and
+#' ## `config = list(mode = "an")`.
+#' ll <- integrated_log_lik(ad, spec, full, fold, mode = config$mode,
+#'                          memo = memo)
+#' psis_elpd_fold(ll, n_chains = fold_n_chains(sampling, full))
+#' }
 integrated_log_lik <- function(ad, spec, bundle, fold, mode = NULL,
                                memo = NULL, role = "int", seed = NULL) {
   spec <- resolve_model(spec)

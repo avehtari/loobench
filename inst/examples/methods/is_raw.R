@@ -12,10 +12,8 @@
 ## of the right tail of the ratios. The entry sets no `flag`, so the
 ## audit uses the rule `k_is_raw > 0.7`.
 ##
-## The file sees base R, `method_entry()` and the fold helpers
-## (`fold_log_lik()`, `fold_n_chains()`, `psis_elpd_fold()`,
-## `memo_get()`, `fold_obs()`, `ij_total_mcse()`, `truncgpd_mcse()`).
-## It calls other packages with `pkg::fun`.
+## The file sees base R, `method_entry()` and the estimator helpers that
+## `?read_methods` lists. It calls other packages with `pkg::fun`.
 
 est_is_raw <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
   ## Per-draw log-likelihood of the held-out part of the fold.

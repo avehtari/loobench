@@ -217,9 +217,15 @@
 ## `method_entry()` and the helper set that an estimator needs. The file
 ## calls another package with `pkg::fun`. It sees no internal function
 ## of loobench.
+##
+## Two helpers serve an estimator that does not work on the per-fold
+## log-likelihood of the cell's own program: `integrated_log_lik()` for
+## the integrated fold log-likelihood of the `int` program, and
+## `n_folds()` for the fold count of the cell.
 .LB_METHOD_FILE_SHARE <- c("method_entry", "fold_log_lik", "fold_n_chains",
                            "psis_elpd_fold", "memo_get", "fold_obs",
-                           "ij_total_mcse", "truncgpd_mcse")
+                           "ij_total_mcse", "truncgpd_mcse",
+                           "integrated_log_lik", "n_folds")
 
 #' Read a methods file
 #'
@@ -227,8 +233,9 @@
 #' results to `methods`. It runs in an environment that has the base R
 #' functions, [method_entry()] and the helpers an estimator needs
 #' ([fold_log_lik()], [fold_n_chains()], [psis_elpd_fold()],
-#' [memo_get()], [fold_obs()], [ij_total_mcse()], [truncgpd_mcse()]),
-#' and nothing else. The file calls another package with `pkg::fun`.
+#' [memo_get()], [fold_obs()], [ij_total_mcse()], [truncgpd_mcse()],
+#' [integrated_log_lik()], [n_folds()]), and nothing else. The file
+#' calls another package with `pkg::fun`.
 #'
 #' Rules for the file:
 #'

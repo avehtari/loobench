@@ -23,8 +23,18 @@ The observation count comes from the class-specific data shape:
 \code{brms} cells carry a data frame in \verb{$data}; \code{stan} cells are Stan data
 lists; by convention every cell's data builder initializes a
 \code{weights} vector, with \code{N} as the fallback.
+
+An estimator in a methods file (\code{\link[=read_methods]{read_methods()}}) calls this function
+for the fold count of the cell, for example to check a fold id. It
+reads the cell data through the memo, under the key \code{"data"}, so the
+methods of one fold load it once.
 }
 \examples{
 spec <- resolve_model("sleep")
 n_folds(spec, list(data = data.frame(y = 1:180)))
+\dontrun{
+## Inside the `estimate` function of a method entry.
+data <- memo_get(memo, "data", function() ad$load_data(spec))
+nf <- n_folds(spec, data)
+}
 }

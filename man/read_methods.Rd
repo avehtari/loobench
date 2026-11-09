@@ -22,8 +22,9 @@ A methods file is R code that assigns a list of \code{\link[=method_entry]{metho
 results to \code{methods}. It runs in an environment that has the base R
 functions, \code{\link[=method_entry]{method_entry()}} and the helpers an estimator needs
 (\code{\link[=fold_log_lik]{fold_log_lik()}}, \code{\link[=fold_n_chains]{fold_n_chains()}}, \code{\link[=psis_elpd_fold]{psis_elpd_fold()}},
-\code{\link[=memo_get]{memo_get()}}, \code{\link[=fold_obs]{fold_obs()}}, \code{\link[=ij_total_mcse]{ij_total_mcse()}}, \code{\link[=truncgpd_mcse]{truncgpd_mcse()}}),
-and nothing else. The file calls another package with \code{pkg::fun}.
+\code{\link[=memo_get]{memo_get()}}, \code{\link[=fold_obs]{fold_obs()}}, \code{\link[=ij_total_mcse]{ij_total_mcse()}}, \code{\link[=truncgpd_mcse]{truncgpd_mcse()}},
+\code{\link[=integrated_log_lik]{integrated_log_lik()}}, \code{\link[=n_folds]{n_folds()}}), and nothing else. The file
+calls another package with \code{pkg::fun}.
 }
 \details{
 Rules for the file:

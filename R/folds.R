@@ -19,6 +19,11 @@
 #' lists; by convention every cell's data builder initializes a
 #' `weights` vector, with `N` as the fallback.
 #'
+#' An estimator in a methods file ([read_methods()]) calls this function
+#' for the fold count of the cell, for example to check a fold id. It
+#' reads the cell data through the memo, under the key `"data"`, so the
+#' methods of one fold load it once.
+#'
 #' @param spec cell id or registry entry.
 #' @param data the cell's data, as loaded by the adapter: a list with
 #'   `$data` (`brms`) or a Stan data list (`stan`).
@@ -27,6 +32,11 @@
 #' @examples
 #' spec <- resolve_model("sleep")
 #' n_folds(spec, list(data = data.frame(y = 1:180)))
+#' \dontrun{
+#' ## Inside the `estimate` function of a method entry.
+#' data <- memo_get(memo, "data", function() ad$load_data(spec))
+#' nf <- n_folds(spec, data)
+#' }
 n_folds <- function(spec, data) {
   spec <- resolve_model(spec)
   if (identical(spec$class, "brms")) {
