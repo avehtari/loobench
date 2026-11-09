@@ -702,8 +702,8 @@ test_that("--manifest-row takes sig_figs from the row; the flag takes precedence
 ## ── 14. --sig-figs ────────────────────────────────────────────────────
 ##
 ## The CSV precision of a fit changes the draws that every estimator
-## reads. At the CmdStan default of 6, a draw round-trips through
-## `unconstrain_draws()` with ~1e-6 error. Every fold of a rep bridges
+## reads. At the CmdStan default of 8, a draw round-trips through
+## `unconstrain_draws()` with ~1e-8 error. Every fold of a rep bridges
 ## against the same full-data draws, so the folds share that error and
 ## it adds linearly to the per-rep cell total. The flag is
 ## absent by default: without it, the sampler settings do not change.

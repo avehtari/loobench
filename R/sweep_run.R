@@ -109,6 +109,21 @@
                         "settings; nothing was written or dispatched"),
                  length(conflicts)), call. = FALSE)
   }
+  ## A cell whose base program declares a `cholesky_factor_corr`
+  ## parameter runs with `sig_figs = 18` (`LB_SIG_FIGS_CHOLESKY`). An
+  ## explicit lower value wins; the methods that read the draws back
+  ## then stop in `unconstrain_draws()`, so the launch says so.
+  for (cl in plan$cells) {
+    if (!.lb_cell_has_cholesky_corr(resolve_model(cl$spec))) next
+    sf <- suppressWarnings(as.integer(lb_cell_sampler(args, cl)$sig_figs %||%
+                                        NA_integer_))
+    if (!is.na(sf) && sf < LB_SIG_FIGS_CHOLESKY)
+      lb_log(paste0("WARNING sig_figs: %s has a cholesky_factor_corr ",
+                    "parameter and runs with sig_figs = %d; %d digits are ",
+                    "needed to read the draws back, and unconstrain_draws() ",
+                    "stops below that"),
+             cl$id, sf, LB_SIG_FIGS_CHOLESKY)
+  }
   ## The same rule for the development checkouts that the cell's methods
   ## call (`dev_deps` in the method registry, `lb_dev_dep_conflict()`).
   dep_checks <- lapply(plan$cells, function(cl)

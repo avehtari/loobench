@@ -75,6 +75,145 @@ test_that("a daemon builds its sampler from the patch in the runtime", {
   expect_identical(s, sampling_for("sleep", 4000L))
 })
 
+# ── The CSV precision of a cholesky_factor_corr cell ──────────────────
+
+## A Stan program whose `parameters` block holds `body`.
+chol_stan_file <- function(body, env = parent.frame()) {
+  f <- withr::local_tempfile(fileext = ".stan", .local_envir = env)
+  writeLines(c("data { int<lower=0> N; }", "parameters {", body, "}",
+               "model { target += 0; }"), f)
+  f
+}
+
+test_that("a cholesky_factor_corr parameter is read from the Stan source", {
+  expect_true(.lb_stan_has_cholesky_corr(
+    chol_stan_file("  cholesky_factor_corr[3] L_1;")))
+  expect_true(.lb_stan_has_cholesky_corr(
+    chol_stan_file("  array[2] cholesky_factor_corr[3] L;")))
+  expect_false(.lb_stan_has_cholesky_corr(
+    chol_stan_file("  corr_matrix[3] Omega;\n  real mu;")))
+  ## A comment does not declare a parameter, and the scope is the
+  ## `parameters` block: that is what `unconstrain_draws()` reads.
+  expect_false(.lb_stan_has_cholesky_corr(
+    chol_stan_file("  real mu; // cholesky_factor_corr[2] L;")))
+  f <- withr::local_tempfile(fileext = ".stan")
+  writeLines(c("parameters { real mu; }",
+               "generated quantities { cholesky_factor_corr[2] L; }"), f)
+  expect_false(.lb_stan_has_cholesky_corr(f))
+  expect_false(.lb_stan_has_cholesky_corr(file.path(tempdir(), "no_such.stan")))
+  ## The generated brms program of a cell, read through the registry.
+  expect_true(.lb_stan_has_cholesky_corr(lb_path("stan", "sleep_brms_w.stan")))
+  expect_true(.lb_cell_has_cholesky_corr(resolve_model("sleep_group")))
+  expect_false(.lb_cell_has_cholesky_corr(resolve_model("roaches")))
+  ## A cell without a base program answers FALSE and does not stop.
+  spec <- resolve_model("sleep_group")
+  spec$stan <- NULL
+  expect_false(.lb_cell_has_cholesky_corr(spec))
+})
+
+test_that("a cholesky_factor_corr cell writes 18 significant digits", {
+  chol_cells <- c("sleep", "sleep_t", "sleep_group", "sleep_t_group",
+                  "gcse_n_group", "pupil_group", "pupil_sigma_group",
+                  "verbagg_group", "bangladesh_group")
+  for (id in chol_cells) {
+    expect_true(.lb_cell_has_cholesky_corr(resolve_model(id)), info = id)
+    expect_identical(sampling_for(id, 4000L)$sig_figs, LB_SIG_FIGS_CHOLESKY,
+                     info = id)
+  }
+  ## Every other cell keeps its own value: `student_r2d2` declares 18
+  ## in its registry entry, the rest declare none.
+  rest <- setdiff(registry_ids(), chol_cells)
+  sf <- vapply(rest, function(id)
+    as.integer(sampling_for(id, 4000L)$sig_figs %||% NA_integer_), integer(1))
+  expect_identical(names(sf)[!is.na(sf)], "student_r2d2")
+  ## An explicit value wins, from the sweep argument and from the flag.
+  expect_identical(
+    .lb_sampling_with_patch("sleep_group", 400L,
+                            .lb_sampler_patch(sig_figs = 10))$sig_figs, 10L)
+  expect_identical(lb_sampling_override("sleep_group", 400L, 12L)$sig_figs, 12L)
+  ## The manifest records the effective value.
+  a <- parse_sweep_args(c("--models", "sleep_group", "--methods", "psis",
+                          "--reps", "2", "--allow-reduced-reps",
+                          "--site", "local"))
+  p <- .lb_plan_sweep_args(a, fold_count = function(spec) 18L)
+  expect_identical(
+    lb_sweep_manifest_entry(a, p, p$cells$sleep_group, 1:2)$sampler$sig_figs,
+    18L)
+  root <- withr::local_tempdir()
+  capture.output(res <- run_sweep("sleep_group", methods = "psis", reps = 2,
+                                  allow_reduced_reps = TRUE, site = "local",
+                                  root = root, dry_run = TRUE))
+  m <- jsonlite::read_json(file.path(res$cells$dir, "_sweep_manifest.json"),
+                           simplifyVector = TRUE)
+  expect_identical(as.integer(m$sampler$sig_figs), 18L)
+})
+
+test_that("a directory of 8-digit output of such a cell stops a resume", {
+  a <- parse_sweep_args(c("--models", "sleep_group", "--methods", "psis",
+                          "--reps", "2", "--allow-reduced-reps",
+                          "--site", "local"))
+  p <- .lb_plan_sweep_args(a, fold_count = function(spec) 18L)
+  cl <- p$cells$sleep_group
+  a8 <- a
+  a8$sampler_patch <- .lb_sampler_patch(sig_figs = 8)
+  dir_of <- function(sampler = NULL) {
+    d <- withr::local_tempdir(.local_envir = parent.frame(2L))
+    saveRDS(data.frame(fold = 1L), file.path(d, "sleep_group_rep001.rds"))
+    entry <- list(cells = "sleep_group", methods = "psis", S = 4000L,
+                  reps = 2L, root = d, site = "local")
+    if (!is.null(sampler)) entry$sampler <- sampler
+    write_sweep_manifest(d, entry)
+    d
+  }
+  ## A recorded sampler without `sig_figs` is output of the CmdStan
+  ## default, and so is a manifest without a sampler record.
+  old <- sampling_for("sleep_group", 4000L)
+  old$sig_figs <- NULL
+  for (d in list(dir_of(old), dir_of())) {
+    m <- lb_sampler_conflict(d, "sleep_group", 4000L, lb_cell_sampler(a, cl))
+    expect_match(m, "sig_figs 8 -> 18", fixed = TRUE)
+    expect_match(m, "another tag", fixed = TRUE)
+    expect_match(m, "the settings of the directory (sig_figs = 8)", fixed = TRUE)
+    ## The value of the directory continues it.
+    expect_null(lb_sampler_conflict(d, "sleep_group", 4000L,
+                                    lb_cell_sampler(a8, cl)))
+  }
+  ## A directory that this version wrote resumes.
+  d_new <- dir_of(lb_cell_sampler(a, cl))
+  expect_null(lb_sampler_conflict(d_new, "sleep_group", 4000L,
+                                  lb_cell_sampler(a, cl)))
+  ## A cell without the parameter is not affected.
+  ar <- parse_sweep_args(c("--models", "roaches", "--methods", "psis",
+                           "--reps", "2", "--allow-reduced-reps",
+                           "--site", "local"))
+  pr <- .lb_plan_sweep_args(ar, fold_count = function(spec) 262L)
+  dr <- withr::local_tempdir()
+  saveRDS(data.frame(fold = 1L), file.path(dr, "roaches_rep001.rds"))
+  write_sweep_manifest(dr, list(cells = "roaches", methods = "psis",
+                                S = 4000L, reps = 2L, root = dr,
+                                site = "local"))
+  expect_null(lb_sampler_conflict(dr, "roaches", 4000L,
+                                  lb_cell_sampler(ar, pr$cells$roaches)))
+})
+
+test_that("a launch below 18 digits on such a cell logs a warning", {
+  root <- withr::local_tempdir()
+  sweep <- function(cell, ...)
+    capture.output(run_sweep(cell, methods = "psis", reps = 2,
+                             allow_reduced_reps = TRUE, site = "local",
+                             root = root, dry_run = TRUE, ...))
+  said <- grep("WARNING sig_figs", sweep("sleep_group", sig_figs = 8),
+               value = TRUE)
+  expect_length(said, 1L)
+  expect_match(said, "sleep_group has a cholesky_factor_corr", fixed = TRUE)
+  expect_match(said, "sig_figs = 8", fixed = TRUE)
+  expect_match(said, "18 digits are needed", fixed = TRUE)
+  ## No line at the default of the cell, and none for a cell without
+  ## the parameter.
+  expect_length(grep("WARNING sig_figs", sweep("sleep_group")), 0L)
+  expect_length(grep("WARNING sig_figs", sweep("roaches", sig_figs = 8)), 0L)
+})
+
 test_that("the manifest records the sampler, and a resume with another one stops", {
   a <- parse_sweep_args(c("--models", "sleep", "--methods", "psis", "--reps", "2",
                           "--allow-reduced-reps", "--site", "local"))
@@ -90,8 +229,15 @@ test_that("the manifest records the sampler, and a resume with another one stops
   ## No output yet: any sampler may start there.
   expect_null(lb_sampler_conflict(d, "sleep", 4000L, lb_cell_sampler(a2, cl)))
   saveRDS(data.frame(fold = 1L), file.path(d, "sleep_rep001.rds"))
-  ## A manifest without a sampler record counts as the cell's default.
-  expect_null(lb_sampler_conflict(d, "sleep", 4000L, lb_cell_sampler(a, cl)))
+  ## A manifest without a sampler record counts as the cell's default,
+  ## except for the precision: the record is the only statement of it,
+  ## and `sleep` raises it to 18 (`LB_SIG_FIGS_CHOLESKY`), so that
+  ## resume stops on `sig_figs` alone.
+  expect_match(lb_sampler_conflict(d, "sleep", 4000L, lb_cell_sampler(a, cl)),
+               "sig_figs 8 -> 18", fixed = TRUE)
+  a_sf <- a
+  a_sf$sampler_patch <- .lb_sampler_patch(sig_figs = 8)
+  expect_null(lb_sampler_conflict(d, "sleep", 4000L, lb_cell_sampler(a_sf, cl)))
   m <- lb_sampler_conflict(d, "sleep", 4000L, lb_cell_sampler(a2, cl))
   expect_match(m, "iter_warmup 1000 -> 300", fixed = TRUE)
   expect_match(m, "another tag", fixed = TRUE)

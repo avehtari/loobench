@@ -331,7 +331,7 @@ MODEL_REGISTRY <- list(
     programs = list(mixis = "stan/student_r2d2_brms_wm.stan"),
     resources = RESOURCES_DEFAULT,
     ## `simplex[Kscales] R2D2_phi` sums to 1 only to ~1e-8 at CmdStan's
-    ## default 6 significant digits, which fails Stan's constraint
+    ## default 8 significant digits, which fails Stan's constraint
     ## tolerance and gives NA in every method that unconstrains draws.
     adapter_opts = list(mixis_mode = "separate_stan", sig_figs = 18L),
     reference = ref_entry("cvbridge_mm"),
@@ -722,6 +722,57 @@ basename_for_cell <- function(spec) {
   spec$id
 }
 
+## ── CSV precision of a cell ───────────────────────────────────────────
+
+## The significant digits that CmdStan writes without `sig_figs`. A
+## sampler record without the field therefore means this value
+## (`lb_sampler_conflict()` compares it that way).
+LB_CMDSTAN_SIG_FIGS <- 8L
+
+## The significant digits that a `cholesky_factor_corr` parameter needs
+## in the fit CSV.
+##
+## Stan checks every row of a `cholesky_factor_corr` for unit length
+## (tolerance 1e-8) when it reads draws back
+## (`cholesky_corr_free`, Stan Math 5.4 / CmdStan 2.40). At 8
+## significant digits, the CmdStan default, part of the draws of such a
+## cell fail that check, and `fit$unconstrain_draws()` and a standalone
+## generated-quantities run stop with "cholesky_corr_free: x is not a
+## valid unit vector". Every bridge, moment-matching and integrated
+## method reads draws back, so the cell needs the full precision of a
+## double: 18 digits.
+LB_SIG_FIGS_CHOLESKY <- 18L
+
+## Does a Stan program declare a `cholesky_factor_corr` parameter? Read
+## from the source, so no compiler is needed. The `parameters` block is
+## the scope that `unconstrain_draws()` reads. The answer is cached per
+## file: `sampling_for()` runs once per task.
+.lb_chol_corr_cache <- new.env(parent = emptyenv())
+
+#' @noRd
+.lb_stan_has_cholesky_corr <- function(path) {
+  if (!length(path) || is.na(path[[1L]]) || !file.exists(path)) return(FALSE)
+  key <- normalizePath(path, mustWork = FALSE)
+  hit <- get0(key, envir = .lb_chol_corr_cache, inherits = FALSE)
+  if (!is.null(hit)) return(hit)
+  par <- .lb_stan_block(.lb_stan_lines(path), "parameters")
+  out <- any(grepl("(^|[^A-Za-z0-9_.])cholesky_factor_corr([^A-Za-z0-9_]|$)",
+                   par))
+  assign(key, out, envir = .lb_chol_corr_cache)
+  out
+}
+
+## The same question for a cell: its base program (`spec$stan`). FALSE
+## when the cell declares no base program and when the file is not
+## readable.
+#' @noRd
+.lb_cell_has_cholesky_corr <- function(spec) {
+  rel <- spec$stan %||% NULL
+  if (is.null(rel) || !length(rel) || !nzchar(rel[[1L]])) return(FALSE)
+  path <- tryCatch(.lb_cell_path(spec, rel), error = function(e) NA_character_)
+  .lb_stan_has_cholesky_corr(path)
+}
+
 #' Sampler settings for a cell
 #'
 #' [SAMPLING_DEFAULTS] with the cell's `sampling` overrides applied, and
@@ -753,11 +804,17 @@ sampling_for <- function(spec, S = NULL) {
   ## parameter, so a cell may declare it in `sampling` or in
   ## `adapter_opts`. It must reach `fit_one_target()` either way.
   ## The R2D2 prior of student_r2d2 has a simplex. At the CmdStan default
-  ## of 6 significant figures its components sum to 1 only within 1e-8.
+  ## of 8 significant figures its components sum to 1 only within 1e-8.
   ## `unconstrain_variables()` then throws ("Simplex variable is not a
   ## valid simplex") in every bridge and moment-matching call, and every
   ## task of the cell fails.
-  sf <- spec$sampling$sig_figs %||% spec$adapter_opts$sig_figs %||% NULL
+  ##
+  ## A cell whose base program declares a `cholesky_factor_corr`
+  ## parameter needs the same precision, for the same reason
+  ## ([LB_SIG_FIGS_CHOLESKY]). The cell's own value comes first, so a
+  ## registry entry and a launch can set another one.
+  sf <- spec$sampling$sig_figs %||% spec$adapter_opts$sig_figs %||%
+    (if (.lb_cell_has_cholesky_corr(spec)) LB_SIG_FIGS_CHOLESKY else NULL)
   if (!is.null(sf)) {
     out$sig_figs <- as.integer(sf)
     keep <- c(keep, "sig_figs")

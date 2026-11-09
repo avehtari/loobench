@@ -221,8 +221,11 @@ test_that("the headline keyword triggers the tail-rule guard", {
   dir.create(d, recursive = TRUE)
   saveRDS(data.frame(rep_id = 1L, fold = 1L, elpd_psis_mm = -1),
           file.path(d, "sleep_rep001.rds"))
+  ## The sampler record of the launch, so the tail-rule check is the
+  ## first one that fires (`sleep` runs at 18 significant digits).
   write_sweep_manifest(d, list(cells = "sleep", methods = "psis_mm", S = 400L,
                                reps = 1L, root = root, site = "local",
+                               sampler = sampling_for("sleep", 400L),
                                method_settings =
                                  list(psis_mm = list(tail_reff = "ess"))))
   expect_true("psis_mm" %in% resolve_methods("headline", resolve_model("sleep")))
@@ -337,7 +340,10 @@ test_that("run_sweep stops on a resume with another tail rule", {
   saveRDS(data.frame(rep_id = 1L, fold = 1L, elpd_psis_mm = -1),
           file.path(d, "sleep_rep001.rds"))
   write_sweep_manifest(d, list(cells = "sleep", methods = "psis_mm", S = 400L,
-                               reps = 1L, root = root, site = "local"))
+                               reps = 1L, root = root, site = "local",
+                               ## The sampler of the launch, so the
+                               ## tail-rule check fires first.
+                               sampler = sampling_for("sleep", 400L)))
   ## `smoke = TRUE` runs at S = 400, the S of the directory above.
   sweep_args <- function(...)
     list(methods = "psis_mm", smoke = TRUE, tag = "mm", root = root,

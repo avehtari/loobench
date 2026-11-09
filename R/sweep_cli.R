@@ -327,7 +327,7 @@ parse_sweep_args <- function(argv,
               else row_sig
   if (!is.na(sig_figs) && (sig_figs < 1L || sig_figs > 18L))
     stop(sprintf(paste0("run_sweep.R: --sig-figs %d outside the CmdStan range ",
-                        "1:18 (the CmdStan default is 6)"), sig_figs))
+                        "1:18 (the CmdStan default is 8)"), sig_figs))
 
   if (given("--site") && given("--site-file"))
     stop("run_sweep.R: give --site or --site-file, not both")

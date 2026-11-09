@@ -116,8 +116,25 @@ lb_sampler_conflict <- function(dir, cell, S, sampler) {
   rec <- old$sampler
   if (is.null(rec)) {
     rec <- sampling_for(cell, S)
+    ## The precision of the cell can differ from the precision of the
+    ## output in the directory, and a manifest without a sampler record
+    ## does not say which one it used. Only a recorded `--sig-figs`
+    ## value does, so the default of the cell is not read in here: a
+    ## launch that would raise the precision stops.
+    rec$sig_figs <- NULL
     if (!is.null(old$sig_figs)) rec$sig_figs <- old$sig_figs
   }
+  ## A record without `sig_figs` belongs to output of the CmdStan
+  ## default, so both sides read an absent value as that default. A
+  ## launch may then continue such a directory with
+  ## `sig_figs = LB_CMDSTAN_SIG_FIGS`.
+  with_default <- function(x) {
+    x$sig_figs <- suppressWarnings(as.integer(x$sig_figs %||%
+                                                LB_CMDSTAN_SIG_FIGS))
+    x
+  }
+  rec <- with_default(rec)
+  sampler <- with_default(sampler)
   keys <- c("chains", "iter_warmup", "iter_sampling", "adapt_delta",
             "max_treedepth", "sig_figs")
   fmt <- function(v) if (is.null(v) || !length(v)) "-" else paste(format(unlist(v)), collapse = ",")
@@ -128,12 +145,20 @@ lb_sampler_conflict <- function(dir, cell, S, sampler) {
   diff <- Filter(function(k) !identical(fmt(val(rec, ex_old, k)), fmt(val(sampler, ex_new, k))),
                  all_k)
   if (!length(diff)) return(NULL)
+  was <- vapply(diff, function(k) fmt(val(rec, ex_old, k)), character(1))
+  now <- vapply(diff, function(k) fmt(val(sampler, ex_new, k)), character(1))
+  ## The second way out names the settings of the directory. A setting
+  ## that the record does not hold has no value to name, so it stays
+  ## out of that list.
+  have <- was != "-"
+  fix <- if (any(have))
+           sprintf(", or the settings of the directory (%s)",
+                   paste(sprintf("%s = %s", diff[have], was[have]),
+                         collapse = ", "))
+         else ""
   sprintf(paste0("%s: %s already holds output made with other sampler settings ",
                  "(%s). A resume would mix two samplers in one directory; use ",
-                 "another tag."),
+                 "another tag%s."),
           cell, dir,
-          paste(sprintf("%s %s -> %s", diff,
-                        vapply(diff, function(k) fmt(val(rec, ex_old, k)), character(1)),
-                        vapply(diff, function(k) fmt(val(sampler, ex_new, k)), character(1))),
-                collapse = "; "))
+          paste(sprintf("%s %s -> %s", diff, was, now), collapse = "; "), fix)
 }

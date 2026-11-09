@@ -592,8 +592,11 @@ test_that("run_sweep stops on a resume with another user method definition", {
   d <- resume_dir_for(resolve_model("sleep"), 400L, "um", root = root)
   dir.create(d, recursive = TRUE)
   writeLines("x", file.path(d, "sleep_rep001.rds"))
+  ## The sampler record of the launch, so the user-method check is the
+  ## first one that fires (`sleep` runs at 18 significant digits).
   write_sweep_manifest(d, list(cells = "sleep", methods = "is_raw", S = 400L,
                                reps = 1L, root = root, site = "local",
+                               sampler = sampling_for("sleep", 400L),
                                user_methods = lb_sweep_user_methods(my, "is_raw")))
   other <- my
   other$is_raw$estimate <- function(ad, spec, full, fold, config, rep_id,

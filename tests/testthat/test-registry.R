@@ -268,17 +268,22 @@ test_that("every cell declares a complete resources block", {
 })
 
 test_that("sig_figs reaches the sampler for the cells that need it", {
-  ## student_r2d2's R2D2 prior has a simplex. At the CmdStan default of 6
+  ## student_r2d2's R2D2 prior has a simplex. At the CmdStan default of 8
   ## significant figures, its components sum to 1 only within 1e-8. Then
   ## `unconstrain_variables()` throws, and every task of its reference
   ## row fails. `fit_one_target()` reads `sig_figs`
   ## from the sampling list, so `sampling_for()` must carry it.
   sp <- sampling_for("student_r2d2", S = 16000L)
   expect_identical(sp$sig_figs, 18L)
-  ## Other cells keep the five documented keys and no sig_figs.
-  expect_null(sampling_for("sleep", S = 4000L)$sig_figs)
+  ## A cell with a `cholesky_factor_corr` parameter gets the same value
+  ## from its base program (`test-sweep-sampler.R`).
+  expect_identical(sampling_for("sleep", S = 4000L)$sig_figs,
+                   LB_SIG_FIGS_CHOLESKY)
+  ## Every other cell keeps the five documented keys and no sig_figs.
   expect_null(sampling_for("Mh_data-Mh_model", S = 4000L)$sig_figs)
-  ## A cell may declare it in `sampling` as well as in `adapter_opts`.
+  expect_null(sampling_for("roaches", S = 4000L)$sig_figs)
+  ## A cell may declare it in `sampling` as well as in `adapter_opts`,
+  ## and its own value comes first.
   s2 <- resolve_model("sleep")
   s2$sampling <- list(sig_figs = 12L)
   expect_identical(sampling_for(s2)$sig_figs, 12L)

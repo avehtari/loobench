@@ -56,6 +56,7 @@
 
 ## The lines of one top-level block, by brace counting. `transformed
 ## data` does not match `^\\s*data\\s*\\{`, so the anchor is enough.
+## A block that opens and closes on one line ends on that line.
 #' @noRd
 .lb_stan_block <- function(lines, block) {
   start <- grep(sprintf("^\\s*%s\\s*\\{", block), lines)
@@ -65,7 +66,7 @@
   for (i in seq(start, length(lines))) {
     l <- lines[i]
     depth <- depth + nchar(gsub("[^{]", "", l)) - nchar(gsub("[^}]", "", l))
-    if (depth <= 0L && i > start) return(lines[start:i])
+    if (depth <= 0L) return(lines[start:i])
   }
   lines[start:length(lines)]
 }

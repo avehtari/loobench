@@ -82,7 +82,11 @@ test_that("a dry run stops before it writes when the iwmm commit differs", {
   out_dir <- resume_dir_for(resolve_model("sleep"), 400, "", root = root)
   dir.create(out_dir, recursive = TRUE)
   saveRDS(data.frame(fold = 1L), file.path(out_dir, "sleep_rep001.rds"))
-  jsonlite::write_json(list(cells = "sleep", dev_deps = list(iwmm = "0000deadbeef")),
+  ## The sampler record of the launch, so the dev-dep check is the
+  ## first one that fires (`sleep` runs at 18 significant digits, and a
+  ## manifest without the record reads as the CmdStan default).
+  jsonlite::write_json(list(cells = "sleep", dev_deps = list(iwmm = "0000deadbeef"),
+                            sampler = sampling_for("sleep", 400L)),
                        file.path(out_dir, "_sweep_manifest.json"), auto_unbox = TRUE)
   before <- readLines(file.path(out_dir, "_sweep_manifest.json"))
 
