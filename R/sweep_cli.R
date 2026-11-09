@@ -662,6 +662,11 @@ lb_sweep_manifest_entry <- function(args, plan, cl, rep_ids) {
        ## resume into this directory must use the same
        ## (`lb_sampler_conflict()`).
        sampler = lb_cell_sampler(args, cl),
+       ## The method settings of this cell that change the reported
+       ## values: the moment-matching tail rule. A resume with another
+       ## value stops (`lb_mm_tail_conflict()`). NULL when no method of
+       ## the cell has such a setting.
+       method_settings = lb_sweep_method_settings(cl$methods, args$config),
        ## A user cell: its model_entry() and, when it came from a cells
        ## file, the file and its md5, so that the definition of a
        ## finished sweep can be read back. NULL for a built-in cell.
@@ -693,6 +698,85 @@ lb_sweep_user_cell <- function(user_cells, id) {
   f <- attr(user_cells, "file")
   list(entry = e, file = f %||% NULL,
        md5 = if (!is.null(f) && file.exists(f)) unname(tools::md5sum(f)) else NULL)
+}
+
+## ── Method settings in the sweep manifest ─────────────────────────────
+##
+## A method setting that changes the reported values must be recorded,
+## so that a resume can compare it. The moment-matching methods have
+## one: `tail_reff`, the PSIS tail length inside MM (`LB_MM_DEFAULTS`,
+## METHODS.md §4). Every such method declares the key in its registry
+## `config`, so the list below is derived and not written by hand.
+
+## The ids among `methods` whose registry config declares `tail_reff`.
+#' @noRd
+.lb_tail_reff_ids <- function(methods)
+  Filter(function(id)
+    "tail_reff" %in% names((.lb_find_method(id) %||% list())$config %||% list()),
+    unique(as.character(methods %||% character(0))))
+
+## The tail rule that one method runs with in this launch: its registry
+## config with the `--config` patch of the launch on top.
+#' @noRd
+.lb_method_tail_reff <- function(id, config = NULL) {
+  cfg <- utils::modifyList((.lb_find_method(id) %||% list())$config %||% list(),
+                           (config %||% list())[[id]] %||% list())
+  as.character(cfg$tail_reff %||% LB_MM_DEFAULTS$tail_reff)
+}
+
+## The manifest record of the method settings of one cell, keyed by
+## method id, or NULL when no method of the cell has one. `methods` are
+## the resolved method ids of the cell, `config` the `--config` list of
+## the launch (`lb_parse_config()`).
+lb_sweep_method_settings <- function(methods, config = NULL) {
+  ids <- .lb_tail_reff_ids(methods)
+  if (!length(ids)) return(NULL)
+  recs <- lapply(ids, function(id)
+    list(tail_reff = .lb_method_tail_reff(id, config)))
+  stats::setNames(recs, ids)
+}
+
+## Compare the moment-matching tail rule of a launch with the manifest
+## of a sweep directory that already holds output of such a method.
+## Returns `list(error)`, NULL or one message.
+##
+## The rule changes the reported elpd, MCSE and Pareto-k of every fold
+## where MM runs, so one directory holds the output of one rule. A
+## manifest that records no rule for a method belongs to output of the
+## `"ess"` rule, and the comparison reads a missing record as `"ess"`.
+## A directory without the `elpd_` column of the method does not stop
+## the launch.
+lb_mm_tail_conflict <- function(dir, cell, methods, config = NULL) {
+  none <- list(error = NULL)
+  ids <- .lb_tail_reff_ids(methods)
+  if (!length(ids) || !dir.exists(dir)) return(none)
+  if (!length(list.files(dir, pattern = "_rep[0-9]+(\\.rds|_folds)$"))) return(none)
+  have <- .lb_arm_columns(dir)
+  ids <- Filter(function(id) sprintf("elpd_%s", id) %in% have, ids)
+  if (!length(ids)) return(none)
+  mf <- file.path(dir, "_sweep_manifest.json")
+  old <- if (file.exists(mf))
+           tryCatch(jsonlite::read_json(mf, simplifyVector = TRUE),
+                    error = function(e) NULL)
+  rec <- old$method_settings %||% list()
+  was <- function(id) {
+    v <- rec[[id]]$tail_reff
+    if (is.null(v) || !length(v) || is.na(v[[1L]])) "ess" else as.character(v[[1L]])
+  }
+  differ <- Filter(function(id) !identical(was(id), .lb_method_tail_reff(id, config)),
+                   ids)
+  if (!length(differ)) return(none)
+  shown <- paste(vapply(differ, function(id)
+    sprintf("%s (%s in the directory, %s in this launch)", id, was(id),
+            .lb_method_tail_reff(id, config)), character(1)), collapse = "; ")
+  fix <- paste(sprintf("%s.tail_reff=%s", differ,
+                       vapply(differ, was, character(1))), collapse = ",")
+  none$error <- sprintf(
+    paste0("%s: %s already holds output of another moment-matching tail rule: ",
+           "%s. Use another tag, or give config \"%s\" ",
+           "(--config %s) to keep the rule of the directory."),
+    cell, dir, shown, fix, fix)
+  none
 }
 
 ## ── User methods in the sweep manifest ────────────────────────────────

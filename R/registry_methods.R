@@ -476,7 +476,12 @@ METHOD_REGISTRY <- .method_registry(
                 "mm_psis_mm_applied"),
     needs = "log_lik",
     ## MM fires on folds with k_psis > k_threshold (loo::loo_moment_match).
-    config = list(k_threshold = 0.7),
+    ## `tail_reff` is the PSIS tail length inside MM: "one" (r_eff = 1,
+    ## the convention of every other PSIS value of the package) or "ess"
+    ## (the ESS-based r_eff of the fold, loo's own rule). It changes the
+    ## reported values, so the sweep manifest records it
+    ## (`lb_sweep_method_settings()`).
+    config = list(k_threshold = 0.7, tail_reff = "one"),
     cost = "fast",
     description = "PSIS with moment matching of the fold proposal"),
 
@@ -576,8 +581,8 @@ METHOD_REGISTRY <- .method_registry(
   ## of `psis_mm` plus `n_lp_inf_<id>`, the count of draws mapped to
   ## `-Inf`. There is no post-MM check variant. MM needs the full-fit
   ## object (unconstrained draws, `log_prob()`, `constrain_variables()`).
-  ## The MM config is that of `psis_mm` (k_threshold) plus loo's
-  ## defaults (max_iters, split, cov). `cost = "slow"`: MM on one fired
+  ## The MM config is that of `psis_mm` (k_threshold, tail_reff) plus
+  ## loo's defaults (max_iters, split, cov). `cost = "slow"`: MM on one fired
   ## fold can take hours, so the master splits a rep into fold batches
   ## and one task stays inside the SBATCH walltime.
   method_entry(
@@ -591,7 +596,7 @@ METHOD_REGISTRY <- .method_registry(
     requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "an", k_threshold = 0.7, max_iters = 30L,
-                  split = TRUE, cov = TRUE),
+                  split = TRUE, cov = TRUE, tail_reff = "one"),
     cost = "slow",
     description = "Integrated PSIS plus moment matching, analytic"),
 
@@ -606,7 +611,7 @@ METHOD_REGISTRY <- .method_registry(
     requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "qu", k_threshold = 0.7, max_iters = 30L,
-                  split = TRUE, cov = TRUE),
+                  split = TRUE, cov = TRUE, tail_reff = "one"),
     cost = "slow",
     description = "Integrated PSIS plus moment matching, quadrature"),
 
@@ -621,7 +626,7 @@ METHOD_REGISTRY <- .method_registry(
     requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "la", k_threshold = 0.7, max_iters = 30L,
-                  split = TRUE, cov = TRUE),
+                  split = TRUE, cov = TRUE, tail_reff = "one"),
     cost = "slow",
     description = "Integrated PSIS plus moment matching, Laplace"),
 

@@ -621,8 +621,19 @@ The output is in the sweep directory of each cell:
 ```
 
 `_sweep_manifest.json` records the arguments, the sampler settings,
-the package versions and the commit of each development checkout.
-`GLOSSARY.md` §3 lists the columns of a per-rep file.
+the method settings that change the values, the package versions and
+the commit of each development checkout.  `GLOSSARY.md` §3 lists the
+columns of a per-rep file.
+
+One method setting is recorded per method in `method_settings`: the
+moment-matching tail rule `tail_reff` of `psis_mm` and
+`psis_mm_int_<m>` (`METHODS.md` §4).  The rule changes the values of
+every fold where MM runs, so a launch into a directory that holds the
+output of another rule stops before it writes anything.  The message
+names the method and both values.  Use another `tag`, or run with
+`config = "psis_mm.tail_reff=ess"` (`--config psis_mm.tail_reff=ess`)
+to keep the rule of the directory.  A directory whose manifest records
+no rule holds output of the `ess` rule.
 
 The results are reproducible.  Every random step has a fixed seed: the
 seed of each MCMC fit is a function of the cell id, the rep id and the
@@ -894,6 +905,7 @@ Rscript exec/build_audit.R --cells-file /path/to/myproject/cells.R --cells cars_
 | `machine looks like a cluster login node` | Give `site` (section 10). |
 | `already holds output made with other sampler settings` | Use another `tag`, or the sampler settings of the existing output. |
 | `would resume with another commit of a development checkout` | Another commit of `posterior` or `iwmm` made the existing output.  Use another `tag`. |
+| `would resume with another moment-matching tail rule` | The directory holds `psis_mm` output of the other `tail_reff` value (section 9).  Use another `tag`, or the value of the directory. |
 | `would get two column sets` | The directory holds per-rep files of another method set.  Use another `tag`. |
 | reps fewer than 100 stop | Give `allow_reduced_reps = TRUE`. |
 | a compile fails on a daemon | Run `check_cell(my, fit = TRUE)` on the same machine first.  The daemon output has the compiler messages (master output in mode 1 of section 10). |

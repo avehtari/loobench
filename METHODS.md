@@ -257,11 +257,32 @@ Vehtari et al. 2024).  The raw log importance ratio of draw `s` is
 Moment matching (MM) is implicitly adaptive importance sampling
 (Paananen et al. 2021).  It transforms the full-fit draws so that the
 proposal is closer to the fold posterior.  `psis_mm` uses one MM run
-per fold, through
-`loo::loo_moment_match.default()` with `max_iters = 30`,
+per fold, through a copy of `loo::loo_moment_match.default()`
+(`R/est_mm_loo_copy.R`, loo 2.10.1.9000) with `max_iters = 30`,
 `split = TRUE`, `cov = TRUE`.  The run needs the sampler object of
 the full fit in memory: it evaluates the log density and the fold
 log-likelihood at transformed unconstrained draws.
+
+The copy changes one thing, the configuration field `tail_reff`: the
+relative efficiency that sets the PSIS tail length of every PSIS step
+inside MM.
+
+| `tail_reff` | tail length of each PSIS step |
+|---|---|
+| `"one"` (default) | `ceiling(min(0.2 S, 3 sqrt(S)))`, the `r_eff = 1` rule of every other PSIS value of the package (§1.4) |
+| `"ess"` | `ceiling(min(0.2 S, 3 sqrt(S / r_eff_i)))` with the ESS-based `r_eff_i` of the fold, which is the rule of `loo::loo_moment_match()` |
+
+- The default is `"one"`, so the tail rule is the same in `psis` and
+  in `psis_mm`.  The input k̂ of a fold also uses `r_eff = 1`, so the
+  acceptance test of MM (`k` improves) compares k̂ values of one tail
+  rule.
+- `"ess"` gives the values of `loo::loo_moment_match()` exactly; a
+  test checks the two outputs for identity.
+- `r_eff_i` sets the MCSE and `n_eff` under both values.
+- The rule changes the reported values of every fold where MM runs.
+  The sweep manifest records it per method (`method_settings`), and a
+  resume of a sweep directory with another rule stops
+  (`USER_GUIDE.md` section 9).
 
 MM runs on a fold only when `k_psis > k_threshold` (the loo rule).  A
 failed MM run is a passthrough: the method reports the plain PSIS
@@ -270,7 +291,7 @@ value with the applied flag `FALSE`.
 Post-MM diagnostics (§10.1):
 
 - `k_w`: the Pareto k̂ of the post-MM importance weights, from the
-  output of `loo::loo_moment_match()`.
+  output of the MM run (`.lb_loo_moment_match()`).
 - `k_F`: the functional k̂, the Pareto k̂ of `a_s = w_s p(y_fold | θ_s)`
   on the post-MM smoothed weights.  The code evaluates `p(y_fold | θ_s)`
   at the draws behind these weights: with `split = TRUE`, the
@@ -324,7 +345,7 @@ Post-MM diagnostics (§10.1):
   The same fit gives the truncated-GPD `k_F`.  The column is not a
   bias predictor, and the audit does not read it.  It shows how such a
   term grows as `k_F` approaches 1.
-- Config: `k_threshold = 0.7`.
+- Config: `k_threshold = 0.7`, `tail_reff = "one"` (§4).
 - Columns: `elpd_psis_mm`, `mcse_psis_mm`, `k_psis_mm`,
   `k_w_psis_mm`, `k_F_psis_mm`, `bias_jensen_truncgpd_psis_mm`,
   `mm_psis_mm_applied`.
@@ -1016,8 +1037,10 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
   integrated PSIS value with `mm_<id>_applied = FALSE`.  The other
   folds of the rep keep their values.
 - Config: `mode = "<m>"`, `k_threshold = 0.7`,
-  `max_iters = 30`, `split = TRUE`, `cov = TRUE`.  There is no
-  variant with a post-MM check.
+  `max_iters = 30`, `split = TRUE`, `cov = TRUE`,
+  `tail_reff = "one"`.  The tail rule is the one of §4, on the PSIS
+  steps of the integrated MM run.  There is no variant with a post-MM
+  check.
 - Columns: `elpd_<id>`, `mcse_<id>`, `k_<id>`, `k_w_<id>`,
   `k_F_<id>`, `bias_jensen_truncgpd_<id>`, `mm_<id>_applied`,
   `n_lp_inf_<id>`.

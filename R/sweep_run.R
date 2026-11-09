@@ -137,6 +137,18 @@
                         "definition of a user method; nothing was written or ",
                         "dispatched"), length(um_errors)), call. = FALSE)
   }
+  ## The same rule for the tail rule of moment matching: it changes the
+  ## values of every fold where MM runs, so one sweep directory holds
+  ## the output of one rule (`lb_mm_tail_conflict()`).
+  mm_errors <- unlist(lapply(plan$cells, function(cl)
+    lb_mm_tail_conflict(resume_dir_for(cl$spec, cl$S, args$tag, root = args$root),
+                        cl$id, cl$methods, args$config)$error))
+  if (length(mm_errors)) {
+    for (m in mm_errors) lb_log("ERROR tail_reff: %s", m)
+    stop(sprintf(paste0("run_sweep: %d cell(s) would resume with another ",
+                        "moment-matching tail rule; nothing was written or ",
+                        "dispatched"), length(mm_errors)), call. = FALSE)
+  }
 
   dirs <- list()
   for (cl in plan$cells) {

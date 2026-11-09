@@ -484,8 +484,12 @@ The results root is `REFS_ROOT` (default `refs_loobench`), or
 <root>/<cell>/S<S>[_<tag>]/<cell>_rep<NNN>.rds
 ```
 
-`_sweep_manifest.json` records the resolved arguments and the git
-SHA.  The sweep deletes the checkpoint directory of each rep when it
+`_sweep_manifest.json` records the resolved arguments, the git SHA and
+the method settings that change the values (`method_settings`; today
+the moment-matching tail rule, `METHODS.md` §4).  A launch that would
+resume a directory with another sampler setting, another method
+setting or another definition of a user method stops before it writes.
+The sweep deletes the checkpoint directory of each rep when it
 assembles the per-rep file, unless you give `--keep-ckpts`.
 
 ## Build the audit

@@ -235,6 +235,71 @@ lb_mm_toy <- function(seed, n, outlier, S = 4000L) {
        upars_split = last[, 1L])
 }
 
+test_that("the loo MM copy equals loo with tail_reff = 'ess' and differs with 'one'", {
+  ## MCMC-like draws (AR(1), 4 chains) so that r_eff_i < 1 and the two
+  ## tail rules differ.
+  set.seed(77)
+  n <- 8L
+  y <- c(stats::rnorm(n - 1L), 6)
+  S <- 4000L
+  ar <- function(m) as.numeric(stats::filter(stats::rnorm(m), 0.8, method = "recursive"))
+  z <- unlist(lapply(1:4, function(ch) ar(S / 4)))
+  z <- (z - mean(z)) / stats::sd(z)
+  upars <- matrix(mean(y) + z / sqrt(n), ncol = 1L, dimnames = list(NULL, "mu"))
+  ll_of <- function(u, i) stats::dnorm(y[i], u[, 1], 1, log = TRUE)
+  lp_of <- function(u) vapply(u[, 1], function(m) sum(stats::dnorm(y, m, 1, log = TRUE)) +
+                                stats::dnorm(m, 0, 10, log = TRUE), numeric(1))
+  llm <- vapply(seq_len(n), function(i) ll_of(upars, i), numeric(S))
+  lo <- suppressWarnings(loo::loo(llm, r_eff = 1, save_psis = TRUE))
+  args <- list(x = NULL, loo = lo, post_draws = function(x, ...) upars,
+               log_lik_i = function(x, i, ...) ll_of(upars, i),
+               unconstrain_pars = function(x, pars, ...) pars,
+               log_prob_upars = function(x, upars, ...) lp_of(upars),
+               log_lik_i_upars = function(x, upars, i, ...) ll_of(upars, i),
+               max_iters = 30L, k_threshold = 0.5, split = TRUE, cov = TRUE)
+  ref <- suppressWarnings(do.call(loo::loo_moment_match.default, c(args, cores = 1L)))
+  ess <- suppressWarnings(do.call(.lb_loo_moment_match, c(args, tail_reff = "ess")))
+  one <- suppressWarnings(do.call(.lb_loo_moment_match, c(args, tail_reff = "one")))
+  expect_identical(ess$pointwise, ref$pointwise)
+  expect_identical(ess$diagnostics$pareto_k, ref$diagnostics$pareto_k)
+  expect_identical(ess$psis_object$log_weights, ref$psis_object$log_weights)
+  expect_true(n %in% which(lo$diagnostics$pareto_k > 0.5))
+  ## MM accepted at least one transformation on the outlier fold.
+  expect_lt(ref$diagnostics$pareto_k[n], lo$diagnostics$pareto_k[n])
+  ## The other branches of the restructured loop: no covariance step, no
+  ## split, the iteration limit, and a log density that fails on its
+  ## second call (the try-error branch).
+  fail_second <- function() {
+    calls <- 0L
+    function(x, upars, ...) {
+      calls <<- calls + 1L
+      if (calls == 2L) stop("log density failed")
+      lp_of(upars)
+    }
+  }
+  variants <- list(cov = list(cov = FALSE), split = list(split = FALSE),
+                   iters = list(max_iters = 1L), fail = NULL)
+  for (v in names(variants)) {
+    a <- utils::modifyList(args, variants[[v]] %||% list())
+    a_ref <- a
+    a_cp <- a
+    if (v == "fail") {
+      a_ref$log_prob_upars <- fail_second()
+      a_cp$log_prob_upars <- fail_second()
+    }
+    r <- suppressWarnings(do.call(loo::loo_moment_match.default, c(a_ref, cores = 1L)))
+    e <- suppressWarnings(do.call(.lb_loo_moment_match, c(a_cp, tail_reff = "ess")))
+    expect_identical(e$pointwise, r$pointwise, info = v)
+    expect_identical(e$diagnostics$pareto_k, r$diagnostics$pareto_k, info = v)
+  }
+  expect_false(isTRUE(all.equal(one$pointwise[n, "elpd_loo"], ref$pointwise[n, "elpd_loo"],
+                                tolerance = 1e-12)))
+  expect_error(.lb_loo_moment_match(NULL, lo, args$post_draws, args$log_lik_i,
+                                    args$unconstrain_pars, args$log_prob_upars,
+                                    args$log_lik_i_upars, tail_reff = "x"),
+               "not known")
+})
+
 test_that("k_F uses the log-lik at the draws behind the post-MM weights", {
   t <- lb_mm_toy(seed = 1L, n = 6L, outlier = 14)
   S <- length(t$mu)

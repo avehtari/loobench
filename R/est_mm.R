@@ -3,8 +3,10 @@
 ## THE ENGINE
 ##
 ## Moment matching is implicitly adaptive importance sampling (Paananen
-## et al. 2021). It runs through `loo::loo_moment_match.default()` with
-## four closures on the adapter:
+## et al. 2021). It runs through [.lb_loo_moment_match()], a copy of
+## `loo::loo_moment_match.default()` (R/est_mm_loo_copy.R) whose PSIS
+## steps use the tail rule `tail_reff`, with four closures on the
+## adapter:
 ##
 ##   unconstrain_pars  `ad$unconstrain()`: the unconstrained full-data
 ##                     draws
@@ -15,7 +17,7 @@
 ##   log_lik_i         the fold's log-likelihood at the original draws
 ##
 ## The call uses `max_iters = 30`, `split = TRUE`, `cov = TRUE` and
-## `cores = 1`. The reported values are:
+## `tail_reff = "one"`, and it runs serially. The reported values are:
 ##
 ##   elpd   `pointwise[, "elpd_loo"]` of the moment-matched loo object
 ##   mcse   `pointwise[, "mcse_elpd_loo"]` as loo returns it; loo has
@@ -100,8 +102,11 @@
 ## `METHOD_REGISTRY$psis_mm$config` is `list(k_threshold = 0.7)`. This
 ## list is therefore the fallback for a direct call with
 ## `config = list()`. A sweep does not read its thresholds from here.
+## `tail_reff`: the PSIS tail length inside MM ([.lb_loo_moment_match()]):
+## "one" (r_eff = 1, the package convention) or "ess" (loo's ESS-based
+## r_eff_i of the fold).
 LB_MM_DEFAULTS <- list(k_threshold = 0.7, max_iters = 30L, split = TRUE,
-                       cov = TRUE)
+                       cov = TRUE, tail_reff = "one")
 
 #' @noRd
 .lb_mm_config <- function(config) utils::modifyList(LB_MM_DEFAULTS,
@@ -208,7 +213,7 @@ LB_MM_DEFAULTS <- list(k_threshold = 0.7, max_iters = 30L, split = TRUE,
   .lb_mm_gate(lw_post, ll_post, n_chains)
 }
 
-## One `loo::loo_moment_match.default()` call on one fold, plus the
+## One [.lb_loo_moment_match()] call on one fold, plus the
 ## post-MM check. No Stan object is needed here: `x` is passed through to
 ## loo and is not used by the closures. `upars` are the unconstrained
 ## full-data draws, `ll_fold` the fold log-likelihood at these draws,
@@ -232,7 +237,7 @@ LB_MM_DEFAULTS <- list(k_threshold = 0.7, max_iters = 30L, split = TRUE,
                            ll_upars_fun, cfg, n_chains, gate_finite = FALSE) {
   ll_fold <- as.numeric(ll_fold)
   seen <- list(ll_fold)
-  mm <- loo::loo_moment_match.default(
+  mm <- .lb_loo_moment_match(
     x = x,
     loo = psis_loo,
     post_draws = function(x, ...) upars,
@@ -248,7 +253,7 @@ LB_MM_DEFAULTS <- list(k_threshold = 0.7, max_iters = 30L, split = TRUE,
     k_threshold = cfg$k_threshold,
     split = isTRUE(cfg$split),
     cov = isTRUE(cfg$cov),
-    cores = 1L)
+    tail_reff = cfg$tail_reff %||% "one")
   lw_post <- .lb_mm_log_weights(mm, 1L)
   ll_post <- .lb_mm_select_loglik(seen, lw_post,
                                   as.numeric(mm$pointwise[1L, "elpd_loo"]))
@@ -521,9 +526,9 @@ LB_MM_DEFAULTS <- list(k_threshold = 0.7, max_iters = 30L, split = TRUE,
     mode <- integration_resolve(spec, mode, "int")$mode
     tag <- sprintf("psis_mm_int_%s", mode)
   }
-  key <- sprintf("%s_fold%s_k%.6f_i%d_s%d_c%d", tag, format(fold),
+  key <- sprintf("%s_fold%s_k%.6f_i%d_s%d_c%d_t%s", tag, format(fold),
                  cfg$k_threshold, as.integer(cfg$max_iters),
-                 isTRUE(cfg$split), isTRUE(cfg$cov))
+                 isTRUE(cfg$split), isTRUE(cfg$cov), cfg$tail_reff %||% "one")
   memo_get(memo, key,
            function() .lb_mm_fold_run(ad, spec, full, fold, cfg, sampling,
                                       memo, who, source, mode))
@@ -551,6 +556,9 @@ LB_MM_DEFAULTS <- list(k_threshold = 0.7, max_iters = 30L, split = TRUE,
                         "unconstrained draws and log_prob() are unavailable. ",
                         "A draws-only bundle can run psis, not psis_mm."),
                  who, spec$id, format(fold), base$k, cfg$k_threshold))
+  ## Outside the catch below: a loo without the helpers of the MM copy
+  ## stops the task instead of giving a silent PSIS passthrough.
+  .lb_loo_mm_check()
 
   upars <- ad$unconstrain(full)
   cl <- src$closures()
