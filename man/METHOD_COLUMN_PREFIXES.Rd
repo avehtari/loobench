@@ -19,6 +19,6 @@ name alone.
 \code{gap_cvbridge} is the cross-density gap in nats, not a Pareto-k, and
 \code{bias_jensen_truncgpd_brute} is the truncGPD
 Jensen bias predictor that the \code{brute_mm} rule-B trigger reads.
-\verb{n_lp_inf_<id>} is the count of draws whose log density moment
+\verb{n_lp_inf_<id>} is the count of log-density evaluations that moment
 matching mapped to \code{-Inf} (\verb{psis_mm_int_<mode>}).
 }

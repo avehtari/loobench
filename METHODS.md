@@ -291,6 +291,18 @@ MM runs on a fold only when `k_psis > k_threshold` (the loo rule).  A
 failed MM run is a passthrough: the method reports the plain PSIS
 value with the applied flag `FALSE`.
 
+An MM transformation can move a draw onto a constraint boundary (for
+example a zero on the diagonal of a `cholesky_factor_corr`).
+`log_prob()` then throws a Stan domain exception.  The log density
+maps this exception to `−Inf`, so the draw gets zero weight and the MM
+run continues.  The fold log-likelihood is not evaluated at such a
+draw.  `k_F` and the Jensen term use the draws with a finite post-MM
+weight.  Any other error in the log density or the log-likelihood
+makes the fold a failed MM, also when loo rejects only the step with
+the error.  `psis_mm` writes the count of log-density evaluations
+mapped to `−Inf` to the log; `psis_mm_int_<m>` writes it to
+`n_lp_inf_<id>` (§8.13).
+
 Post-MM diagnostics (§10.1):
 
 - `k_w`: the Pareto k̂ of the post-MM importance weights, from the

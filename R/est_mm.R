@@ -59,19 +59,21 @@
 ## selects the three inputs:
 ##
 ##   source         fold log-likelihood      log-likelihood at upars       log density
-##   "conditional"  [.lb_fold_log_lik()]     `ad$log_lik_upars()`          `ad$log_density()`
+##   "conditional"  [.lb_fold_log_lik()]     `ad$log_lik_upars()`          [.lb_log_density_mm()]
 ##   "integrated"   [integrated_log_lik()]   [integrated_log_lik_upars()]  [.lb_log_density_mm()]
 ##
-## The integrated log density maps a Stan domain exception to `-Inf`.
-## The MM transformation can move a draw onto a constraint boundary
-## (for example a zero in a `cholesky_factor_corr`), and `log_prob()`
-## then throws instead of returning `-Inf`. `loo_moment_match()` accepts
-## `-Inf` (the draw gets zero weight). The log-likelihood closure does not send
-## these draws to the generated quantities and returns 0 for them.
-## `n_lp_inf_<id>` counts the mapped draws of the fold. `k_F` and the
-## Jensen term are fitted on the draws with nonzero post-MM weight
-## (`gate_finite` in [.lb_mm_run_loo()]). The conditional source keeps
-## `ad$log_density()` and the post-MM check on all draws.
+## Both log densities map a Stan domain exception to `-Inf`. The MM
+## transformation can move a draw onto a constraint boundary (for
+## example a zero in a `cholesky_factor_corr`), and `log_prob()` then
+## throws instead of returning `-Inf`. `loo_moment_match()` accepts
+## `-Inf` (the draw gets zero weight). `k_F` and the Jensen term are
+## fitted on the draws with nonzero post-MM weight (`gate_finite` in
+## [.lb_mm_run_loo()]). Both sources use the closures of
+## [.lb_mm_int_closures()]: the log-likelihood closure does not evaluate
+## these draws (the generated quantities or the brms reconstruction can
+## throw on them) and returns 0 for them, and a closure error makes the
+## fold a failed MM. `n_lp_inf_<id>` counts the log-density evaluations
+## mapped to `-Inf`; `psis_mm` writes this count to the log only.
 ##
 ## The non-fired folds of an integrated variant report the plain
 ## integrated PSIS values, which are the values of `psis_int_<mode>`
@@ -250,12 +252,12 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 ## k_w, k_F, bias_tg)`; `ll_post` is NULL when no candidate matched, and
 ## then `k_F` and `bias_tg` are NA.
 ##
-## `gate_finite = TRUE` (the integrated source) fits the check on the
-## draws with a finite post-MM log weight only. A draw whose log density
-## is `-Inf` has zero weight, and the Pareto fits of the check return NA
-## when one input is `-Inf`. When draws are dropped, the chain layout is
-## lost, so the check uses one chain. The default `FALSE` is the
-## `psis_mm` path.
+## `gate_finite = TRUE` (both sources of `.lb_mm_source()`) fits the
+## check on the draws with a finite post-MM log weight only. A draw
+## whose log density is `-Inf` has zero weight, and the Pareto fits of
+## the check return NA when one input is `-Inf`. When draws are dropped,
+## the chain layout is lost, so the check uses one chain. With all
+## weights finite, `TRUE` and `FALSE` give the same check.
 #' @noRd
 .lb_mm_run_loo <- function(x, psis_loo, upars, ll_fold, log_prob_fun,
                            ll_upars_fun, cfg, n_chains, gate_finite = FALSE) {
@@ -491,15 +493,27 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 .lb_mm_source <- function(ad, spec, full, fold, memo, who, source, mode) {
   if (identical(source, "conditional")) {
     f <- .lb_fold_log_lik(ad, spec, full, fold, memo, who = who)
+    ## The closures of the integrated source: the log density maps a
+    ## Stan domain exception to `-Inf` (an MM step can move a draw onto
+    ## a constraint boundary), the log-likelihood skips the draws of
+    ## that mask (0, zero weight), and a closure error is recorded, so
+    ## the fold reports a failed MM and not a step that loo rejected in
+    ## silence. The check after MM uses the draws with a finite weight
+    ## (`gate_finite`).
     return(list(
       log_lik = f$log_lik,
-      gate_finite = FALSE,
-      closures = function() list(
-        log_prob = function(u) ad$log_density(full, u),
-        ll_upars = .lb_log_lik_upars_fun(ad, spec, full, f$obs),
-        n_inf = function() 0L,
-        n_err = function() 0L,
-        first_err = function() NA_character_)))
+      gate_finite = TRUE,
+      closures = function() {
+        ll_fun <- .lb_log_lik_upars_fun(ad, spec, full, f$obs)
+        .lb_mm_int_closures(ad, full, function(u, mask = NULL) {
+          u <- as.matrix(u)
+          if (is.null(mask)) return(as.numeric(ll_fun(u)))
+          v <- numeric(nrow(u))
+          if (any(mask))
+            v[mask] <- as.numeric(ll_fun(u[mask, , drop = FALSE]))
+          v
+        })
+      }))
   }
   if (!identical(source, "integrated"))
     stop(sprintf("%s(%s): unknown moment-matching source \"%s\"", who,
@@ -531,9 +545,9 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 ##   k_w, k_F                    post-MM diagnostics, NA unless "fired"
 ##   bias_tg                     truncated-GPD Jensen term of the post-MM
 ##                               summand, NA unless "fired"
-##   n_lp_inf                    log-density rows mapped to `-Inf`; 0 for
-##                               the conditional source and for a fold
-##                               where MM does not fire
+##   n_lp_inf                    log-density evaluations mapped to `-Inf`
+##                               (one draw can count in several steps); 0 for
+##                               a fold where MM does not fire
 ##
 ## Memoized per (source, mode, fold, MM configuration): the run is the
 ## expensive part. The conditional key is
@@ -604,10 +618,13 @@ LB_MM_TAIL_REFF <- c("one", "ess")
       NULL
     })
   out$n_lp_inf <- as.integer(cl$n_inf())
+  ## `psis_mm` has no `n_lp_inf` column, so the count goes to the log.
+  if (identical(source, "conditional") && out$n_lp_inf > 0L)
+    lb_log("%s(%s) fold %s: %d log-density evaluation(s) mapped to -Inf in MM",
+           who, spec$id, format(fold), out$n_lp_inf)
   ## An error inside the closures means that MM did not run: loo
   ## rejected the failing steps and kept the PSIS values. Report it as a
-  ## failed MM, not as an MM result. (The conditional closures record no
-  ## errors, so this check never applies to `psis_mm`.)
+  ## failed MM, not as an MM result. Both sources record their errors.
   if (!is.null(run) && isTRUE(cl$n_err() > 0L)) {
     lb_log(paste0("%s(%s) fold %s: %d error(s) in the moment-matching ",
                   "closures (first: %s); reported as a failed MM"),

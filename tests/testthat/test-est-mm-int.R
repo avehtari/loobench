@@ -276,6 +276,52 @@ test_that("a fold whose MM throws passes through to integrated PSIS", {
   expect_length(grep("^psis_mm_fold", keys), 0L)
 })
 
+test_that("psis_mm maps a Stan exception of the log density to -Inf too", {
+  mu <- lbmi_draws()
+  m <- lbmi_matrix(mu)
+  ## The log-likelihood throws at a draw on or above the bound, as the
+  ## generated quantities can: the mask must keep such draws out.
+  ad <- adapter_base(list(
+    load_data = function(spec) list(data = data.frame(y = LBMI_Y)),
+    unconstrain = function(bundle, draws = NULL) cbind(mu = mu),
+    log_density = function(bundle, upars) lbmi_log_density(upars),
+    log_lik_upars = function(bundle, obs) function(u) {
+      u <- as.matrix(u)[, 1L]
+      if (any(u >= LBMI_B)) stop("generate_quantities: invalid parameter")
+      lbmi_ll(LBMI_Y[obs], u)
+    }))
+  full <- lbmi_bundle(length(mu), cell = "sleep")
+  full$log_lik <- m
+  spec <- resolve_model("sleep")
+  cfg <- utils::modifyList(METHOD_REGISTRY$psis_mm$config,
+                           list(k_threshold = 0.3))
+  memo <- memo_new()
+  r6 <- suppressWarnings(.lb_mm_fold(ad, spec, full, 6L, .lb_mm_config(cfg),
+                                     lbmi_sampling, memo))
+  ## Without the map, the exception ends the MM run of the fold.
+  expect_identical(r6$status, "fired")
+  expect_gt(r6$n_lp_inf, 0L)
+  out <- suppressWarnings(est_psis_mm(ad, spec, full, 6L, cfg, 1L,
+                                      lbmi_sampling, memo))
+  expect_true(out$mm_psis_mm_applied)
+  expect_true(is.finite(out$elpd_psis_mm))
+  expect_true(is.finite(out$k_w_psis_mm))
+  expect_false(identical(out$elpd_psis_mm, r6$base$elpd))
+  ## A fold below the threshold reports PSIS, as before.
+  out1 <- est_psis_mm(ad, spec, full, 1L, cfg, 1L, lbmi_sampling, memo)
+  expect_false(out1$mm_psis_mm_applied)
+  expect_identical(out1$elpd_psis_mm,
+                   psis_elpd_fold(m[, 1L], n_chains = 4L)$elpd)
+
+  ## Another error in a closure makes the fold a failed MM: the PSIS
+  ## value with applied = FALSE, also where loo rejects only the step.
+  ad$log_lik_upars <- function(bundle, obs) function(u)
+    stop("constrain_variables: failed")
+  r <- suppressWarnings(.lb_mm_fold(ad, spec, full, 6L, .lb_mm_config(cfg),
+                                    lbmi_sampling, memo_new()))
+  expect_identical(r$status, "failed")
+})
+
 test_that("the MCSE is loo's mcse_elpd_loo, with no second r_eff correction", {
   mu <- lbmi_draws()
   m <- lbmi_matrix(mu)

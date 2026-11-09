@@ -88,7 +88,7 @@ METHOD_PROGRAM_ROLES <- c("mixis", "int", "isc", "marg")
 #' `gap_cvbridge` is the cross-density gap in nats, not a Pareto-k, and
 #' `bias_jensen_truncgpd_brute` is the truncGPD
 #' Jensen bias predictor that the `brute_mm` rule-B trigger reads.
-#' `n_lp_inf_<id>` is the count of draws whose log density moment
+#' `n_lp_inf_<id>` is the count of log-density evaluations that moment
 #' matching mapped to `-Inf` (`psis_mm_int_<mode>`).
 #'
 #' @format Character vector.
@@ -579,8 +579,8 @@ METHOD_REGISTRY <- .method_registry(
   ## log-likelihood at the perturbed draws is the integrate-loo program's generated
   ## quantities ([integrated_log_lik_upars()]), and a Stan domain
   ## exception of the log density maps to `-Inf`. The columns are those
-  ## of `psis_mm` plus `n_lp_inf_<id>`, the count of draws mapped to
-  ## `-Inf`. There is no post-MM check variant. MM needs the full-fit
+  ## of `psis_mm` plus `n_lp_inf_<id>`, the count of log-density
+  ## evaluations mapped to `-Inf`. There is no post-MM check variant. MM needs the full-fit
   ## object (unconstrained draws, `log_prob()`, `constrain_variables()`).
   ## The MM config is that of `psis_mm` (k_threshold, tail_reff) plus
   ## loo's defaults (max_iters, split, cov). `cost = "slow"`: MM on one fired
