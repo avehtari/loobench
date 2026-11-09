@@ -392,6 +392,38 @@ test_that("est_psis_int_an runs on the analytic cells", {
   expect_true(is.finite(out$elpd_psis_int_an))
 })
 
+test_that("the integrated GQ passes the CSV precision of the cell", {
+  ## The pass transforms the given draws back to the unconstrained
+  ## space, so the precision of the cell must reach it. The model is
+  ## mocked: no compiler and no CmdStan.
+  seen <- NULL
+  n_folds <- 18L
+  fake_model <- list(generate_quantities = function(...) {
+    a <- list(...)
+    seen <<- a$sig_figs
+    m <- matrix(-1, 4L, n_folds,
+                dimnames = list(NULL, sprintf("log_lik_g[%d]", 1:n_folds)))
+    list(draws = function(variable, format = "matrix")
+      posterior::as_draws_matrix(m))
+  })
+  testthat::local_mocked_bindings(compile_model = function(...) fake_model)
+  ad <- adapter_base(list(
+    load_data = function(spec) list(data = data.frame(Subject = rep(1:18, 2))),
+    standata = function(spec, data, train_idx = NULL) list(N = 36L, N_1 = 18L)))
+  b <- lb_int_bundle(S = 4L, cell = "sleep_group")
+  ll <- integrated_log_lik(ad, "sleep_group", b, 2L, memo = memo_new())
+  expect_length(ll, 4L)
+  ## `sleep_group` has a `cholesky_factor_corr` parameter.
+  expect_identical(seen, LB_SIG_FIGS_CHOLESKY)
+  expect_identical(.lb_gq_sig_figs("sleep_group"), LB_SIG_FIGS_CHOLESKY)
+  ## A cell without such a parameter passes no precision, and so does
+  ## an unknown cell and an absent one.
+  expect_null(.lb_gq_sig_figs("gcse_bb_group"))
+  expect_null(.lb_gq_sig_figs("no_such_cell"))
+  expect_null(.lb_gq_sig_figs(NULL))
+  expect_null(.lb_gq_sig_figs(character(0)))
+})
+
 test_that("a fold outside the matrix is an error, not a wrapped index", {
   m <- lb_int_matrix(S = 400L, n = 3L)
   memo <- memo_new()

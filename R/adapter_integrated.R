@@ -46,7 +46,12 @@
   "\\s*(?:<[^>]*>)?\\s*(?:\\[[^]]*\\])?\\s+",
   "([A-Za-z_][A-Za-z0-9_]*)\\s*(?:[;=]|$)")
 
-## Source lines with `//` comments removed.
+## Source lines with `//` comments removed. A `/* */` block comment
+## stays: the programs of the package use `//`, and a declaration
+## inside a block comment would read as a declaration. The callers of
+## this function (`stan_data_vars()`, `stan_log_lik_vars()`,
+## `.lb_stan_has_cholesky_corr()`) then see one name too many, which
+## fills a standata field or raises the CSV precision.
 #' @noRd
 .lb_stan_lines <- function(path) {
   if (!file.exists(path))
@@ -393,8 +398,14 @@ integration_resolve <- function(spec, mode = NULL,
   ## `generate_quantities()` does not accept `$sample()`'s
   ## `show_messages` / `show_exceptions`: they give the error "unused
   ## arguments", and a caller that catches it fills the whole cell with NA.
+  ##
+  ## `sig_figs` is the precision of the output CSV of the pass, so the
+  ## integrated log-likelihood keeps the precision of the cell. The
+  ## input precision is that of the fit: cmdstanr passes the CSV files
+  ## of `bundle$fit` to the pass as they are.
   gq <- model$generate_quantities(fitted_params = bundle$fit, data = sd,
-                                  seed = seed, parallel_chains = 1L)
+                                  seed = seed, parallel_chains = 1L,
+                                  sig_figs = .lb_gq_sig_figs(spec))
   m <- unclass(posterior::as_draws_matrix(gq$draws(res$variable,
                                                    format = "matrix")))
   dimnames(m) <- list(NULL, colnames(m))
@@ -532,9 +543,14 @@ integrated_log_lik_upars <- function(ad, spec, bundle, fold, mode = NULL,
     out <- numeric(n)
     if (!any(keep_rows)) return(out)
     con <- .lb_constrain_draws(fit, upars[keep_rows, , drop = FALSE])
+    ## The draws go in as a draws object, which cmdstanr writes to a
+    ## CSV with the round-trip precision of `data.table::fwrite()` (15
+    ## digits), above the constraint tolerance of Stan. `sig_figs` sets
+    ## the precision of the output CSV of the pass.
     gq <- model$generate_quantities(
       fitted_params = .lb_gq_fitted_params(fit, con, pars),
-      data = sd, seed = seed, parallel_chains = 1L)
+      data = sd, seed = seed, parallel_chains = 1L,
+      sig_figs = .lb_gq_sig_figs(spec))
     m <- unclass(posterior::as_draws_matrix(gq$draws(res$variable,
                                                      format = "matrix")))
     ## The same width check as `.lb_integrated_gq()`.

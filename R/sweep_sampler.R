@@ -101,9 +101,12 @@ lb_sampler_label <- function(patch) {
 
 ## The sampler recorded in the manifest of an existing sweep directory
 ## that already holds output, compared with the sampler of this launch.
-## NULL when the launch may resume there; else a message. A manifest
-## without a sampler record counts as the cell's default sampler (with
-## its recorded `sig_figs`, if any).
+## NULL when the launch may resume there; else a message.
+##
+## A manifest without a sampler record counts as the cell's default
+## sampler, with the precision of its `sig_figs` field, else the
+## precision of the registry entry of the cell. An absent precision on
+## either side is the CmdStan default ([LB_CMDSTAN_SIG_FIGS]).
 #' @noRd
 lb_sampler_conflict <- function(dir, cell, S, sampler) {
   if (!dir.exists(dir)) return(NULL)
@@ -116,12 +119,14 @@ lb_sampler_conflict <- function(dir, cell, S, sampler) {
   rec <- old$sampler
   if (is.null(rec)) {
     rec <- sampling_for(cell, S)
-    ## The precision of the cell can differ from the precision of the
-    ## output in the directory, and a manifest without a sampler record
-    ## does not say which one it used. Only a recorded `--sig-figs`
-    ## value does, so the default of the cell is not read in here: a
-    ## launch that would raise the precision stops.
-    rec$sig_figs <- NULL
+    ## A manifest without a sampler record does not state the precision
+    ## of its output. Two sources speak for it: the `sig_figs` field of
+    ## such a manifest (the `--sig-figs` flag of that launch) and the
+    ## precision that the registry entry of the cell declares
+    ## (`student_r2d2`). The `cholesky_factor_corr` default of
+    ## `sampling_for()` does not, so a launch that raises the precision
+    ## of such a cell stops.
+    rec$sig_figs <- .lb_cell_registry_sig_figs(cell)
     if (!is.null(old$sig_figs)) rec$sig_figs <- old$sig_figs
   }
   ## A record without `sig_figs` belongs to output of the CmdStan
@@ -149,16 +154,27 @@ lb_sampler_conflict <- function(dir, cell, S, sampler) {
   now <- vapply(diff, function(k) fmt(val(sampler, ex_new, k)), character(1))
   ## The second way out names the settings of the directory. A setting
   ## that the record does not hold has no value to name, so it stays
-  ## out of that list.
-  have <- was != "-"
+  ## out of that list. The precision of a cell with a
+  ## `cholesky_factor_corr` parameter stays out of it too: new reps at
+  ## the lower precision would fail, so the way out is another tag.
+  chol <- .lb_cell_has_cholesky_corr(resolve_model(cell))
+  have <- was != "-" & !(chol & diff == "sig_figs")
   fix <- if (any(have))
            sprintf(", or the settings of the directory (%s)",
                    paste(sprintf("%s = %s", diff[have], was[have]),
                          collapse = ", "))
          else ""
+  note <- if (chol && "sig_figs" %in% diff)
+            sprintf(paste0(" The cell has a cholesky_factor_corr parameter: ",
+                           "CmdStan 2.40 and newer stop in ",
+                           "cholesky_corr_free when the CSV has %s digits, ",
+                           "and CmdStan 2.39 has no such check."),
+                    was[diff == "sig_figs"])
+          else ""
   sprintf(paste0("%s: %s already holds output made with other sampler settings ",
                  "(%s). A resume would mix two samplers in one directory; use ",
-                 "another tag%s."),
+                 "another tag%s.%s"),
           cell, dir,
-          paste(sprintf("%s %s -> %s", diff, was, now), collapse = "; "), fix)
+          paste(sprintf("%s %s -> %s", diff, was, now), collapse = "; "), fix,
+          note)
 }

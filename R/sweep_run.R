@@ -113,17 +113,16 @@
   ## parameter runs with `sig_figs = 18` (`LB_SIG_FIGS_CHOLESKY`). An
   ## explicit lower value wins; the methods that read the draws back
   ## then stop in `unconstrain_draws()`, so the launch says so.
-  for (cl in plan$cells) {
-    if (!.lb_cell_has_cholesky_corr(resolve_model(cl$spec))) next
-    sf <- suppressWarnings(as.integer(lb_cell_sampler(args, cl)$sig_figs %||%
-                                        NA_integer_))
-    if (!is.na(sf) && sf < LB_SIG_FIGS_CHOLESKY)
-      lb_log(paste0("WARNING sig_figs: %s has a cholesky_factor_corr ",
-                    "parameter and runs with sig_figs = %d; %d digits are ",
-                    "needed to read the draws back, and unconstrain_draws() ",
-                    "stops below that"),
-             cl$id, sf, LB_SIG_FIGS_CHOLESKY)
-  }
+  chol_cells <- Filter(function(cl)
+    .lb_cell_has_cholesky_corr(resolve_model(cl$spec)), plan$cells)
+  chol_sig <- vapply(chol_cells, function(cl)
+    suppressWarnings(as.integer(lb_cell_sampler(args, cl)$sig_figs %||%
+                                  NA_integer_)), integer(1))
+  for (i in which(!is.na(chol_sig) & chol_sig < LB_SIG_FIGS_CHOLESKY))
+    lb_log(paste0("WARNING sig_figs: %s has a cholesky_factor_corr parameter ",
+                  "and runs with sig_figs = %d; %d digits are needed to read ",
+                  "the draws back, and unconstrain_draws() stops below that"),
+           chol_cells[[i]]$id, chol_sig[[i]], LB_SIG_FIGS_CHOLESKY)
   ## The same rule for the development checkouts that the cell's methods
   ## call (`dev_deps` in the method registry, `lb_dev_dep_conflict()`).
   dep_checks <- lapply(plan$cells, function(cl)

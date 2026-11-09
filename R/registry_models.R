@@ -746,13 +746,15 @@ LB_SIG_FIGS_CHOLESKY <- 18L
 ## Does a Stan program declare a `cholesky_factor_corr` parameter? Read
 ## from the source, so no compiler is needed. The `parameters` block is
 ## the scope that `unconstrain_draws()` reads. The answer is cached per
-## file: `sampling_for()` runs once per task.
+## file and modification time: `sampling_for()` runs once per task, and
+## a rebuilt program is read again.
 .lb_chol_corr_cache <- new.env(parent = emptyenv())
 
 #' @noRd
 .lb_stan_has_cholesky_corr <- function(path) {
   if (!length(path) || is.na(path[[1L]]) || !file.exists(path)) return(FALSE)
-  key <- normalizePath(path, mustWork = FALSE)
+  key <- sprintf("%s|%s", normalizePath(path, mustWork = FALSE),
+                 format(file.info(path)$mtime))
   hit <- get0(key, envir = .lb_chol_corr_cache, inherits = FALSE)
   if (!is.null(hit)) return(hit)
   par <- .lb_stan_block(.lb_stan_lines(path), "parameters")
@@ -762,15 +764,45 @@ LB_SIG_FIGS_CHOLESKY <- 18L
   out
 }
 
-## The same question for a cell: its base program (`spec$stan`). FALSE
-## when the cell declares no base program and when the file is not
+## The same question for a cell: its base program (`spec$stan`) and
+## every program of `programs` (`mixis`, `int`, `isc`, `marg`). A fit of
+## any of them, and a generated-quantities run of any of them, reads the
+## draws back, so one program with the parameter sets the precision of
+## the cell. FALSE when the cell declares no program and when no file is
 ## readable.
 #' @noRd
 .lb_cell_has_cholesky_corr <- function(spec) {
-  rel <- spec$stan %||% NULL
-  if (is.null(rel) || !length(rel) || !nzchar(rel[[1L]])) return(FALSE)
-  path <- tryCatch(.lb_cell_path(spec, rel), error = function(e) NA_character_)
-  .lb_stan_has_cholesky_corr(path)
+  rel <- as.character(c(spec$stan %||% character(0),
+                        unlist(spec$programs %||% list(), use.names = FALSE)))
+  rel <- rel[!is.na(rel) & nzchar(rel)]
+  if (!length(rel)) return(FALSE)
+  any(vapply(rel, function(r)
+    .lb_stan_has_cholesky_corr(.lb_cell_path(spec, r)), logical(1)))
+}
+
+## The `sig_figs` that the registry entry of a cell declares, or NULL.
+## The `cholesky_factor_corr` rule is not part of it: a manifest without
+## a sampler record does not state the precision of its output, so
+## `lb_sampler_conflict()` attributes only a declared value to it.
+#' @noRd
+.lb_cell_registry_sig_figs <- function(spec) {
+  spec <- resolve_model(spec)
+  sf <- spec$sampling$sig_figs %||% spec$adapter_opts$sig_figs %||% NULL
+  if (is.null(sf)) NULL else as.integer(sf)
+}
+
+## The CSV precision of a cell for a `$generate_quantities()` call:
+## the value of its sampler, or NULL when the cell declares none (the
+## CmdStan default then applies). `spec` may be a cell id, a registry
+## entry or NULL; an unknown id gives NULL.
+#' @noRd
+.lb_gq_sig_figs <- function(spec) {
+  if (is.character(spec)) {
+    if (!length(spec) || is.na(spec[[1L]])) return(NULL)
+    spec <- .lb_find_cell(spec[[1L]])
+  }
+  if (is.null(spec)) return(NULL)
+  sampling_for(spec)$sig_figs
 }
 
 #' Sampler settings for a cell
@@ -784,7 +816,10 @@ LB_SIG_FIGS_CHOLESKY <- 18L
 #'   16000 for reference methods); `NULL` keeps the default
 #'   `iter_sampling`. Must be a multiple of `chains`.
 #' @return A list with `chains`, `iter_sampling`, `iter_warmup`,
-#'   `adapt_delta`, `max_treedepth`.
+#'   `adapt_delta` and `max_treedepth`, plus `sig_figs` when the cell
+#'   needs a CSV precision: the value of its registry entry, else 18
+#'   ([LB_SIG_FIGS_CHOLESKY]) when a program of the cell declares a
+#'   `cholesky_factor_corr` parameter.
 #' @export
 #' @examples
 #' sampling_for("mcycle_gp-accel_gp", S = 16000)
@@ -813,7 +848,7 @@ sampling_for <- function(spec, S = NULL) {
   ## parameter needs the same precision, for the same reason
   ## ([LB_SIG_FIGS_CHOLESKY]). The cell's own value comes first, so a
   ## registry entry and a launch can set another one.
-  sf <- spec$sampling$sig_figs %||% spec$adapter_opts$sig_figs %||%
+  sf <- .lb_cell_registry_sig_figs(spec) %||%
     (if (.lb_cell_has_cholesky_corr(spec)) LB_SIG_FIGS_CHOLESKY else NULL)
   if (!is.null(sf)) {
     out$sig_figs <- as.integer(sf)

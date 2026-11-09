@@ -4,7 +4,9 @@
 ##
 ## Standalone: needs only cmdstanr (and its Rcpp, processx, withr) and
 ## CmdStan's `examples/bernoulli`. It does not load loobench, so it also
-## runs on another machine.
+## runs on another machine. Its fits run at the CmdStan default CSV
+## precision: the bernoulli model has one unbounded parameter, so the
+## probe needs no `sig_figs` of its own.
 ##
 ##   Rscript probe_init_methods.R --mode v10 [--label v10_dev]  # cmdstanr >= 1.0
 ##   Rscript probe_init_methods.R --mode v09_permodel  # 0.9, compile_model_methods = TRUE

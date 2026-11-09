@@ -610,10 +610,11 @@ as.data.frame(res)   # cell, reps done, reps requested, sweep directory
   give keeps the value of the cell.  The draw count is
   `S = chains * iter_sampling`; the default is 4000.
 - `sig_figs` is the precision of the fit CSV.  The CmdStan default is
-  8 digits.  A cell whose base program declares a
+  8 digits.  A cell one of whose Stan programs declares a
   `cholesky_factor_corr` parameter runs with 18 digits, because Stan
   checks every row of such a parameter for unit length when it reads
-  the draws back (section 13).  Your `sig_figs` wins; below 18 the
+  the draws back (section 13).  The generated-quantities passes of the
+  cell take the same precision.  Your `sig_figs` wins; below 18 the
   launch logs a warning for such a cell.
 - `tag` adds a suffix to the sweep directory.  Give each method set and
   each sampler setting its own tag.  A resume into a directory with
@@ -912,7 +913,7 @@ Rscript exec/build_audit.R --cells-file /path/to/myproject/cells.R --cells cars_
 | a method is not in `"headline"` | The method table of `check_cell()` gives the reason (section 7), for example a missing program. |
 | `zero weight` fails in `check_cell(fit = TRUE)` | The likelihood uses `~`, or the weights are not in the likelihood (section 5.3). |
 | `machine looks like a cluster login node` | Give `site` (section 10). |
-| `already holds output made with other sampler settings` | Use another `tag`, or the sampler settings of the existing output.  A directory of a `cholesky_factor_corr` cell that was made with 8 digits reports `sig_figs 8 -> 18`: use another `tag`, or `sig_figs = 8` to continue that output. |
+| `already holds output made with other sampler settings` | Use another `tag`, or the sampler settings of the existing output.  A directory of a `cholesky_factor_corr` cell that holds 8-digit output reports `sig_figs 8 -> 18`; use another `tag`, because new reps at 8 digits fail on CmdStan 2.40 and newer (they run on 2.39). |
 | `cholesky_corr_free: x is not a valid unit vector` | The fit CSV has too few digits for the unit-length check of a `cholesky_factor_corr` row.  Run the cell with `sig_figs = 18` (the default of such a cell, section 9). |
 | `would resume with another commit of a development checkout` | Another commit of `posterior` or `iwmm` made the existing output.  Use another `tag`. |
 | `would resume with another moment-matching tail rule` | The directory holds `psis_mm` output of the other `tail_reff` value (section 9).  Use another `tag`, or the value of the directory. |

@@ -105,10 +105,62 @@ test_that("a cholesky_factor_corr parameter is read from the Stan source", {
   expect_true(.lb_stan_has_cholesky_corr(lb_path("stan", "sleep_brms_w.stan")))
   expect_true(.lb_cell_has_cholesky_corr(resolve_model("sleep_group")))
   expect_false(.lb_cell_has_cholesky_corr(resolve_model("roaches")))
-  ## A cell without a base program answers FALSE and does not stop.
+  ## A cell without a program answers FALSE and does not stop. The
+  ## `programs` of `sleep_group` declare the type as well, so both
+  ## fields have to go.
   spec <- resolve_model("sleep_group")
   spec$stan <- NULL
+  spec$programs <- NULL
   expect_false(.lb_cell_has_cholesky_corr(spec))
+})
+
+test_that("the block parser ends a block that opens and closes on one line", {
+  lines <- c("data { int N; }", "parameters { real mu; }",
+             "generated quantities { cholesky_factor_corr[2] L; }")
+  expect_identical(.lb_stan_block(lines, "data"), lines[[1L]])
+  expect_identical(.lb_stan_block(lines, "parameters"), lines[[2L]])
+  expect_identical(.lb_stan_block(lines, "generated quantities"), lines[[3L]])
+  expect_length(.lb_stan_block(lines, "model"), 0L)
+  ## A multi-line block still ends at its own closing brace.
+  multi <- c("parameters {", "  real mu;", "  real<lower=0> s;", "}",
+             "model { target += 0; }")
+  expect_identical(.lb_stan_block(multi, "parameters"), multi[1:4])
+  ## So the one-line `parameters` block of a program whose generated
+  ## quantities declare the type reads as FALSE.
+  f <- withr::local_tempfile(fileext = ".stan")
+  writeLines(lines, f)
+  expect_false(.lb_stan_has_cholesky_corr(f))
+})
+
+test_that("the detection reads every program of the cell", {
+  ## A cell whose base program has no such parameter and whose `mixis`
+  ## program has one: a fit of that program reads the draws back, so
+  ## the cell is under the rule.
+  d <- withr::local_tempdir()
+  writeLines(c("parameters {", "  real mu;", "}", "model { target += 0; }"),
+             file.path(d, "base.stan"))
+  writeLines(c("parameters {", "  cholesky_factor_corr[3] L_1;", "}",
+               "model { target += 0; }"), file.path(d, "mix.stan"))
+  plain <- model_entry("chol_probe", class = "stan", fold_kind = "loo",
+                       family = "gaussian", data = file.path(d, "data.rds"),
+                       stan = file.path(d, "base.stan"))
+  expect_false(.lb_cell_has_cholesky_corr(plain))
+  expect_null(sampling_for(plain)$sig_figs)
+  with_mix <- plain
+  with_mix$programs <- list(mixis = file.path(d, "mix.stan"))
+  expect_true(.lb_cell_has_cholesky_corr(with_mix))
+  expect_identical(sampling_for(with_mix)$sig_figs, LB_SIG_FIGS_CHOLESKY)
+  ## Every built-in cell: the answer is the union over its programs, and
+  ## the cells of the rule are the ones whose programs declare the type.
+  for (id in registry_ids()) {
+    spec <- resolve_model(id)
+    files <- as.character(c(spec$stan %||% character(0),
+                            unlist(spec$programs %||% list(),
+                                   use.names = FALSE)))
+    hit <- any(vapply(files, function(r)
+      .lb_stan_has_cholesky_corr(.lb_cell_path(spec, r)), logical(1)))
+    expect_identical(.lb_cell_has_cholesky_corr(spec), hit, info = id)
+  }
 })
 
 test_that("a cholesky_factor_corr cell writes 18 significant digits", {
@@ -173,11 +225,42 @@ test_that("a directory of 8-digit output of such a cell stops a resume", {
     m <- lb_sampler_conflict(d, "sleep_group", 4000L, lb_cell_sampler(a, cl))
     expect_match(m, "sig_figs 8 -> 18", fixed = TRUE)
     expect_match(m, "another tag", fixed = TRUE)
-    expect_match(m, "the settings of the directory (sig_figs = 8)", fixed = TRUE)
-    ## The value of the directory continues it.
+    ## The message does not offer the 8 digits of the directory: new
+    ## reps at that precision fail. It names what CmdStan does instead.
+    expect_no_match(m, "settings of the directory", fixed = TRUE)
+    expect_match(m, "cholesky_corr_free when the CSV has 8 digits",
+                 fixed = TRUE)
+    expect_match(m, "CmdStan 2.39 has no such check", fixed = TRUE)
+    ## An explicit `sig_figs = 8` is the caller's own choice, and it
+    ## still resumes: the launch warns (`.lb_run_sweep_args()`).
     expect_null(lb_sampler_conflict(d, "sleep_group", 4000L,
                                     lb_cell_sampler(a8, cl)))
   }
+  ## A cell whose registry entry declares the precision: a manifest
+  ## without a sampler record holds output of that value, so the
+  ## resume continues.
+  ar <- parse_sweep_args(c("--models", "student_r2d2", "--methods", "psis",
+                           "--reps", "2", "--allow-reduced-reps",
+                           "--site", "local"))
+  pr <- .lb_plan_sweep_args(ar, fold_count = function(spec) 407L)
+  dr <- withr::local_tempdir()
+  saveRDS(data.frame(fold = 1L), file.path(dr, "student_r2d2_rep001.rds"))
+  write_sweep_manifest(dr, list(cells = "student_r2d2", methods = "psis",
+                                S = 4000L, reps = 2L, root = dr,
+                                site = "local"))
+  expect_identical(.lb_cell_registry_sig_figs("student_r2d2"), 18L)
+  expect_null(lb_sampler_conflict(dr, "student_r2d2", 4000L,
+                                  lb_cell_sampler(ar, pr$cells$student_r2d2)))
+  ## A launch of that cell at another precision still stops, and the
+  ## cell has no `cholesky_factor_corr` parameter, so the message keeps
+  ## the second way out.
+  ar8 <- ar
+  ar8$sampler_patch <- .lb_sampler_patch(sig_figs = 8)
+  m_r <- lb_sampler_conflict(dr, "student_r2d2", 4000L,
+                             lb_cell_sampler(ar8, pr$cells$student_r2d2))
+  expect_match(m_r, "sig_figs 18 -> 8", fixed = TRUE)
+  expect_match(m_r, "the settings of the directory (sig_figs = 18)",
+               fixed = TRUE)
   ## A directory that this version wrote resumes.
   d_new <- dir_of(lb_cell_sampler(a, cl))
   expect_null(lb_sampler_conflict(d_new, "sleep_group", 4000L,

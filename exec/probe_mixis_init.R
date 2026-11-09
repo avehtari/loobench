@@ -58,6 +58,8 @@ fit_c <- .lb_with_seed(seed, model$sample(
   data = sd, seed = seed, chains = sp$chains, parallel_chains = sp$chains,
   iter_warmup = sp$iter_warmup, iter_sampling = sp$iter_sampling,
   adapt_delta = sp$adapt_delta, max_treedepth = sp$max_treedepth,
+  ## The CSV precision of the cell, as `fit_one_target()` passes it.
+  sig_figs = sp$sig_figs,
   init = std$fit, refresh = 0, show_messages = FALSE))
 bal_in <- list(fit = fit_c, draws = fit_c$draws(),
                meta = list(cell = spec$id, rep_id = REP, target = "mix",

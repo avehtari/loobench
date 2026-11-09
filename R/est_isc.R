@@ -548,8 +548,12 @@ isc_log_lik <- function(ad, spec, bundle, config = list(), seed = NULL) {
   ## `generate_quantities()` does not accept `$sample()`'s
   ## `show_messages` / `show_exceptions` on every cmdstanr version, so
   ## they are not passed here.
+  ## `sig_figs` keeps the precision of the cell in the output CSV of
+  ## the pass; `fp$draws` goes in as a draws object, which cmdstanr
+  ## writes at the round-trip precision of `data.table::fwrite()`.
   gq <- model$generate_quantities(fitted_params = fp$draws, data = sd,
-                                  seed = seed, parallel_chains = fp$n_chains)
+                                  seed = seed, parallel_chains = fp$n_chains,
+                                  sig_figs = .lb_gq_sig_figs(spec))
   get_m <- function(v) unclass(posterior::as_draws_matrix(
     gq$draws(v, format = "matrix")))
   log_la <- get_m("log_lik_g_la")

@@ -15,7 +15,10 @@ sampling_for(spec, S = NULL)
 }
 \value{
 A list with \code{chains}, \code{iter_sampling}, \code{iter_warmup},
-\code{adapt_delta}, \code{max_treedepth}.
+\code{adapt_delta} and \code{max_treedepth}, plus \code{sig_figs} when the cell
+needs a CSV precision: the value of its registry entry, else 18
+(\link{LB_SIG_FIGS_CHOLESKY}) when a program of the cell declares a
+\code{cholesky_factor_corr} parameter.
 }
 \description{
 \link{SAMPLING_DEFAULTS} with the cell's \code{sampling} overrides applied, and

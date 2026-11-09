@@ -59,7 +59,9 @@
 #'   They index the columns of the bundle's `log_lik`, i.e. the
 #'   observations of the standata the bundle was fitted on.
 #' @param sig_figs significant digits of the generated-quantities
-#'   output; `NULL` is the CmdStan default (6). The brms
+#'   output; `NULL` is the CmdStan default (8). The adapter passes the
+#'   precision of the cell (18 for a cell with a `cholesky_factor_corr`
+#'   parameter, [sampling_for()]), and the brms
 #'   generated-quantities path passes 18.
 #' @return A function `(upars, sum_obs = TRUE)`; see
 #'   [brms_log_lik_upars()] for the two return shapes.
@@ -235,7 +237,12 @@ adapter_stan <- function() {
 
   adapter_base(list(standata = standata, n_obs = n_obs,
                     extract_log_lik = extract_log_lik,
+                    ## The precision of the cell reaches the
+                    ## generated-quantities output of the fold
+                    ## log-likelihood; the bundle names its cell.
                     log_lik_upars = function(bundle, obs_idx)
-                      stan_log_lik_upars(bundle, obs_idx),
+                      stan_log_lik_upars(
+                        bundle, obs_idx,
+                        sig_figs = .lb_gq_sig_figs((bundle$meta %||% list())$cell)),
                     y_bound = y_bound))
 }

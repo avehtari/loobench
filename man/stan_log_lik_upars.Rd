@@ -15,7 +15,9 @@ They index the columns of the bundle's \code{log_lik}, i.e. the
 observations of the standata the bundle was fitted on.}
 
 \item{sig_figs}{significant digits of the generated-quantities
-output; \code{NULL} is the CmdStan default (6). The brms
+output; \code{NULL} is the CmdStan default (8). The adapter passes the
+precision of the cell (18 for a cell with a \code{cholesky_factor_corr}
+parameter, \code{\link[=sampling_for]{sampling_for()}}), and the brms
 generated-quantities path passes 18.}
 }
 \value{

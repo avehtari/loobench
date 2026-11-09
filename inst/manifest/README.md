@@ -147,9 +147,9 @@ of 8 significant digits, `unconstrain_draws()` fails on a Cholesky
 correlation factor, which the moment matching of `psis_mm_int_an`
 needs. The other rows are empty and keep the value of the cell.
 
-A cell whose base program declares a `cholesky_factor_corr` parameter
-gets `sig_figs = 18` from the cell itself (`sampling_for()`), so the
-column is not needed for that reason: `sleep`, `sleep_t`,
+A cell one of whose Stan programs declares a `cholesky_factor_corr`
+parameter gets `sig_figs = 18` from the cell itself (`sampling_for()`),
+so the column is not needed for that reason: `sleep`, `sleep_t`,
 `sleep_group`, `sleep_t_group`, `gcse_n_group`, `pupil_group`,
 `pupil_sigma_group`, `verbagg_group` and `bangladesh_group`.  Stan
 checks every row of such a parameter for unit length when it reads
