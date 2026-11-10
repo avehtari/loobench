@@ -91,7 +91,7 @@
                   "method declares no gap column.")),
   list(
     test = function(tab) {
-      src <- as.character(tab$mcse_source)
+      src <- as.character(.lb_ar_col(tab, "mcse_source", NA_character_))
       !is.na(src) & src == "rss"
     },
     text = paste0("`mcse` is the per-fold RSS (`mcse_source = \"rss\"`), ",
@@ -101,7 +101,8 @@
                   "`mcse/sd` can read low.")),
   list(
     test = function(tab) {
-      v <- suppressWarnings(as.numeric(tab$n_mcse_dropped_reps))
+      v <- suppressWarnings(as.numeric(
+        .lb_ar_col(tab, "n_mcse_dropped_reps")))
       !is.na(v) & v > 0
     },
     text = paste0("In some reps a fold with a finite elpd has a non-finite ",

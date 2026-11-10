@@ -1,6 +1,6 @@
 # loobench glossary
 
-Last updated: 2026-11-08
+Last updated: 2026-11-10
 
 This document defines the terms of the `loobench` package and every
 column of its per-fold result frames and of its audit table.  The
@@ -373,12 +373,12 @@ the `*_brute_mmraw` columns that `brute_mm` writes (§3.4).
 `audit_table()` (`R/audit.R`) returns one row per (cell, method).  The
 error of rep `r` is `err_r = total_r - Σ_f elpd_ref_bar[f]`, where
 `elpd_ref_bar[f]` is the mean over reps of the reference on fold `f`.
-The frame order is `cell, class, fold_kind, S, method, arm, ref,
-ref_S, ref_sd, ref_n_reps, n_reps, n_folds, tot_bias, tot_bias_pred,
-tot_sd, tot_se, tot_rmse, tot_mcse, mcse_source, mcse_vs_sd,
-mcse_high, rmse_pred, pct_flagged, flag_rule, hostile_override,
-sd_vs_psis, n_dangerous_brute_folds, verdict, diag_OK,
-n_bias_pred_dropped_folds`.
+The frame order is the 31 columns `cell, class, fold_kind, S, method,
+arm, ref, ref_S, ref_sd, ref_n_reps, n_reps, n_folds, tot_bias,
+tot_bias_pred, tot_sd, tot_se, tot_rmse, tot_mcse, mcse_source,
+n_mcse_dropped_reps, mcse_vs_sd, mcse_high, rmse_pred, pct_flagged,
+flag_rule, hostile_override, sd_vs_psis, n_dangerous_brute_folds,
+verdict, diag_OK, n_bias_pred_dropped_folds`.
 
 | column | meaning |
 |---|---|

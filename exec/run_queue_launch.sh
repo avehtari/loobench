@@ -68,24 +68,89 @@ queue_pids() {
 # its working directory; no environment variable changes it.
 QUEUE_STATE_DEFAULT='refs_loobench/_queue/state.csv'
 
+# `realpath -m` of GNU coreutils resolves `.`, `..` and symlinks in a
+# path whose file does not exist yet. A system without it falls back to
+# the text comparison of `queue_pids_mine_text`.
+HAVE_REALPATH=0
+realpath -m / >/dev/null 2>&1 && HAVE_REALPATH=1
+
+# The working directory of a running process, from the process table.
+# A pid that stopped, a system without /proc and a directory that is
+# removed give the package tree of this launcher.
+proc_cwd() {
+  local d=""
+  d=$(readlink "/proc/$1/cwd" 2>/dev/null) || d=""
+  [ -n "$d" ] && [ -d "$d" ] || d="$LOOBENCH_DIR"
+  printf '%s\n' "$d"
+}
+
+# One state path, resolved against a working directory.
+resolve_state() {
+  local path=$1 base=$2
+  case "$path" in
+    /*) ;;
+    *) path="$base/$path" ;;
+  esac
+  realpath -m "$path" 2>/dev/null || printf '%s\n' "$path"
+}
+
+# The `--state` value of an argument list. Both forms of the flag: this
+# launcher writes `--state <path>`, and a queue started by hand can
+# write `--state=<path>`. A list with no `--state` word, and a `--state`
+# with no value, give the default state file of `exec/run_queue.R`.
+state_of_args() {
+  local args=" $1 " rest state
+  args=${args//--state=/--state }
+  case "$args" in
+    *" --state "*) rest=${args#* --state }
+                   state=${rest%% *} ;;
+    *) state="" ;;
+  esac
+  [ -n "$state" ] || state=$QUEUE_STATE_DEFAULT
+  printf '%s\n' "$state"
+}
+
 # The queue processes that use this state file. Two queues with two
 # state files (for example the default queue and a second queue with
 # session `lbqueue_ij`, `LOOBENCH_QUEUE_DIR=refs_loobench/_queue_ij`) can
 # run at the same time. Only a second queue on the same state file
 # double-submits.
 #
-# A process whose argument list has no `--state` word writes the default
-# state file, so it counts for this launcher only when this launcher
-# uses that default path. The argument list does not hold the working
-# directory of that process, so a queue without the flag in another
-# package tree writes another file and this guard still counts it: the
-# launch is refused and the user reads the pid.
+# The comparison is between absolute paths, so two spellings of one
+# file are one file. A relative `--state` value of a process is
+# relative to the working directory of that process, and a process
+# whose argument list has no `--state` word writes the default state
+# file in that directory. A queue in another package tree therefore
+# writes another file and does not refuse this launch.
 queue_pids_mine() {
+  if [ "$HAVE_REALPATH" = 0 ]; then
+    queue_pids_mine_text
+    return 0
+  fi
+  local pid args state mine
+  mine=$(resolve_state "$STATE" "$PWD")
+  for pid in $(queue_pids); do
+    args=$(ps -o args= -p "$pid" 2>/dev/null)
+    # The exact text of this launcher's state path first: the process
+    # table gives one string, so a path with a space cannot be cut out
+    # of it as a word.
+    case " ${args//--state=/--state } " in
+      *" --state $STATE "*) echo "$pid"; continue ;;
+    esac
+    state=$(state_of_args "$args")
+    if [ "$(resolve_state "$state" "$(proc_cwd "$pid")")" = "$mine" ]; then
+      echo "$pid"
+    fi
+  done
+  return 0
+}
+
+# The comparison for a system without `realpath -m`: the two spellings
+# of the state path of this launcher, as text.
+queue_pids_mine_text() {
   local pid args
   for pid in $(queue_pids); do
     args=$(ps -o args= -p "$pid" 2>/dev/null)
-    # Both forms of the flag: this launcher writes `--state <path>`, and
-    # a queue started by hand can write `--state=<path>`.
     args=${args//--state=/--state }
     case " $args " in
       *" --state $STATE_DIR/state.csv "*|*" --state $STATE "*) echo "$pid" ;;

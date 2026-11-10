@@ -323,7 +323,97 @@ trunc_pareto_raw_moments <- function(k, y, m_max = 4L) {
   out
 }
 
-#' Mean and variance of a GPD truncated to `[0, T]`.
+#' Normalized raw moments `E[(tau / y)^m]` of a standardized Pareto
+#' truncated to `[1, y]`, from `log(y)`.
+#'
+#' Every moment of `tau / y` is in `(0, 1]`, so the result is finite for
+#' a truncation point `y` whose own powers are above the largest double.
+#' With `q = y^(-1/k)`:
+#' `E[(tau/y)^m | tau <= y] = (q - y^(-m)) / ((m k - 1) (1 - q))`, the
+#' moment of [trunc_pareto_raw_moments()] divided by `y^m`.  The
+#' L'Hopital limit at `k = 1/m` is `m log(y) y^(-m) / (1 - y^(-m))`.
+#' `k <= 0` and `log_y <= 0` have no Pareto form and give NA.
+#' @noRd
+trunc_pareto_log_scaled_moments <- function(k, log_y, m_max = 4L) {
+  na_ret <- rep(NA_real_, m_max)
+  if (!is.finite(k) || !is.finite(log_y) || k <= 0 || log_y <= 0)
+    return(na_ret)
+  q <- exp(-log_y / k)
+  denom <- 1 - q
+  if (!is.finite(denom) || denom <= 0) return(na_ret)
+  out <- numeric(m_max)
+  for (m in seq_len(m_max)) {
+    y_m <- exp(-m * log_y)
+    if (abs(m * k - 1) < 1e-6) {
+      out[m] <- m * log_y * y_m / (1 - y_m)
+    } else {
+      out[m] <- (q - y_m) / ((m * k - 1) * denom)
+    }
+    if (!is.finite(out[m]) || out[m] < 0) return(na_ret)
+  }
+  out
+}
+
+#' The effective truncation point of the standardized Pareto, with its
+#' log and the name of the bound that sets it.
+#'
+#' `tau_eff = min(tau_phys, S^k)` with `tau_phys = 1 + k T / sigma`.
+#' `tau_eff` is `Inf` when `S^k` is above the largest double; `log_tau`
+#' stays finite, and the moment helpers read it.  The function is for
+#' `k > 0`: the exponential limit and a negative `k` do not truncate at
+#' a Pareto bound.
+#' @noRd
+trunc_gpd_tau_eff <- function(k, sigma, t_physical, S) {
+  no_phys <- !is.finite(t_physical) || t_physical <= 0
+  tau_sk <- S^k
+  log_tau_sk <- k * log(S)
+  if (no_phys) {
+    tau_phys <- Inf
+    log_tau_phys <- Inf
+    src_base <- "S^k (no physical bound)"
+  } else {
+    a <- k * t_physical / sigma
+    tau_phys <- 1 + a
+    ## `log1p()` of an argument at or below -1 is not a number, and a
+    ## `tau_phys` at or below 1 takes the `S^k` branch below, so the log
+    ## of the physical bound is only needed above 1.
+    log_tau_phys <- if (is.finite(tau_phys) && tau_phys > 1) log1p(a) else Inf
+    src_base <- NA_character_
+  }
+  if (!is.finite(tau_phys) || tau_phys <= 1)
+    return(list(tau_eff = tau_sk, log_tau = log_tau_sk,
+                src = if (no_phys) src_base else "S^k (tau_phys not usable)"))
+  if (tau_phys <= tau_sk)
+    return(list(tau_eff = tau_phys, log_tau = log_tau_phys,
+                src = "physical (y_max informative)"))
+  list(tau_eff = tau_sk, log_tau = log_tau_sk,
+       src = "S^k (y_max too loose)")
+}
+
+#' Mean and variance of a GPD truncated to `[0, T]`, in units of
+#' `c = (sigma / k) tau_eff`.
+#'
+#' `Y / c = tau / tau_eff - 1 / tau_eff`, so with the normalized Pareto
+#' moments `R_m = E[(tau / tau_eff)^m]`:
+#' `E[Y/c] = R_1 - 1/tau_eff` and
+#' `Var(Y/c) = R_2 - 2 R_1 / tau_eff + 1/tau_eff^2 - E[Y/c]^2`.
+#' Both are finite for every `k`, because `R_m` carries `log(tau_eff)`.
+#' NULL for a degenerate form: a truncation point at 1, a non-positive
+#' mean or a non-positive variance.
+#' @noRd
+trunc_gpd_scaled_mean_var <- function(k, log_tau) {
+  r <- trunc_pareto_log_scaled_moments(k, log_tau, m_max = 2L)
+  if (any(!is.finite(r))) return(NULL)
+  inv <- exp(-log_tau)
+  mu_s <- r[1L] - inv
+  var_s <- r[2L] - 2 * inv * r[1L] + inv^2 - mu_s^2
+  if (!is.finite(mu_s) || mu_s <= 0 || !is.finite(var_s) || var_s <= 0)
+    return(NULL)
+  list(mu = mu_s, var = var_s)
+}
+
+#' Mean and variance of a GPD truncated to `[0, T]`, in units of
+#' `exp(log_scale)`.
 #'
 #' `tau = 1 + k Y / sigma` is standardized Pareto with `alpha = 1/k`, so
 #' `Y <= T` is `tau <= tau_T = 1 + k T / sigma`.  The effective truncation
@@ -331,6 +421,20 @@ trunc_pareto_raw_moments <- function(k, y, m_max = 4L) {
 #' and the bound of the largest of S draws sets the truncation.  Then
 #' `E(Y | Y <= T) = sigma/k (mu_tau - 1)` and
 #' `Var(Y | Y <= T) = (sigma/k)^2 var_tau`.
+#'
+#' `mu` and `var` are in units of `exp(log_scale)` and
+#' `exp(2 log_scale)`.  `log_scale` is 0 while the moments themselves are
+#' representable, and `mu` and `var` are then the moments.  Above about
+#' `k = 43` at `S = 4000`, `tau_eff^2 = S^(2k)` is larger than the
+#' largest double, and the function returns the moments of `Y / c` with
+#' `c = (sigma / k) tau_eff` and `log_scale = log(sigma/k) + log(tau_eff)`
+#' ([trunc_gpd_scaled_mean_var()]).  A ratio of one degree in `Y`
+#' (`sqrt(var) / mu`, the MCSE over the mean) divides the scale out, so
+#' a caller of that form needs no branch.
+#'
+#' `tau_eff` is the truncation point, `Inf` when `S^k` is larger than the
+#' largest double.  It is a reported diagnostic, and the moments do not
+#' read it back.
 #'
 #' Two details: `tau_phys` has no `^(1/k)`, and a negative `k` (finite
 #' upper endpoint, mapping to `alpha > 0` invalid) falls back to the
@@ -340,12 +444,13 @@ trunc_gpd_mean_var <- function(k, sigma, t_physical, S) {
   if (!is.finite(k) || !is.finite(sigma) || !is.finite(S) ||
         sigma <= 0 || S <= 1)
     return(list(mu = NA_real_, var = NA_real_, tau_eff = NA_real_,
-                truncation_source = NA_character_))
+                log_scale = 0, truncation_source = NA_character_))
   no_phys <- !is.finite(t_physical) || t_physical <= 0
   ## Exponential limit at small k.
   if (abs(k) < 1e-3) {
     if (no_phys) {
       return(list(mu = sigma, var = sigma^2, tau_eff = NA_real_,
+                  log_scale = 0,
                   truncation_source = "S^k (no physical bound)"))
     }
     a <- t_physical / sigma
@@ -357,53 +462,57 @@ trunc_gpd_mean_var <- function(k, sigma, t_physical, S) {
       e2 <- sigma^2 * (2 - (2 + 2 * a + a^2) * exp(-a)) / (1 - exp(-a))
     }
     return(list(mu = mu, var = e2 - mu^2, tau_eff = NA_real_,
-                truncation_source = "exponential_limit"))
+                log_scale = 0, truncation_source = "exponential_limit"))
   }
   if (k < 0) {
     return(list(mu = sigma / (1 - k),
                 var = sigma^2 / ((1 - k)^2 * (1 - 2 * k)),
-                tau_eff = Inf,
+                tau_eff = Inf, log_scale = 0,
                 truncation_source = "none (bounded tail)"))
   }
-  tau_sk <- S^k
-  if (no_phys) {
-    tau_phys <- Inf
-    src_base <- "S^k (no physical bound)"
-  } else {
-    tau_phys <- 1 + k * t_physical / sigma
-    src_base <- NA_character_
-  }
-  if (!is.finite(tau_phys) || tau_phys <= 1) {
-    tau_eff <- tau_sk
-    src <- if (no_phys) src_base else "S^k (tau_phys not usable)"
-  } else if (tau_phys <= tau_sk) {
-    tau_eff <- tau_phys
-    src <- "physical (y_max informative)"
-  } else {
-    tau_eff <- tau_sk
-    src <- "S^k (y_max too loose)"
-  }
+  te <- trunc_gpd_tau_eff(k, sigma, t_physical, S)
+  tau_eff <- te$tau_eff
+  log_tau_eff <- te$log_tau
+  src <- te$src
   mu_te <- trunc_pareto_mean(k, tau_eff)
   var_te <- trunc_pareto_var(k, tau_eff)
-  if (!is.finite(mu_te) || !is.finite(var_te))
-    return(list(mu = NA_real_, var = NA_real_, tau_eff = tau_eff,
+  mu <- (sigma / k) * (mu_te - 1)
+  var <- (sigma / k)^2 * var_te
+  if (is.finite(mu) && is.finite(var))
+    return(list(mu = mu, var = var, tau_eff = tau_eff, log_scale = 0,
                 truncation_source = src))
-  list(mu = (sigma / k) * (mu_te - 1),
-       var = (sigma / k)^2 * var_te,
-       tau_eff = tau_eff, truncation_source = src)
+  ## A power of `tau_eff` is above the largest double: the same moments
+  ## in units of `c = (sigma / k) tau_eff`.
+  sc <- trunc_gpd_scaled_mean_var(k, log_tau_eff)
+  if (is.null(sc))
+    return(list(mu = NA_real_, var = NA_real_, tau_eff = tau_eff,
+                log_scale = 0, truncation_source = src))
+  list(mu = sc$mu, var = sc$var, tau_eff = tau_eff,
+       log_scale = log(sigma / k) + log_tau_eff, truncation_source = src)
 }
 
-#' Raw moments `E[Y^j]`, `j = 1..4`, of a GPD truncated to `[0, T]`.
+#' Raw moments `E[Y^j]`, `j = 1..4`, of a GPD truncated to `[0, T]`, in
+#' units of `exp(j log_scale)`.
 #'
 #' `Y = (sigma/k)(tau - 1)`, so
 #' `E[Y^j] = (sigma/k)^j sum_i C(j,i) (-1)^(j-i) E[tau^i]`.  At the
 #' exponential limit `Y ~ Exp(sigma)` truncated to `[0, T]` and
 #' `E[Y^j | Y <= T] = sigma^j j! pgamma(T/sigma, j+1) / (1 - exp(-T/sigma))`.
 #' `Y` is the excess over the threshold; the caller adds `u_thr` back.
+#'
+#' `log_scale` is 0 while every moment is representable, as in
+#' [trunc_gpd_mean_var()].  The fourth moment carries `tau_eff^4` and so
+#' reaches the largest double at about `k = 21` at `S = 4000`; above it
+#' the function returns the moments of `Y / c` with
+#' `c = (sigma / k) tau_eff`, `log_scale = log(sigma/k) + log(tau_eff)`.
+#' The caller scales the bulk moments and the threshold by the same
+#' factor; the Jensen terms of [higher_order_jensen()] are ratios of one
+#' degree and do not change.
 #' @noRd
 trunc_gpd_raw_moments <- function(k, sigma, t_physical, S) {
   na_ret <- list(mu = NA_real_, m2 = NA_real_, m3 = NA_real_, m4 = NA_real_,
-                 tau_eff = NA_real_, truncation_source = NA_character_)
+                 tau_eff = NA_real_, log_scale = 0,
+                 truncation_source = NA_character_)
   if (!is.finite(k) || !is.finite(sigma) || !is.finite(S) ||
         sigma <= 0 || S <= 1)
     return(na_ret)
@@ -411,7 +520,7 @@ trunc_gpd_raw_moments <- function(k, sigma, t_physical, S) {
   if (abs(k) < 1e-3) {
     if (no_phys) {
       return(list(mu = sigma, m2 = 2 * sigma^2, m3 = 6 * sigma^3,
-                  m4 = 24 * sigma^4, tau_eff = NA_real_,
+                  m4 = 24 * sigma^4, tau_eff = NA_real_, log_scale = 0,
                   truncation_source = "S^k (no physical bound)"))
     }
     a <- t_physical / sigma
@@ -422,41 +531,36 @@ trunc_gpd_raw_moments <- function(k, sigma, t_physical, S) {
       sigma^j * gamma(j + 1) * stats::pgamma(a, j + 1, lower.tail = TRUE) / denom_exp
     }
     return(list(mu = e_y_j(1), m2 = e_y_j(2), m3 = e_y_j(3), m4 = e_y_j(4),
-                tau_eff = NA_real_, truncation_source = "exponential_limit"))
+                tau_eff = NA_real_, log_scale = 0,
+                truncation_source = "exponential_limit"))
   }
-  tau_sk <- S^k
-  if (no_phys) {
-    tau_phys <- Inf
-    src_base <- "S^k (no physical bound)"
-  } else {
-    tau_phys <- 1 + k * t_physical / sigma
-    src_base <- NA_character_
-  }
-  if (!is.finite(tau_phys) || tau_phys <= 1) {
-    tau_eff <- tau_sk
-    src <- if (no_phys) src_base else "S^k (tau_phys not usable)"
-  } else if (tau_phys <= tau_sk) {
-    tau_eff <- tau_phys
-    src <- "physical (y_max informative)"
-  } else {
-    tau_eff <- tau_sk
-    src <- "S^k (y_max too loose)"
-  }
-  e_tau <- trunc_pareto_raw_moments(k, tau_eff, m_max = 4L)
-  if (any(!is.finite(e_tau)))
-    return(list(mu = NA_real_, m2 = NA_real_, m3 = NA_real_, m4 = NA_real_,
-                tau_eff = tau_eff, truncation_source = src))
+  te <- trunc_gpd_tau_eff(k, sigma, t_physical, S)
+  tau_eff <- te$tau_eff
+  src <- te$src
+  na_src <- list(mu = NA_real_, m2 = NA_real_, m3 = NA_real_, m4 = NA_real_,
+                 tau_eff = tau_eff, log_scale = 0, truncation_source = src)
   s_over_k <- sigma / k
-  e_tau_full <- c(1, e_tau)
-  e_y <- numeric(4)
-  for (j in 1:4) {
-    coef <- vapply(0:j,
-                   function(i) choose(j, i) * (-1)^(j - i) * e_tau_full[i + 1],
-                   numeric(1))
-    e_y[j] <- s_over_k^j * sum(coef)
+  ## `sum_i C(j,i) (-a)^(j-i) E[tau^i]` with `a = 1`, or `a = 1/tau_eff`
+  ## in the units of `c`.
+  binom_sum <- function(moments, a) vapply(1:4, function(j)
+    sum(vapply(0:j, function(i)
+      choose(j, i) * (-a)^(j - i) * moments[i + 1L], numeric(1))), numeric(1))
+  e_tau <- trunc_pareto_raw_moments(k, tau_eff, m_max = 4L)
+  if (all(is.finite(e_tau))) {
+    e_y <- s_over_k^(1:4) * binom_sum(c(1, e_tau), 1)
+    if (all(is.finite(e_y)))
+      return(list(mu = e_y[1], m2 = e_y[2], m3 = e_y[3], m4 = e_y[4],
+                  tau_eff = tau_eff, log_scale = 0, truncation_source = src))
   }
-  list(mu = e_y[1], m2 = e_y[2], m3 = e_y[3], m4 = e_y[4],
-       tau_eff = tau_eff, truncation_source = src)
+  ## A power of `tau_eff` is above the largest double: the same moments
+  ## in units of `c = (sigma / k) tau_eff`.
+  r <- trunc_pareto_log_scaled_moments(k, te$log_tau, m_max = 4L)
+  if (any(!is.finite(r))) return(na_src)
+  e_ys <- binom_sum(c(1, r), exp(-te$log_tau))
+  if (any(!is.finite(e_ys)) || e_ys[1L] <= 0) return(na_src)
+  list(mu = e_ys[1], m2 = e_ys[2], m3 = e_ys[3], m4 = e_ys[4],
+       tau_eff = tau_eff, log_scale = log(s_over_k) + te$log_tau,
+       truncation_source = src)
 }
 
 #' Higher-order Jensen bias from raw moments.
@@ -506,6 +610,21 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #'   also has the leverage-aware hybrid bound
 #'   `min(y_max, max_s exp(log_lik_s^full))`, it passes it as
 #'   `y_max_alt` and gets a parallel `_hybrid` set from the same GPD fit.
+#'
+#' # Large k
+#'
+#' With `y_max = Inf` the truncation point is the finite-sample cap
+#' `tau_eff = S^k`, and `tau_eff^2` is above the largest double at about
+#' `k = 43` for `S = 4000`.  The tail moments are therefore computed on
+#' the log scale, in units of `c = (sigma / k) tau_eff`
+#' (`trunc_gpd_mean_var()`), and the bulk takes the same units.
+#' `mcse_log` and the Jensen terms are ratios of one degree in `X`, so
+#' they stay finite for every `k` whose `mcse_log` is representable.
+#' `tau_eff` and `tau_eff_hybrid` are the truncation points themselves
+#' and are `Inf` where `S^k` is above the largest double (`k` above about
+#' 85.6 at `S = 4000`); they are reported diagnostics, and no field is
+#' derived from them.  The predictor is not validated for `k` above
+#' about 1.
 #'
 #' @param log_lik numeric S-vector of raw per-draw log-likelihood values.
 #'   Fewer than 50 finite values give an all-NA result.
@@ -574,11 +693,20 @@ truncgpd_mcse <- function(log_lik, y_max = Inf, y_max_alt = NULL) {
   combine_to_mcse <- function(mv) {
     if (!is.finite(mv$mu) || !is.finite(mv$var))
       return(list(mcse_log = NA_real_, bias_pred = NA_real_, ok = FALSE))
-    mu_tail_x <- u_thr + mv$mu
+    ## The tail moments are in units of `exp(mv$log_scale)`, which is 1
+    ## unless a power of `tau_eff` is above the largest double. The bulk
+    ## and the threshold take the same units, and `mcse_log` is a ratio
+    ## of one degree, so the unit divides out.
+    f <- exp(-(mv$log_scale %||% 0))
+    if (!is.finite(f))
+      return(list(mcse_log = NA_real_, bias_pred = NA_real_, ok = FALSE))
+    mu_tail_x <- u_thr * f + mv$mu
     v_tail_x <- mv$var
-    mu_total <- (1 - p_tail) * mu_bulk + p_tail * mu_tail_x
-    between <- (1 - p_tail) * p_tail * (mu_bulk - mu_tail_x)^2
-    v_total <- (1 - p_tail) * v_bulk + p_tail * v_tail_x + between
+    mu_bulk_s <- mu_bulk * f
+    v_bulk_s <- v_bulk * f^2
+    mu_total <- (1 - p_tail) * mu_bulk_s + p_tail * mu_tail_x
+    between <- (1 - p_tail) * p_tail * (mu_bulk_s - mu_tail_x)^2
+    v_total <- (1 - p_tail) * v_bulk_s + p_tail * v_tail_x + between
     if (!is.finite(v_total) || v_total <= 0 || mu_total <= 0)
       return(list(mcse_log = NA_real_, bias_pred = NA_real_, ok = FALSE))
     mcse_log <- sqrt(v_total / s_draws) / mu_total
@@ -588,19 +716,27 @@ truncgpd_mcse <- function(log_lik, y_max = Inf, y_max_alt = NULL) {
     if (!is.finite(mv_raw$mu) || !is.finite(mv_raw$m2) ||
           !is.finite(mv_raw$m3) || !is.finite(mv_raw$m4))
       return(higher_order_jensen(NA, NA, NA, NA, s_draws))
+    ## `E[Y^j]` is in units of `exp(j log_scale)`; the threshold and the
+    ## bulk moments take the same units. Every term of
+    ## `higher_order_jensen()` is a ratio of one degree in X, so the
+    ## unit divides out.
+    f <- exp(-(mv_raw$log_scale %||% 0))
+    if (!is.finite(f) || !is.finite(f^4))
+      return(higher_order_jensen(NA, NA, NA, NA, s_draws))
     ## E[X_tail^j] = sum_i C(j,i) u_thr^(j-i) E[Y^i].
     e_y_full <- c(1, mv_raw$mu, mv_raw$m2, mv_raw$m3, mv_raw$m4)
+    u_s <- u_thr * f
     m_tail <- numeric(4)
     for (j in 1:4) {
       coef <- vapply(0:j,
-                     function(i) choose(j, i) * u_thr^(j - i) * e_y_full[i + 1],
+                     function(i) choose(j, i) * u_s^(j - i) * e_y_full[i + 1],
                      numeric(1))
       m_tail[j] <- sum(coef)
     }
-    m1_x <- (1 - p_tail) * m1_bulk + p_tail * m_tail[1]
-    m2_x <- (1 - p_tail) * m2_bulk + p_tail * m_tail[2]
-    m3_x <- (1 - p_tail) * m3_bulk + p_tail * m_tail[3]
-    m4_x <- (1 - p_tail) * m4_bulk + p_tail * m_tail[4]
+    m1_x <- (1 - p_tail) * (m1_bulk * f) + p_tail * m_tail[1]
+    m2_x <- (1 - p_tail) * (m2_bulk * f^2) + p_tail * m_tail[2]
+    m3_x <- (1 - p_tail) * (m3_bulk * f^3) + p_tail * m_tail[3]
+    m4_x <- (1 - p_tail) * (m4_bulk * f^4) + p_tail * m_tail[4]
     higher_order_jensen(m1_x, m2_x, m3_x, m4_x, s_draws)
   }
   ## ---- Physical bound branch ----

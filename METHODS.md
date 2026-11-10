@@ -1131,7 +1131,12 @@ error.  In loobench:
 **`k_brute`.**  The k̂ of the raw held-out likelihood.  It is one
 input of rule B (§7.2).  The likelihood is bounded, so a large
 `k_brute` alone does not mean infinite variance.  The
-truncated-GPD fit of §10.2 uses the bound.
+truncated-GPD fit of §10.2 uses the bound.  On a conditional LOGO fold
+the per-draw group likelihood has a very wide spread, because every
+observation of the group shares the group-effect draws.  `k_brute` then
+grows in proportion to the spread of the group log-likelihood over the
+draws, and it can be far above 1.  Read such a value as "above 1", not
+as a number.
 
 ### 10.2 Truncated-GPD MCSE and Jensen bias of brute force
 
@@ -1159,6 +1164,13 @@ generalized Pareto distribution (GPD), truncated at a finite point
 4. Combine the empirical bulk (the `S − M` smallest values) and the
    truncated tail into a mixture mean `μ` and variance `v`.
 5. `mcse = sqrt(v / S) / μ` and `bias = −mcse² / 2`.
+
+Where `τ_eff²` is above the largest double (`k̂` above about 43 at
+`S = 4000`), the tail moments are computed on the log scale, in units
+of `c = (σ / k̂) τ_eff`.  `mcse` and `bias` are ratios of one degree in
+the summand, so the unit divides out and both stay finite where their
+own value is representable; the reported `τ_eff` is `Inf` where `S^k̂` is above the
+largest double (`k̂` above about 85.6 at `S = 4000`).
 
 The GPD fit must run on the raw summand.  Pareto smoothing replaces
 the top order statistics by their expected values and biases `k̂`

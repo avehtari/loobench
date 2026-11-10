@@ -26,11 +26,17 @@ QUEUE_STATE_DEFAULT <- "refs_loobench/_queue/state.csv"
 ## it. `--state <path>` is the form the launcher writes, `--state=<path>`
 ## the form of a queue started by hand, and `state = NULL` a queue whose
 ## argument list has no `--state` word.
-queue_proc <- function(pid, state = NULL, eq = FALSE, comm = "R") {
+##
+## `cwd` is the working directory of the process, which the launcher
+## reads with `readlink /proc/<pid>/cwd` to resolve a relative state
+## path: `"@pkg"` is the package tree of the launch, `"@other"` another
+## tree, and `NULL` is a pid that the process table does not hold.
+queue_proc <- function(pid, state = NULL, eq = FALSE, comm = "R",
+                       cwd = NULL) {
   flag <- if (is.null(state)) ""
           else if (eq) paste0(" --state=", state)
           else paste0(" --state ", state)
-  list(pid = as.integer(pid), comm = comm,
+  list(pid = as.integer(pid), comm = comm, cwd = cwd,
        args = paste0("/usr/lib/R/bin/exec/R --no-echo --no-restore",
                      " --file=exec/run_queue.R --args", flag,
                      " --poll-sec 120"))
@@ -51,6 +57,8 @@ queue_launch_with_stubs <- function(queue_args = character(0),
   bin <- file.path(d, "bin")
   dir.create(bin)
   pkg <- file.path(d, "pkg")
+  other <- file.path(d, "other")
+  dir.create(other)
   dir.create(file.path(pkg, "exec"), recursive = TRUE)
   file.create(file.path(pkg, "exec", "run_queue.R"))
   file.create(file.path(pkg, "exec", "run_sweep_launch.sh"))
@@ -82,10 +90,32 @@ queue_launch_with_stubs <- function(queue_args = character(0),
     writeLines(c("#!/bin/sh",
                  sprintf("printf '%%s\\n' \"$@\" >> \"$STUB_DIR/%s\"", nm)),
                file.path(bin, nm))
-  Sys.chmod(file.path(bin, c("tmux", "pgrep", "ps", "kill", "Rscript")), "0755")
-  for (p in procs)
+  ## The launcher reads the working directory of a queue process with
+  ## `readlink /proc/<pid>/cwd`. The stub answers that path from a file
+  ## per pid, and a pid with no file is a pid that the process table
+  ## does not hold. Every other path goes to the real readlink.
+  rl <- unname(Sys.which("readlink"))
+  if (!nzchar(rl)) rl <- "/bin/readlink"
+  writeLines(c("#!/bin/sh",
+               "case \"$1\" in",
+               "  /proc/*/cwd)",
+               "    p=${1#/proc/}; p=${p%/cwd}",
+               "    if [ -f \"$STUB_DIR/cwd.$p\" ]; then",
+               "      cat \"$STUB_DIR/cwd.$p\"; exit 0",
+               "    fi",
+               "    exit 1 ;;",
+               "esac",
+               sprintf("exec %s \"$@\"", rl)),
+             file.path(bin, "readlink"))
+  Sys.chmod(file.path(bin, c("tmux", "pgrep", "ps", "kill", "Rscript",
+                             "readlink")), "0755")
+  for (p in procs) {
     writeLines(c(p$comm %||% "R", p$args),
                file.path(d, sprintf("proc.%d", as.integer(p$pid))))
+    if (!is.null(p$cwd))
+      writeLines(switch(p$cwd, "@pkg" = pkg, "@other" = other, p$cwd),
+                 file.path(d, sprintf("cwd.%d", as.integer(p$pid))))
+  }
   if (length(procs))
     writeLines(vapply(procs, function(p) as.character(as.integer(p$pid)),
                       character(1)),
@@ -203,6 +233,46 @@ test_that("a queue on another state file does not refuse a launch", {
   expect_true(r$started)
   expect_true(grepl("--state refs_loobench/_queue/state.csv", r$inner,
                     fixed = TRUE))
+})
+
+test_that("a relative state path of the package tree refuses a launch", {
+  skip_queue_launcher()
+  ## One file has many spellings. The guard resolves the `--state` value
+  ## of the process against the working directory of that process, and
+  ## compares absolute paths.
+  rel <- "./refs_loobench/_queue/../_queue/state.csv"
+  r <- queue_launch_with_stubs(
+    procs = list(queue_proc(4721, rel, cwd = "@pkg")))
+  expect_equal(r$status, 4L, info = paste(r$out, collapse = "\n"))
+  expect_true(any(grepl("(pid 4721", r$out, fixed = TRUE)))
+  expect_false(r$started)
+  expect_identical(r$inner, "")
+  ## The `=` form of the flag resolves the same way.
+  r_eq <- queue_launch_with_stubs(
+    procs = list(queue_proc(4721, rel, eq = TRUE, cwd = "@pkg")))
+  expect_equal(r_eq$status, 4L, info = paste(r_eq$out, collapse = "\n"))
+})
+
+test_that("the same relative state path in another tree does not refuse", {
+  skip_queue_launcher()
+  ## The text of the two paths is the same, the files are not: the
+  ## process runs in another package tree and writes the state file of
+  ## that tree.
+  rel <- "./refs_loobench/_queue/../_queue/state.csv"
+  r <- queue_launch_with_stubs(
+    procs = list(queue_proc(4722, rel, cwd = "@other")))
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(any(grepl("different state file", r$out, fixed = TRUE)))
+  expect_true(any(grepl("(pid 4722", r$out, fixed = TRUE)))
+  expect_true(r$started)
+  expect_true(grepl("--state refs_loobench/_queue/state.csv", r$inner,
+                    fixed = TRUE))
+  ## A process in another tree without the flag writes the default state
+  ## file of that tree, which is another file as well.
+  r2 <- queue_launch_with_stubs(
+    procs = list(queue_proc(4723, cwd = "@other")))
+  expect_equal(r2$status, 0L, info = paste(r2$out, collapse = "\n"))
+  expect_true(any(grepl("different state file", r2$out, fixed = TRUE)))
 })
 
 test_that("status lists every queue process", {

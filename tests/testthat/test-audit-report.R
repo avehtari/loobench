@@ -212,6 +212,32 @@ test_that("the report marks a brute row that has no predicted bias", {
   expect_false(any(grepl("[7]", md2, fixed = TRUE)))
 })
 
+test_that("a table without the dropped-record columns renders", {
+  ## Every footnote reads its column through `.lb_ar_col()`, so a table
+  ## that carries neither count column still renders, and the markers of
+  ## the two counts are absent.
+  root <- audit_toy_root()
+  tab <- ar_toy_table(root)
+  tab$mcse_source <- "ij"
+  tab <- tab[, setdiff(names(tab), c("n_mcse_dropped_reps",
+                                     "n_bias_pred_dropped_folds")),
+             drop = FALSE]
+  expect_false("n_mcse_dropped_reps" %in% names(tab))
+  md <- audit_report_md(tab)
+  expect_type(md, "character")
+  expect_false(any(grepl("[5]", md, fixed = TRUE)))
+  expect_false(any(grepl("[6]", md, fixed = TRUE)))
+  expect_false(any(grepl("n_mcse_dropped_reps", md, fixed = TRUE)))
+  ## The roxygen example of `audit_report_md()` is such a table.
+  ex <- data.frame(cell = "sleep", class = "brms", fold_kind = "loo",
+                   S = 4000L, method = "psis", ref = "cvbridge_mm@S16000",
+                   n_reps = 100L, n_folds = 144L, tot_bias = 1.22,
+                   tot_sd = 0.51, tot_mcse = 0.5, mcse_source = "ij",
+                   pct_flagged = 2.2, verdict = "borderline",
+                   diag_OK = "YES", stringsAsFactors = FALSE)
+  expect_type(audit_report_md(ex), "character")
+})
+
 test_that("a report with no accepted change has no footnote section", {
   root <- audit_toy_root()
   tab <- ar_toy_table(root)

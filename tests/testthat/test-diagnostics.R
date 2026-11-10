@@ -104,6 +104,87 @@ test_that("truncgpd_mcse guards degenerate input", {
   expect_false(is.na(out2$mcse_truncgpd))
 })
 
+test_that("truncgpd_mcse gives an all-NA row with fewer than five exceedances", {
+  ## The GPD needs five positive exceedances over the threshold. A
+  ## constant vector has none, and a vector with a spread of thousands
+  ## of nat has fewer than five: `exp()` of the other draws is 0.
+  expect_true(all(is.na(unlist(truncgpd_mcse(rep(0, 100))))))
+  set.seed(99L)
+  far <- 2800 * as.numeric(stats::rnorm(4000L))
+  expect_true(all(is.na(unlist(truncgpd_mcse(far, y_max = Inf)))))
+  ## A fit that raises is caught, and the row is the same all-NA row.
+  testthat::local_mocked_bindings(
+    gpdfit = function(...) stop("gpdfit failed"), .package = "loo")
+  expect_true(all(is.na(unlist(truncgpd_mcse(fixtures$ll_long, y_max = 1)))))
+})
+
+test_that("truncgpd_mcse keeps its values at a moderate k", {
+  ## STORED-VALUE TEST. The literals are the values of this fixed input,
+  ## printed to 17 significant digits. The tail moments are computed on
+  ## the log scale; at a `k` where every power of `tau_eff` is
+  ## representable the result is the same number.
+  set.seed(777L)
+  ll <- as.numeric(stats::rnorm(2000L, -1.5, 1.0))
+  phys <- truncgpd_mcse(ll, y_max = 1)
+  hyb <- truncgpd_mcse(ll, y_max = Inf, y_max_alt = 0.25)
+  expect_equal(phys$k_truncgpd, 0.46038313660700997, tolerance = 1e-10)
+  expect_equal(phys$mcse_truncgpd, 0.018767940506896369, tolerance = 1e-10)
+  expect_equal(phys$bias_jensen_higher_truncgpd, -0.00017609862350774898,
+               tolerance = 1e-10)
+  expect_equal(hyb$mcse_truncgpd_hybrid, 0.036001388681549604,
+               tolerance = 1e-10)
+})
+
+test_that("truncgpd_mcse is finite at a large k with no physical bound", {
+  ## With `y_max = Inf` the truncation point is the finite-sample cap
+  ## `tau_eff = S^k`. At `S = 4000` and `k` above about 43, `S^(2k)` is
+  ## above the largest double, and above about `k = 85.6` so is `S^k`.
+  ## `mcse_log` is a ratio of one degree in the summand, so it stays
+  ## moderate and must be finite.
+  set.seed(99L)
+  z <- as.numeric(stats::rnorm(4000L))
+  out <- lapply(c(207, 345), function(s) truncgpd_mcse(s * z, y_max = Inf))
+  ks <- vapply(out, function(d) as.numeric(d$k_truncgpd), numeric(1))
+  expect_gt(ks[[1L]], 60)
+  expect_gt(ks[[2L]], 100)
+  for (d in out) {
+    expect_true(is.finite(d$mcse_truncgpd))
+    expect_true(is.finite(d$bias_jensen_truncgpd))
+    expect_equal(d$bias_jensen_truncgpd, -d$mcse_truncgpd^2 / 2,
+                 tolerance = 1e-12)
+    ## The third and fourth moments take the same scale, so the
+    ## higher-order fields are finite too.
+    expect_true(is.finite(d$bias_jensen_higher_truncgpd))
+    expect_true(is.finite(d$skew_corr_truncgpd))
+    expect_true(is.finite(d$kurt_corr_truncgpd))
+  }
+  ## `tau_eff = S^k` is above the largest double at `k = 103` and is
+  ## reported as `Inf`; no field is derived from it.
+  expect_true(is.finite(out[[1L]]$tau_eff))
+  expect_identical(out[[2L]]$tau_eff, Inf)
+  ## The value follows the closed form of the cap. For `k > 1` and
+  ## `tau_eff = S^k` the truncated tail has
+  ## `var / mean^2 = (k-1)^2 S (1 - 1/S) / (2k-1) - 1` up to a term of
+  ## order `S^(1-k)`, and the tail-dominated total gives
+  ## `mcse_log = sqrt((ratio + 1 - p) / (p S))` with `p = M / S`.
+  cap_mcse <- function(k, S = 4000) {
+    m <- max(as.integer(min(floor(0.2 * S), floor(3 * sqrt(S)))), 5L)
+    p <- m / S
+    ratio <- (k - 1)^2 * S * (1 - 1 / S) / (2 * k - 1) - 1
+    sqrt((ratio + 1 - p) / (p * S))
+  }
+  for (i in seq_along(out))
+    expect_equal(out[[i]]$mcse_truncgpd, cap_mcse(ks[[i]]), tolerance = 1e-3,
+                 info = sprintf("k = %g", ks[[i]]))
+  ## The same form holds where both the plain and the log-scale moments
+  ## are representable, and the values increase with k.
+  mod <- truncgpd_mcse(140 * z, y_max = Inf)
+  expect_gt(mod$k_truncgpd, 40)
+  expect_equal(mod$mcse_truncgpd, cap_mcse(mod$k_truncgpd), tolerance = 1e-3)
+  expect_lt(mod$mcse_truncgpd, out[[1L]]$mcse_truncgpd)
+  expect_lt(out[[1L]]$mcse_truncgpd, out[[2L]]$mcse_truncgpd)
+})
+
 # ── ij_total_mcse ────────────────────────────────────────────────────
 
 test_that("ij_total_mcse returns NA instead of raising", {

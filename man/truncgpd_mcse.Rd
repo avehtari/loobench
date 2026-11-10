@@ -46,6 +46,21 @@ also has the leverage-aware hybrid bound
 \code{y_max_alt} and gets a parallel \verb{_hybrid} set from the same GPD fit.
 }
 }
+\section{Large k}{
+With \code{y_max = Inf} the truncation point is the finite-sample cap
+\code{tau_eff = S^k}, and \code{tau_eff^2} is above the largest double at about
+\code{k = 43} for \code{S = 4000}.  The tail moments are therefore computed on
+the log scale, in units of \verb{c = (sigma / k) tau_eff}
+(\code{trunc_gpd_mean_var()}), and the bulk takes the same units.
+\code{mcse_log} and the Jensen terms are ratios of one degree in \code{X}, so
+they stay finite for every \code{k} whose \code{mcse_log} is representable.
+\code{tau_eff} and \code{tau_eff_hybrid} are the truncation points themselves
+and are \code{Inf} where \code{S^k} is above the largest double (\code{k} above about
+85.6 at \code{S = 4000}); they are reported diagnostics, and no field is
+derived from them.  The predictor is not validated for \code{k} above
+about 1.
+}
+
 \examples{
 set.seed(1)
 truncgpd_mcse(rnorm(4000, -2, 1), y_max = 1)$mcse_truncgpd
