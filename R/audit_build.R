@@ -89,6 +89,134 @@
   path
 }
 
+## ── The steps of a build ───────────────────────────────────────────────
+
+## One table per method S, bound into one table; the provenance of the
+## first is kept with `S` set to the full vector.
+#' @noRd
+.lb_au_bind_S <- function(parts, S) {
+  parts <- Filter(Negate(is.null), parts)
+  if (!length(parts)) return(NULL)
+  prov <- attr(parts[[1L]], "provenance")
+  out <- do.call(rbind, parts)
+  rownames(out) <- NULL
+  if (is.list(prov)) prov$S <- S
+  attr(out, "provenance") <- prov
+  out
+}
+
+## The two audit tables of a build, each over every method S: the cells
+## with a reference ([audit_table()]) and the cells without one
+## ([audit_table_noref()]).
+##
+## A cell that declares a reference but has no usable reference value is
+## reported without a reference and stays in `ref_missing`, because its
+## audit against the reference is not done.
+#' @noRd
+.lb_au_build_tables <- function(root, ref_cells, noref_cells, methods, S,
+                                ref_S, arm_priority, log) {
+  tab <- if (length(ref_cells)) .lb_au_bind_S(lapply(S, function(s)
+    audit_table(root = root, cells = ref_cells, methods = methods, S = s,
+                ref_S = ref_S, arm_priority = arm_priority)), S)
+  if (!is.null(tab) && !nrow(tab)) tab <- NULL
+  noref_tab <- if (length(noref_cells)) .lb_au_bind_S(lapply(S, function(s)
+    audit_table_noref(root = root, cells = noref_cells, methods = methods,
+                      S = s, arm_priority = arm_priority)), S)
+  ref_missing <- character(0)
+  no_row <- setdiff(ref_cells, as.character(tab$cell))
+  if (length(no_row))
+    ref_missing <- Filter(function(c)
+      isFALSE(.lb_reference_usable(root, c, S[[1L]], ref_S)), no_row)
+  if (length(ref_missing)) {
+    log("build_audit.R: reference missing or unusable, reported without a reference: %s",
+        paste(ref_missing, collapse = ", "))
+    fb <- .lb_au_bind_S(lapply(S, function(s)
+      audit_table_noref(root = root, cells = ref_missing, methods = methods,
+                        S = s, arm_priority = arm_priority)), S)
+    if (!is.null(fb)) {
+      prov <- attr(noref_tab %||% fb, "provenance")
+      noref_tab <- rbind(noref_tab, fb)
+      rownames(noref_tab) <- NULL
+      attr(noref_tab, "provenance") <- prov
+    }
+  }
+  list(tab = tab, noref = noref_tab, ref_missing = ref_missing)
+}
+
+## One progress line per requested cell: the line of the audit against
+## a reference, or the line of the audit without one for a cell that has
+## no reference or no reference value.
+#' @noRd
+.lb_au_build_cell_lines <- function(cells, noref_cells, ref_missing, tab,
+                                    noref_tab, log) {
+  for (c in cells)
+    log("%s", if (c %in% c(noref_cells, ref_missing))
+                .lb_audit_noref_line(c, noref_tab[noref_tab$cell == c, ,
+                                                  drop = FALSE])
+              else .lb_audit_cell_line(c, tab[tab$cell == c, , drop = FALSE]))
+  invisible(NULL)
+}
+
+## The reference drift table of the cells with a reference, or NULL.
+#' @noRd
+.lb_au_build_drift <- function(root, ref_cells, S, ref_S, drift) {
+  if (!isTRUE(drift) || !length(ref_cells)) return(NULL)
+  tab <- reference_drift(root = root, cells = ref_cells, S_low = S[[1L]],
+                         S_high = ref_S)
+  if (!is.null(tab) && nrow(tab)) return(tab)
+  lb_log("build_audit.R: no cell produced a drift row; the drift table is skipped")
+  NULL
+}
+
+## Write the tables and the report under `dest`. Every `.rds` goes
+## through `safe_saveRDS()`, which refuses to follow a symlink and
+## refuses to write inside a protected tree.
+#' @noRd
+.lb_au_build_write <- function(tab, noref_tab, drift_tab, lines, dest, md) {
+  rds <- NA_character_
+  if (!is.null(tab))
+    rds <- safe_saveRDS(tab, file.path(dest, "audit_table.rds"))
+  noref_rds <- NA_character_
+  if (!is.null(noref_tab))
+    noref_rds <- safe_saveRDS(noref_tab,
+                              file.path(dest, "audit_noref_table.rds"))
+  md_path <- .lb_write_lines_safe(lines, md)
+  drift_rds <- NA_character_
+  if (!is.null(drift_tab))
+    drift_rds <- safe_saveRDS(drift_tab,
+                              file.path(dest, "reference_drift_table.rds"))
+  list(rds = rds, noref_rds = noref_rds, drift_rds = drift_rds, md = md_path)
+}
+
+## The closing log block: the provenance stamp, one line per file
+## written, and the counts. These lines are not quiet: a build always
+## states what it wrote.
+#' @noRd
+.lb_au_build_log <- function(tab, noref_tab, drift_tab, paths, lines, cells,
+                             scored, skipped) {
+  prov <- attr(tab %||% noref_tab, "provenance")
+  for (ln in .lb_audit_provenance_lines(prov)) lb_log("%s", ln)
+  if (!is.na(paths$rds))
+    lb_log("wrote %s (%d row(s), %d column(s), provenance kept: %s)",
+           paths$rds, nrow(tab), ncol(tab),
+           if (is.list(attr(readRDS(paths$rds), "provenance"))) "yes" else "NO")
+  if (!is.na(paths$noref_rds))
+    lb_log("wrote %s (%d row(s), cells without a reference)", paths$noref_rds,
+           nrow(noref_tab))
+  lb_log("wrote %s (%d line(s))", paths$md, length(lines))
+  if (!is.na(paths$drift_rds))
+    lb_log("wrote %s (%d row(s))", paths$drift_rds, nrow(drift_tab))
+  n_rows <- (if (is.null(tab)) 0L else nrow(tab)) +
+    (if (is.null(noref_tab)) 0L else nrow(noref_tab))
+  lb_log("cells scored %d/%d, skipped %d, rows %d, methods %d",
+         length(scored), length(cells), length(skipped), n_rows,
+         length(unique(c(as.character(tab$method),
+                         as.character(noref_tab$method)))))
+  if (length(skipped))
+    lb_log("skipped: %s", paste(skipped, collapse = ", "))
+  invisible(NULL)
+}
+
 ## ── Entry point ────────────────────────────────────────────────────────
 
 #' @noRd
@@ -143,46 +271,13 @@
     log("build_audit.R: %d cell(s) without a reference: %s", length(noref_cells),
         paste(noref_cells, collapse = ", "))
 
-  ## One table per method S, bound into one table; the provenance of
-  ## the first is kept with `S` set to the full vector.
-  bind_S <- function(parts) {
-    parts <- Filter(Negate(is.null), parts)
-    if (!length(parts)) return(NULL)
-    prov <- attr(parts[[1L]], "provenance")
-    out <- do.call(rbind, parts)
-    rownames(out) <- NULL
-    if (is.list(prov)) prov$S <- S
-    attr(out, "provenance") <- prov
-    out
-  }
-  tab <- if (length(ref_cells)) bind_S(lapply(S, function(s)
-    audit_table(root = root, cells = ref_cells, methods = methods, S = s,
-                ref_S = ref_S, arm_priority = arm_priority)))
-  if (!is.null(tab) && !nrow(tab)) tab <- NULL
-  noref_tab <- if (length(noref_cells)) bind_S(lapply(S, function(s)
-    audit_table_noref(root = root, cells = noref_cells, methods = methods, S = s,
-                      arm_priority = arm_priority)))
-  ## A cell that declares a reference but has no usable reference value
-  ## is reported without a reference; it stays in `skipped` (status 2),
-  ## because its audit against the reference is not done.
-  ref_missing <- character(0)
-  no_row <- setdiff(ref_cells, as.character(tab$cell))
-  if (length(no_row))
-    ref_missing <- Filter(function(c)
-      isFALSE(.lb_reference_usable(root, c, S[[1L]], ref_S)), no_row)
-  if (length(ref_missing)) {
-    log("build_audit.R: reference missing or unusable, reported without a reference: %s",
-        paste(ref_missing, collapse = ", "))
-    fb <- bind_S(lapply(S, function(s)
-      audit_table_noref(root = root, cells = ref_missing, methods = methods, S = s,
-                        arm_priority = arm_priority)))
-    if (!is.null(fb)) {
-      prov <- attr(noref_tab %||% fb, "provenance")
-      noref_tab <- rbind(noref_tab, fb)
-      rownames(noref_tab) <- NULL
-      attr(noref_tab, "provenance") <- prov
-    }
-  }
+  ## A cell whose reference value is missing or unusable goes to
+  ## `ref_missing`, and stays in `skipped` (status 2).
+  built <- .lb_au_build_tables(root, ref_cells, noref_cells, methods, S,
+                               ref_S, arm_priority, log)
+  tab <- built$tab
+  noref_tab <- built$noref
+  ref_missing <- built$ref_missing
   if (is.null(tab) && is.null(noref_tab)) {
     lb_log("build_audit.R: the audit table is EMPTY; nothing was written")
     return(invisible(list(status = 1L, table = NULL, noref = NULL, drift = NULL,
@@ -197,59 +292,21 @@
                                                as.character(noref_tab$cell)))),
                     ref_missing)
   skipped <- setdiff(cells, scored)
-  for (c in cells)
-    log("%s", if (c %in% c(noref_cells, ref_missing))
-                .lb_audit_noref_line(c, noref_tab[noref_tab$cell == c, , drop = FALSE])
-              else .lb_audit_cell_line(c, tab[tab$cell == c, , drop = FALSE]))
+  .lb_au_build_cell_lines(cells, noref_cells, ref_missing, tab, noref_tab, log)
 
-  drift_tab <- NULL
-  if (isTRUE(drift) && length(ref_cells)) {
-    drift_tab <- reference_drift(root = root, cells = ref_cells, S_low = S[[1L]],
-                                 S_high = ref_S)
-    if (is.null(drift_tab) || !nrow(drift_tab)) {
-      lb_log("build_audit.R: no cell produced a drift row; the drift table is skipped")
-      drift_tab <- NULL
-    }
-  }
+  drift_tab <- .lb_au_build_drift(root, ref_cells, S, ref_S, drift)
 
   lines <- audit_report_md(tab, drift = drift_tab, noref = noref_tab)
 
-  rds <- NA_character_
-  if (!is.null(tab)) rds <- safe_saveRDS(tab, file.path(dest, "audit_table.rds"))
-  noref_rds <- NA_character_
-  if (!is.null(noref_tab))
-    noref_rds <- safe_saveRDS(noref_tab, file.path(dest, "audit_noref_table.rds"))
-  md_path <- .lb_write_lines_safe(lines, md_dest)
-  drift_rds <- NA_character_
-  if (!is.null(drift_tab))
-    drift_rds <- safe_saveRDS(drift_tab,
-                              file.path(dest, "reference_drift_table.rds"))
-
-  prov <- attr(tab %||% noref_tab, "provenance")
-  for (ln in .lb_audit_provenance_lines(prov)) lb_log("%s", ln)
-  if (!is.na(rds))
-    lb_log("wrote %s (%d row(s), %d column(s), provenance kept: %s)", rds,
-           nrow(tab), ncol(tab),
-           if (is.list(attr(readRDS(rds), "provenance"))) "yes" else "NO")
-  if (!is.na(noref_rds))
-    lb_log("wrote %s (%d row(s), cells without a reference)", noref_rds,
-           nrow(noref_tab))
-  lb_log("wrote %s (%d line(s))", md_path, length(lines))
-  if (!is.na(drift_rds))
-    lb_log("wrote %s (%d row(s))", drift_rds, nrow(drift_tab))
-  n_rows <- (if (is.null(tab)) 0L else nrow(tab)) +
-    (if (is.null(noref_tab)) 0L else nrow(noref_tab))
-  lb_log("cells scored %d/%d, skipped %d, rows %d, methods %d",
-         length(scored), length(cells), length(skipped), n_rows,
-         length(unique(c(as.character(tab$method), as.character(noref_tab$method)))))
-  if (length(skipped))
-    lb_log("skipped: %s", paste(skipped, collapse = ", "))
+  paths <- .lb_au_build_write(tab, noref_tab, drift_tab, lines, dest, md_dest)
+  .lb_au_build_log(tab, noref_tab, drift_tab, paths, lines, cells, scored,
+                   skipped)
 
   status <- if (length(skipped)) 2L else 0L
   invisible(list(status = status, table = tab, noref = noref_tab,
-                 drift = drift_tab, markdown = lines, out_rds = rds,
-                 noref_rds = noref_rds, drift_rds = drift_rds,
-                 md = md_path, cells = cells, scored = scored,
+                 drift = drift_tab, markdown = lines, out_rds = paths$rds,
+                 noref_rds = paths$noref_rds, drift_rds = paths$drift_rds,
+                 md = paths$md, cells = cells, scored = scored,
                  skipped = skipped, ref_missing = ref_missing,
                  dry_run = isTRUE(dry_run)))
 }

@@ -182,11 +182,8 @@
   if (identical(spec$class, "brms") && !is.null(sd) && !gq) {
     add(.lb_cc_try(2L, "one grouping factor", function() {
       fam <- .lb_family_name(spec, data)
-      ## `[[` and not `$`: `$` on a list matches a longer name with the
-      ## same start, and `adapter_opts` comes from the user entry.
-      sig <- spec$adapter_opts[["sigma_re"]] %||% "Z_2_sigma_1"
-      .lb_check_single_grouping(sd, has_sigma_re = identical(fam, "gaussian") &&
-                                  !is.null(sd[[sig]]))
+      .lb_check_single_grouping(
+        sd, has_sigma_re = .lb_dup_has_sigma_re(sd, fam, spec$adapter_opts))
       "at most one grouping factor on mu"
     }, paste0("the R rebuild supports one grouping factor on mu (plus a sigma random ",
               "effect); set adapter_opts = list(log_lik = \"gq\") for more")))
@@ -569,69 +566,99 @@ LB_CC_TOL <- 1e-6
 #' @noRd
 .lb_cc_alpha <- function(nf) exp(seq(-1, 1, length.out = nf))
 
+## The rows of one step: `add()` appends a row block, `failed()` reports
+## a `fail` row in this step, and `rows()` binds the blocks.
+#' @noRd
+.lb_cc_acc <- function() {
+  out <- list()
+  list(add = function(row) out[[length(out) + 1L]] <<- row,
+       failed = function()
+         any(vapply(out, function(r) any(r$status == "fail"), logical(1))),
+       rows = function() do.call(rbind, out))
+}
+
+## The compile and short-fit steps. Each step is one function below, and
+## the state they share is one environment. A step that produces a
+## `fail` row stops the steps after it, because they depend on it.
 #' @noRd
 .lb_cc_fit <- function(spec, sampler) {
-  ad <- adapter_for(spec$class)
-  data <- ad$load_data(spec)
-  nf <- as.integer(n_folds(spec, data))
-  out <- list()
-  add <- function(row) out[[length(out) + 1L]] <<- row
-  failed <- function() any(vapply(out, function(r) any(r$status == "fail"), logical(1)))
-  done <- function() do.call(rbind, out)
-  mode <- spec$adapter_opts$mixis_mode %||% "none"
-  roles <- spec$programs %||% list()
+  st <- new.env(parent = emptyenv())
+  st$spec <- spec
+  st$sampler <- sampler
+  st$ad <- adapter_for(spec$class)
+  st$data <- st$ad$load_data(spec)
+  st$nf <- as.integer(n_folds(spec, st$data))
+  st$mode <- spec$adapter_opts$mixis_mode %||% "none"
+  st$roles <- spec$programs %||% list()
+  out <- NULL
+  for (step in list(.lb_cc_fit_compile, .lb_cc_fit_draws,
+                    .lb_cc_fit_mixture, .lb_cc_fit_int)) {
+    rows <- step(st)
+    out <- rbind(out, rows)
+    if (!is.null(rows) && any(rows$status == "fail")) break
+  }
+  out
+}
 
-  ## Step 3: every program compiles.
-  ## The base program as the fits use it: on the brms
-  ## generated-quantities path, the copy with `log_lik`.
-  base_src <- NULL
-  progs <- NULL
+## Step 3: every program compiles.
+## The base program as the fits use it: on the brms
+## generated-quantities path, the copy with `log_lik`.
+#' @noRd
+.lb_cc_fit_compile <- function(st) {
+  a <- .lb_cc_acc()
   g <- .lb_cc_guard(3L, "program list", function() {
-    base_src <<- ad$stan_source(spec, "base", data)
-    progs <<- c(base = as.character(base_src))
-    if (!identical(mode, "none"))
-      progs <<- c(progs, mixis = mixture_target(spec)$stan_file)
-    for (r in setdiff(names(roles), "mixis"))
-      progs <<- c(progs, stats::setNames(.lb_cell_path(spec, roles[[r]]), r))
+    st$base_src <- st$ad$stan_source(st$spec, "base", st$data)
+    st$progs <- c(base = as.character(st$base_src))
+    if (!identical(st$mode, "none"))
+      st$progs <- c(st$progs, mixis = mixture_target(st$spec)$stan_file)
+    for (r in setdiff(names(st$roles), "mixis"))
+      st$progs <- c(st$progs,
+                    stats::setNames(.lb_cell_path(st$spec, st$roles[[r]]), r))
   }, "every program of the cell needs a readable Stan file")
   if (!is.null(g)) {
-    add(g)
-    return(done())
+    a$add(g)
+    return(a$rows())
   }
+  progs <- st$progs
   for (k in names(progs))
-    add(.lb_cc_try(3L, sprintf("compile %s", k), function() {
+    a$add(.lb_cc_try(3L, sprintf("compile %s", k), function() {
       compile_model(progs[[k]],
-                    include_dir = if (identical(k, "base")) attr(base_src, "lb_include_dir"))
+                    include_dir = if (identical(k, "base"))
+                      attr(st$base_src, "lb_include_dir"))
       basename(progs[[k]])
     }, "fix the Stan error that the message shows"))
-  if (!identical(mode, "none"))
-    add(.lb_cc_try(3L, "compile alpha copy", function() {
+  if (!identical(st$mode, "none"))
+    a$add(.lb_cc_try(3L, "compile alpha copy", function() {
       compile_model(.lb_alpha_stan_file(progs[["mixis"]]),
                     include_dir = dirname(progs[["mixis"]]))
       "balanced mixture program"
     }, "the balanced patch of the mixture term must compile"))
-  if (failed()) return(done())
+  a$rows()
+}
 
-  ## Step 4: a short base fit and one fold.
+## Step 4: a short base fit and one fold.
+#' @noRd
+.lb_cc_fit_draws <- function(st) {
+  a <- .lb_cc_acc()
   ## The short fit: the cell's sampler with the given chains and
   ## iterations, and 18 significant digits so that the identities below
   ## hold to rounding error.
-  samp <- sampling_for(spec, sampler$chains * sampler$iter_sampling)
-  samp$chains <- sampler$chains
-  samp$iter_warmup <- sampler$iter_warmup
-  samp$iter_sampling <- sampler$iter_sampling
+  samp <- sampling_for(st$spec, st$sampler$chains * st$sampler$iter_sampling)
+  samp$chains <- st$sampler$chains
+  samp$iter_warmup <- st$sampler$iter_warmup
+  samp$iter_sampling <- st$sampler$iter_sampling
   samp$sig_figs <- 18L
-  short <- utils::modifyList(samp, list(chains = 1L, iter_warmup = 50L,
-                                        iter_sampling = 20L))
-  full <- NULL
-  add(.lb_cc_try(4L, "short fit", function() {
-    full <<- ad$fit_full(spec, rep_id = 1L, sampling = samp, data = data)
-    sprintf("S = %d", as.integer(full$meta$S))
+  st$short <- utils::modifyList(samp, list(chains = 1L, iter_warmup = 50L,
+                                           iter_sampling = 20L))
+  a$add(.lb_cc_try(4L, "short fit", function() {
+    st$full <- st$ad$fit_full(st$spec, rep_id = 1L, sampling = samp,
+                              data = st$data)
+    sprintf("S = %d", as.integer(st$full$meta$S))
   }, "the base program must sample; see the Stan message"))
-  if (failed()) return(done())
-  n <- as.integer(ad$n_obs(spec, data))
-  add(.lb_cc_try(4L, "log_lik", function() {
-    ll <- full$log_lik
+  if (a$failed()) return(a$rows())
+  n <- as.integer(st$ad$n_obs(st$spec, st$data))
+  a$add(.lb_cc_try(4L, "log_lik", function() {
+    ll <- st$full$log_lik
     if (is.null(ll) || ncol(ll) != n)
       stop(sprintf("log_lik has %s column(s), the data has %d observations",
                    if (is.null(ll)) "no" else ncol(ll), n))
@@ -639,39 +666,40 @@ LB_CC_TOL <- 1e-6
     if (bad) stop(sprintf("log_lik has %d non-finite value(s)", bad))
     sprintf("%d draw(s) x %d observation(s)", nrow(ll), ncol(ll))
   }, "log_lik must have one finite column per observation"))
-  if (failed()) return(done())
-  up <- NULL
-  lp_base <- NULL
-  llf <- NULL
+  if (a$failed()) return(a$rows())
   g <- .lb_cc_guard(4L, "log density at the draws", function() {
-    up <<- ad$unconstrain(full)
-    idx <- unique(round(seq(1, nrow(up), length.out = min(20L, nrow(up)))))
-    up <<- up[idx, , drop = FALSE]
-    lp_base <<- ad$log_density(full, up)
-    llf <<- .lb_mixis_fold_matrix(ad, spec, full, data, "check_cell",
-                                  "short-fit")[idx, , drop = FALSE]
+    st$up <- st$ad$unconstrain(st$full)
+    idx <- unique(round(seq(1, nrow(st$up),
+                            length.out = min(20L, nrow(st$up)))))
+    st$up <- st$up[idx, , drop = FALSE]
+    st$lp_base <- st$ad$log_density(st$full, st$up)
+    st$llf <- .lb_mixis_fold_matrix(st$ad, st$spec, st$full, st$data,
+                                    "check_cell",
+                                    "short-fit")[idx, , drop = FALSE]
   }, paste0("the program must give its log density and the fold log-lik at ",
             "the unconstrained draws of the fit"))
   if (!is.null(g)) {
-    add(g)
-    return(done())
+    a$add(g)
+    return(a$rows())
   }
-  add(.lb_cc_try(4L, "zero weight", function() {
-    fold <- ad$fit_fold(spec, rep_id = 1L, fold = 1L, sampling = short, data = data)
-    cmp <- .lb_cc_close(lp_base - ad$log_density(fold, up), llf[, 1L])
+  a$add(.lb_cc_try(4L, "zero weight", function() {
+    fold <- st$ad$fit_fold(st$spec, rep_id = 1L, fold = 1L,
+                           sampling = st$short, data = st$data)
+    cmp <- .lb_cc_close(st$lp_base - st$ad$log_density(fold, st$up),
+                        st$llf[, 1L])
     if (!cmp$ok)
       stop(sprintf(paste0("lp(full) - lp(fold 1 out) is not the log-lik of fold 1 ",
                           "(largest relative error %.3g)"), cmp$max_err))
     sprintf("lp(full) - lp(fold 1 out) = log-lik of fold 1 (error %.1e)", cmp$max_err)
   }, "a weight of 0 must remove exactly the observation's log-lik from the target"))
-  if (failed()) return(done())
+  if (a$failed()) return(a$rows())
   ## Class brms, generated-quantities path: moment matching runs the
   ## generated quantities again at moved draws; at the draws themselves
   ## they must give the log-likelihood of the fit.
-  if (identical(spec$class, "brms") && .lb_brms_gq_path(spec, data)) {
-    add(.lb_cc_try(4L, "log_lik at given draws", function() {
-      f <- ad$log_lik_upars(full, fold_obs(spec, data, 1L))
-      cmp <- .lb_cc_close(f(up), llf[, 1L])
+  if (identical(st$spec$class, "brms") && .lb_brms_gq_path(st$spec, st$data))
+    a$add(.lb_cc_try(4L, "log_lik at given draws", function() {
+      f <- st$ad$log_lik_upars(st$full, fold_obs(st$spec, st$data, 1L))
+      cmp <- .lb_cc_close(f(st$up), st$llf[, 1L])
       if (!cmp$ok)
         stop(sprintf(paste0("the generated quantities at the unconstrained draws do not ",
                             "give the log-lik of fold 1 (largest relative error %.3g)"),
@@ -679,90 +707,98 @@ LB_CC_TOL <- 1e-6
       sprintf("generated quantities at the draws = log-lik of fold 1 (error %.1e)",
               cmp$max_err)
     }, "the copied likelihood must reproduce log_lik at given draws"))
-    if (failed()) return(done())
-  }
+  a$rows()
+}
 
-  ## Step 5: the mixture program.
-  if (!identical(mode, "none")) {
-    tgt <- NULL
-    sd0 <- NULL
-    g <- .lb_cc_guard(5L, "mixture data", function() {
-      tgt <<- mixture_target(spec)
-      sd0 <<- utils::modifyList(ad$standata(spec, data, train_idx = NULL),
-                                tgt$standata_patch)
-      sd0$mixis <<- 0L
-    }, "the mixture program and its Stan data must be available")
-    if (!is.null(g)) {
-      add(g)
-      return(done())
-    }
-    sd1 <- sd0
-    sd1$mixis <- 1L
-    alpha <- .lb_cc_alpha(nf)
-    sda <- sd1
-    sda$mixis_alpha <- alpha
-    ## The short fits only provide the fit object; their draws are not
-    ## used. `seed_for()` knows the targets "full", "mix" and fold ids,
-    ## so the three fits take fixed offsets from the "mix" seed.
-    seed_of <- c(mix0 = 11L, mix1 = 12L, mixa = 13L)
-    lp_at <- function(model, sd, label) {
-      b <- fit_one_target(model, sd, short,
-                          seed_for(spec, 1L, "mix") + seed_of[[label]],
-                          label = sprintf("%s check %s", spec$id, label))
-      ad$log_density(b, up)
-    }
-    m <- NULL
-    g <- .lb_cc_guard(5L, "mixture model", function()
-      m <<- compile_model(tgt$stan_file),
-      "the mixture program must compile")
-    if (!is.null(g)) {
-      add(g)
-      return(done())
-    }
-    lp0 <- NULL
-    add(.lb_cc_try(5L, "mixis = 0", function() {
-      lp0 <<- lp_at(m, sd0, "mix0")
-      cmp <- .lb_cc_const_diff(lp0, lp_base)
-      if (!cmp$ok)
-        stop(sprintf(paste0("with mixis = 0 the mixture program's log density is not the ",
-                            "base program's plus a constant (largest deviation %.3g)"),
-                     cmp$max_err))
-      sprintf("same log density as the base program (deviation %.1e)", cmp$max_err)
-    }, "with mixis = 0 the mixture program must have the target of the base program"))
-    if (failed()) return(done())
-    add(.lb_cc_try(5L, "mixis = 1", function() {
-      cmp <- .lb_cc_close(lp_at(m, sd1, "mix1") - lp0, .lb_cc_mix_term(llf))
-      if (!cmp$ok)
-        stop(sprintf(paste0("the mixis = 1 term is not log_sum_exp(-log_lik) of the folds ",
-                            "(largest relative error %.3g)"), cmp$max_err))
-      sprintf("term = log_sum_exp(-fold log-lik) (error %.1e)", cmp$max_err)
-    }, paste0("with mixis = 1 add target += log_sum_exp(-log_lik) over the folds ",
-              "(LOGO: the group sums of log_lik)")))
-    if (failed()) return(done())
-    add(.lb_cc_try(5L, "balanced alpha", function() {
-      ma <- compile_model(.lb_alpha_stan_file(tgt$stan_file),
-                          include_dir = dirname(tgt$stan_file))
-      cmp <- .lb_cc_close(lp_at(ma, sda, "mixa") - lp0, .lb_cc_mix_term(llf, log(alpha)))
-      if (!cmp$ok)
-        stop(sprintf(paste0("the balanced term does not weight fold j by alpha_j ",
-                            "(largest relative error %.3g)"), cmp$max_err))
-      sprintf("alpha_j weights fold j (error %.1e)", cmp$max_err)
-    }, "the j-th element of the mixture term must be fold j"))
-    if (failed()) return(done())
+## Step 5: the mixture program.
+#' @noRd
+.lb_cc_fit_mixture <- function(st) {
+  if (identical(st$mode, "none")) return(NULL)
+  a <- .lb_cc_acc()
+  g <- .lb_cc_guard(5L, "mixture data", function() {
+    st$tgt <- mixture_target(st$spec)
+    st$sd0 <- utils::modifyList(st$ad$standata(st$spec, st$data,
+                                               train_idx = NULL),
+                                st$tgt$standata_patch)
+    st$sd0$mixis <- 0L
+  }, "the mixture program and its Stan data must be available")
+  if (!is.null(g)) {
+    a$add(g)
+    return(a$rows())
   }
+  sd1 <- st$sd0
+  sd1$mixis <- 1L
+  alpha <- .lb_cc_alpha(st$nf)
+  sda <- sd1
+  sda$mixis_alpha <- alpha
+  ## The short fits only provide the fit object; their draws are not
+  ## used. `seed_for()` knows the targets "full", "mix" and fold ids,
+  ## so the three fits take fixed offsets from the "mix" seed.
+  seed_of <- c(mix0 = 11L, mix1 = 12L, mixa = 13L)
+  lp_at <- function(model, sd, label) {
+    b <- fit_one_target(model, sd, st$short,
+                        seed_for(st$spec, 1L, "mix") + seed_of[[label]],
+                        label = sprintf("%s check %s", st$spec$id, label))
+    st$ad$log_density(b, st$up)
+  }
+  m <- NULL
+  g <- .lb_cc_guard(5L, "mixture model", function()
+    m <<- compile_model(st$tgt$stan_file),
+    "the mixture program must compile")
+  if (!is.null(g)) {
+    a$add(g)
+    return(a$rows())
+  }
+  lp0 <- NULL
+  a$add(.lb_cc_try(5L, "mixis = 0", function() {
+    lp0 <<- lp_at(m, st$sd0, "mix0")
+    cmp <- .lb_cc_const_diff(lp0, st$lp_base)
+    if (!cmp$ok)
+      stop(sprintf(paste0("with mixis = 0 the mixture program's log density is not the ",
+                          "base program's plus a constant (largest deviation %.3g)"),
+                   cmp$max_err))
+    sprintf("same log density as the base program (deviation %.1e)", cmp$max_err)
+  }, "with mixis = 0 the mixture program must have the target of the base program"))
+  if (a$failed()) return(a$rows())
+  a$add(.lb_cc_try(5L, "mixis = 1", function() {
+    cmp <- .lb_cc_close(lp_at(m, sd1, "mix1") - lp0, .lb_cc_mix_term(st$llf))
+    if (!cmp$ok)
+      stop(sprintf(paste0("the mixis = 1 term is not log_sum_exp(-log_lik) of the folds ",
+                          "(largest relative error %.3g)"), cmp$max_err))
+    sprintf("term = log_sum_exp(-fold log-lik) (error %.1e)", cmp$max_err)
+  }, paste0("with mixis = 1 add target += log_sum_exp(-log_lik) over the folds ",
+            "(LOGO: the group sums of log_lik)")))
+  if (a$failed()) return(a$rows())
+  a$add(.lb_cc_try(5L, "balanced alpha", function() {
+    ma <- compile_model(.lb_alpha_stan_file(st$tgt$stan_file),
+                        include_dir = dirname(st$tgt$stan_file))
+    cmp <- .lb_cc_close(lp_at(ma, sda, "mixa") - lp0,
+                        .lb_cc_mix_term(st$llf, log(alpha)))
+    if (!cmp$ok)
+      stop(sprintf(paste0("the balanced term does not weight fold j by alpha_j ",
+                          "(largest relative error %.3g)"), cmp$max_err))
+    sprintf("alpha_j weights fold j (error %.1e)", cmp$max_err)
+  }, "the j-th element of the mixture term must be fold j"))
+  a$rows()
+}
 
-  ## Step 6: the integrate-loo program.
-  if ("int" %in% names(roles)) {
-    modes <- if (identical(spec$fold_kind, "logo")) spec$integration else list(NULL)
-    for (md in modes)
-      add(.lb_cc_try(6L, sprintf("intloo %s", md %||% "log_lik"), function() {
-        res <- integration_resolve(spec, md, "int")
-        g <- .lb_integrated_gq(ad, spec, full, res)
-        bad <- sum(!is.finite(g))
-        if (ncol(g) != nf) stop(sprintf("%d column(s) for %d fold(s)", ncol(g), nf))
-        if (bad) stop(sprintf("%d non-finite value(s) in %s", bad, res$variable))
-        sprintf("%s: %d draw(s) x %d fold(s), all finite", res$variable, nrow(g), ncol(g))
-      }, "the integrate-loo program must emit one finite value per fold and draw"))
-  }
-  done()
+## Step 6: the integrate-loo program.
+#' @noRd
+.lb_cc_fit_int <- function(st) {
+  if (!("int" %in% names(st$roles))) return(NULL)
+  a <- .lb_cc_acc()
+  modes <- if (identical(st$spec$fold_kind, "logo")) st$spec$integration
+           else list(NULL)
+  for (md in modes)
+    a$add(.lb_cc_try(6L, sprintf("intloo %s", md %||% "log_lik"), function() {
+      res <- integration_resolve(st$spec, md, "int")
+      g <- .lb_integrated_gq(st$ad, st$spec, st$full, res)
+      bad <- sum(!is.finite(g))
+      if (ncol(g) != st$nf)
+        stop(sprintf("%d column(s) for %d fold(s)", ncol(g), st$nf))
+      if (bad) stop(sprintf("%d non-finite value(s) in %s", bad, res$variable))
+      sprintf("%s: %d draw(s) x %d fold(s), all finite", res$variable, nrow(g),
+              ncol(g))
+    }, "the integrate-loo program must emit one finite value per fold and draw"))
+  a$rows()
 }

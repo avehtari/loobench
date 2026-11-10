@@ -269,30 +269,46 @@
        rule = rule)
 }
 
+## The rule-B trigger of `brute_mm`, re-derived from the diagnostics:
+## `abs(bias) > bias_gate | k_brute > k_gate`. The one definition of the
+## trigger; the `brute_mm` composition and the `brute_mm` %flag both
+## read it.
+##
+## The bias input is the hybrid predictor column when the frame has a
+## finite value there. A per-rep file without that column has only the
+## `y_max = Inf` column, and its sweep used that column for the
+## trigger. `keep` is the records where at least one input is finite,
+## and `any_input` states whether the frame can be judged at all.
+#' @noRd
+.lb_au_brute_mm_rule_b <- function(df) {
+  cfg <- METHOD_REGISTRY$brute_mm$config
+  bcol <- if (any(is.finite(.lb_num_col(df, "bias_jensen_truncgpd_brute_hybrid"))))
+    "bias_jensen_truncgpd_brute_hybrid"
+  else "bias_jensen_truncgpd_brute"
+  b <- .lb_num_col(df, bcol)
+  k <- .lb_num_col(df, "k_brute")
+  list(fired = (is.finite(b) & abs(b) > cfg$bias_gate) |
+         (is.finite(k) & k > cfg$k_gate),
+       keep = is.finite(b) | is.finite(k),
+       any_input = any(is.finite(b)) || any(is.finite(k)),
+       rule = sprintf("abs(%s) > %g | k_brute > %g", bcol,
+                      cfg$bias_gate, cfg$k_gate))
+}
+
 ## Which folds of a frame take the MM value of `brute_mm`: the stored
 ## flag `mm_brute_mm_applied` (rule B and the post-MM check), else
-## rule B alone, re-derived from the diagnostics, for a per-rep file
+## rule B alone (`.lb_au_brute_mm_rule_b()`), for a per-rep file
 ## without the flag.
 #' @noRd
 .lb_brute_mm_applied <- function(df) {
   gate <- "mm_brute_mm_applied"
-  have_gate <- gate %in% names(df)
-  cfg <- METHOD_REGISTRY$brute_mm$config
-  if (have_gate) {
+  if (gate %in% names(df)) {
     ap <- as.logical(df[[gate]])
     rule <- gate
   } else {
-    ## The hybrid bias predictor when the frame has it; a per-rep file
-    ## without that column has only the `y_max = Inf` column.
-    bcol <- if (any(is.finite(.lb_num_col(df, "bias_jensen_truncgpd_brute_hybrid"))))
-      "bias_jensen_truncgpd_brute_hybrid"
-    else "bias_jensen_truncgpd_brute"
-    b <- .lb_num_col(df, bcol)
-    k <- .lb_num_col(df, "k_brute")
-    ap <- (is.finite(b) & abs(b) > cfg$bias_gate) |
-      (is.finite(k) & k > cfg$k_gate)
-    rule <- sprintf("abs(%s) > %g | k_brute > %g", bcol,
-                    cfg$bias_gate, cfg$k_gate)
+    r <- .lb_au_brute_mm_rule_b(df)
+    ap <- r$fired
+    rule <- r$rule
   }
   ap[is.na(ap)] <- FALSE
   list(applied = ap, rule = rule)
@@ -554,240 +570,281 @@ compose_hybrids <- function(df, spec = NULL) {
   100 * mean(v > .LB_FLAG_K)
 }
 
-## `fired` / `keep` / `rule` of one method's primary diagnostic.
+## One `%flag` rule gives `fired` / `keep` / `rule` on a per-fold frame.
 ## `keep` is the denominator: the records where every component
-## diagnostic is finite.
+## diagnostic is finite. The rules follow; `.lb_flag_fired()` chooses
+## one of them per method id.
+
+## No diagnostic for this method on this frame: `flag_rule` is NA,
+## `pct_flagged` is NA and `diag_OK` is "N/A".
+#' @noRd
+.lb_au_flag_none <- function(df)
+  list(fired = rep(FALSE, nrow(df)), keep = rep(FALSE, nrow(df)),
+       rule = NA_character_)
+
+## One Pareto-k column above the threshold, over the finite records.
+#' @noRd
+.lb_au_flag_simple <- function(df, nm) {
+  if (!(nm %in% names(df))) return(.lb_au_flag_none(df))
+  v <- .lb_num_col(df, nm)
+  list(fired = is.finite(v) & v > .LB_FLAG_K, keep = is.finite(v),
+       rule = sprintf("%s > %g", nm, .LB_FLAG_K))
+}
+
+## MixIS: a fold is flagged when the maximum of its two Pareto-k
+## values is above the threshold. A fold whose two Pareto-k values are
+## both NA counts as flagged and stays in the denominator. A degenerate
+## mixture leaves both NA (`.lb_mixis_terms()` guard). The diagnostic
+## then cannot confirm the fold, so the fold is a warning and not a
+## missing record. `.lb_mixis_na_mask()` makes the elpd of the same
+## folds NA.
+#' @noRd
+.lb_au_flag_mixis <- function(df, a, b) {
+  if (!any(c(a, b) %in% names(df))) return(.lb_au_flag_none(df))
+  va <- .lb_num_col(df, a)
+  vb <- .lb_num_col(df, b)
+  v <- suppressWarnings(pmax(va, vb, na.rm = TRUE))
+  v[!is.finite(v)] <- NA_real_
+  dead <- !is.finite(va) & !is.finite(vb)
+  list(fired = (is.finite(v) & v > .LB_FLAG_K) | dead,
+       keep = is.finite(v) | dead,
+       rule = sprintf("max(%s, %s) > %g, or both NA", a, b, .LB_FLAG_K))
+}
+
+## Integrated MixIS: the `mixis` rule on the method's own k columns.
+#' @noRd
+.lb_au_flag_mixis_int <- function(df, id)
+  .lb_au_flag_mixis(df, sprintf("k_%s", id), sprintf("k_%s_common", id))
+
+## The bridge methods: the same bridge trust rule that rescues the
+## reference.
+## Every record can be judged, so the denominator is every record.
+#' @noRd
+.lb_au_flag_bridge <- function(df, elpd, mcse, gap, gate, wide) {
+  if (!(elpd %in% names(df))) return(.lb_au_flag_none(df))
+  e <- .lb_num_col(df, elpd)
+  m <- .lb_num_col(df, mcse)
+  g <- .lb_num_col(df, gap)
+  list(fired = !is.finite(e) | (is.finite(m) & m >= gate) |
+         (is.finite(g) & g > wide),
+       keep = rep(TRUE, nrow(df)),
+       rule = sprintf("!is.finite(%s) | %s >= %g | %s > %g", elpd, mcse,
+                      gate, gap, wide))
+}
+
+## The two-term bridge trust rule, for a method without a gap column.
+#' @noRd
+.lb_au_flag_bridge2 <- function(df, elpd, mcse, gate) {
+  if (!(elpd %in% names(df))) return(.lb_au_flag_none(df))
+  e <- .lb_num_col(df, elpd)
+  m <- .lb_num_col(df, mcse)
+  list(fired = !is.finite(e) | (is.finite(m) & m >= gate),
+       keep = rep(TRUE, nrow(df)),
+       rule = sprintf("!is.finite(%s) | %s >= %g", elpd, mcse, gate))
+}
+
+## Integrated brute force: the `brute` dangerous-fold rule on
+## the method's own columns, `k > 0.7 AND abs(bias) > 1` over the folds
+## where both are finite. `tiers` lists the (k, bias) column pairs in
+## order of preference; the first pair with finite values in both
+## columns is used. Without a bias column, `k_<id> > 0.7` alone.
+#' @noRd
+.lb_au_flag_bf_int <- function(df, id, tiers) {
+  finite_in <- function(nm) any(is.finite(.lb_num_col(df, nm)))
+  hit <- Filter(function(p) finite_in(p[[1L]]) && finite_in(p[[2L]]), tiers)
+  if (!length(hit)) return(.lb_au_flag_simple(df, sprintf("k_%s", id)))
+  kn <- hit[[1L]][[1L]]
+  bn <- hit[[1L]][[2L]]
+  kv <- .lb_num_col(df, kn)
+  bv <- .lb_num_col(df, bn)
+  list(fired = is.finite(kv) & kv > .LB_FLAG_K & is.finite(bv) & abs(bv) > 1,
+       keep = is.finite(kv) & is.finite(bv),
+       rule = sprintf("%s > %g & abs(%s) > 1", kn, .LB_FLAG_K, bn))
+}
+
+## The `int` methods (`an`, `la`, `qu`): the truncGPD k and the hybrid bias, as
+## `brute`. Per-rep files without `k_truncgpd_<id>` use the raw
+## k with the hybrid bias (the dangerous-fold rule), then the raw k
+## with the physical bias.
+#' @noRd
+.lb_au_flag_bf_int_b <- function(df, id) {
+  kt <- sprintf("k_truncgpd_%s", id)
+  kr <- sprintf("k_%s", id)
+  bh <- sprintf("bias_jensen_truncgpd_%s_hybrid", id)
+  bp <- sprintf("bias_jensen_truncgpd_%s", id)
+  .lb_au_flag_bf_int(df, id, list(c(kt, bh), c(kr, bh), c(kr, bp)))
+}
+
+## The `marg` method has no bound, so its bias column is the physical one
+## (`y_max = Inf`); see `.lb_method_bias_pred()`.
+#' @noRd
+.lb_au_flag_bf_int_a <- function(df, id) {
+  kt <- sprintf("k_truncgpd_%s", id)
+  kr <- sprintf("k_%s", id)
+  bp <- sprintf("bias_jensen_truncgpd_%s", id)
+  .lb_au_flag_bf_int(df, id, list(c(kt, bp), c(kr, bp)))
+}
+
+## PSIS + MM (METHODS.md): the post-MM `k_w` on the folds where MM
+## ran, `k_psis` (stored as `k_psis_mm`) on the other folds. `k_F` is
+## in no PSIS + MM rule. NULL when the frame does not carry the three
+## columns; per-rep files without them use `k_<id>`, which is
+## `max(k_w, k_F)` where MM ran.
+#' @noRd
+.lb_au_flag_mm_k <- function(df, id) {
+  need <- sprintf(c("k_%s", "k_w_%s", "mm_%s_applied"), id)
+  if (!all(need %in% names(df))) return(NULL)
+  ap <- as.logical(df[[need[3L]]])
+  ap[is.na(ap)] <- FALSE
+  ifelse(ap, .lb_num_col(df, need[2L]), .lb_num_col(df, need[1L]))
+}
+
+## `psis_mm`: the PSIS + MM rule on its own columns.
+#' @noRd
+.lb_au_flag_psis_mm <- function(df) {
+  v <- .lb_au_flag_mm_k(df, "psis_mm")
+  if (is.null(v)) return(.lb_au_flag_simple(df, "k_psis_mm"))
+  list(fired = is.finite(v) & v > .LB_FLAG_K, keep = is.finite(v),
+       rule = sprintf(paste0("k_w_psis_mm where MM ran, else ",
+                             "k_psis_mm; > %g"), .LB_FLAG_K))
+}
+
+## The integrated MM ids: the `psis_mm` rule on their own columns.
+#' @noRd
+.lb_au_flag_mm_int <- function(df, id) {
+  v <- .lb_au_flag_mm_k(df, id)
+  if (is.null(v)) return(.lb_au_flag_simple(df, sprintf("k_%s", id)))
+  list(fired = is.finite(v) & v > .LB_FLAG_K, keep = is.finite(v),
+       rule = sprintf("k_w_%s where MM ran, else k_%s; > %g", id, id,
+                      .LB_FLAG_K))
+}
+
+## `brute`: the dangerous-fold rule (METHODS.md), k above 0.7 and the
+## bias predictor above 1 nat, over the folds where both are finite.
+## The column pair is `.lb_bf_danger_cols()`, which the dangerous-fold
+## count also uses. Without a bias column: `k_brute > 0.7` alone.
+#' @noRd
+.lb_au_flag_brute <- function(df) {
+  d <- .lb_bf_danger_cols(df)
+  if (!is.null(d))
+    return(list(fired = is.finite(d$k) & d$k > .LB_FLAG_K & is.finite(d$b) &
+                  abs(d$b) > 1,
+                keep = is.finite(d$k) & is.finite(d$b),
+                rule = d$rule))
+  if (!("k_brute" %in% names(df))) return(.lb_au_flag_none(df))
+  .lb_au_flag_simple(df, "k_brute")
+}
+
+## `cvbridge_mm`: the rescue rate of the composite.
+#' @noRd
+.lb_au_flag_cvbridge_mm <- function(df) {
+  ap <- .lb_composite_applied(df, "cvbridge_mm")
+  if (!("elpd_cvbridge" %in% names(df))) return(.lb_au_flag_none(df))
+  list(fired = ap$applied, keep = rep(TRUE, nrow(df)),
+       rule = sprintf("rescue rate of %s", ap$rule))
+}
+
+## `brute_mm`: the rule-B trigger rate, from the one definition of the
+## trigger (`.lb_au_brute_mm_rule_b()`). The stored flag also includes
+## the post-MM check, so the code uses it only as a fallback. The
+## denominator differs from the composition: here it is the records that
+## at least one input can judge.
+#' @noRd
+.lb_au_flag_brute_mm <- function(df) {
+  r <- .lb_au_brute_mm_rule_b(df)
+  if (r$any_input)
+    return(list(fired = r$fired, keep = r$keep, rule = r$rule))
+  if (!("mm_brute_mm_applied" %in% names(df))) return(.lb_au_flag_none(df))
+  ap <- .lb_brute_mm_applied(df)
+  list(fired = ap$applied, keep = rep(TRUE, nrow(df)), rule = ap$rule)
+}
+
+## The `%flag` rule of one method: which `.lb_au_flag_*()` rule above
+## applies to the method id.
 #' @noRd
 .lb_flag_fired <- function(df, method) {
-  n <- nrow(df)
-  none <- list(fired = rep(FALSE, n), keep = rep(FALSE, n),
-               rule = NA_character_)
-  k_of <- function(nm) .lb_num_col(df, nm)
-  simple <- function(nm) {
-    if (!(nm %in% names(df))) return(none)
-    v <- k_of(nm)
-    list(fired = is.finite(v) & v > .LB_FLAG_K, keep = is.finite(v),
-         rule = sprintf("%s > %g", nm, .LB_FLAG_K))
-  }
-  ## MixIS: a fold is flagged when the maximum of its two Pareto-k
-  ## values is above the threshold. A fold whose two Pareto-k values are
-  ## both NA counts as flagged and stays in the denominator. A degenerate
-  ## mixture leaves both NA (`.lb_mixis_terms()` guard). The diagnostic
-  ## then cannot confirm the fold, so the fold is a warning and not a
-  ## missing record. `.lb_mixis_na_mask()` makes the elpd of the same
-  ## folds NA.
-  mixis_flag <- function(a, b) {
-    if (!any(c(a, b) %in% names(df))) return(none)
-    va <- k_of(a); vb <- k_of(b)
-    v <- suppressWarnings(pmax(va, vb, na.rm = TRUE))
-    v[!is.finite(v)] <- NA_real_
-    dead <- !is.finite(va) & !is.finite(vb)
-    list(fired = (is.finite(v) & v > .LB_FLAG_K) | dead,
-         keep = is.finite(v) | dead,
-         rule = sprintf("max(%s, %s) > %g, or both NA", a, b, .LB_FLAG_K))
-  }
-  ## The bridge methods: the same bridge trust rule that rescues the
-  ## reference.
-  ## Every record can be judged, so the denominator is every record.
-  bridge <- function(elpd, mcse, gap, gate, wide) {
-    if (!(elpd %in% names(df))) return(none)
-    e <- k_of(elpd); m <- k_of(mcse); g <- k_of(gap)
-    list(fired = !is.finite(e) | (is.finite(m) & m >= gate) |
-           (is.finite(g) & g > wide),
-         keep = rep(TRUE, n),
-         rule = sprintf("!is.finite(%s) | %s >= %g | %s > %g", elpd, mcse,
-                        gate, gap, wide))
-  }
-  ## The two-term bridge trust rule, for a method without a gap column.
-  bridge2 <- function(elpd, mcse, gate) {
-    if (!(elpd %in% names(df))) return(none)
-    e <- k_of(elpd); m <- k_of(mcse)
-    list(fired = !is.finite(e) | (is.finite(m) & m >= gate),
-         keep = rep(TRUE, n),
-         rule = sprintf("!is.finite(%s) | %s >= %g", elpd, mcse, gate))
-  }
-  ## Integrated brute force: the `brute` dangerous-fold rule on
-  ## the method's own columns, `k > 0.7 AND abs(bias) > 1` over the folds
-  ## where both are finite. `tiers` lists the (k, bias) column pairs in
-  ## order of preference; the first pair with finite values in both
-  ## columns is used. Without a bias column, `k_<id> > 0.7` alone.
-  bf_int <- function(id, tiers) {
-    finite_in <- function(nm) any(is.finite(k_of(nm)))
-    hit <- Filter(function(p) finite_in(p[[1L]]) && finite_in(p[[2L]]), tiers)
-    if (length(hit)) {
-      kn <- hit[[1L]][[1L]]; bn <- hit[[1L]][[2L]]
-      kv <- k_of(kn); bv <- k_of(bn)
-      return(list(fired = is.finite(kv) & kv > .LB_FLAG_K & is.finite(bv) &
-                    abs(bv) > 1,
-                  keep = is.finite(kv) & is.finite(bv),
-                  rule = sprintf("%s > %g & abs(%s) > 1", kn, .LB_FLAG_K, bn)))
-    }
-    simple(sprintf("k_%s", id))
-  }
-  ## The `int` methods (`an`, `la`, `qu`): the truncGPD k and the hybrid bias, as
-  ## `brute`. Per-rep files without `k_truncgpd_<id>` use the raw
-  ## k with the hybrid bias (the dangerous-fold rule), then the raw k
-  ## with the physical bias.
-  bf_int_b <- function(id) {
-    kt <- sprintf("k_truncgpd_%s", id); kr <- sprintf("k_%s", id)
-    bh <- sprintf("bias_jensen_truncgpd_%s_hybrid", id)
-    bp <- sprintf("bias_jensen_truncgpd_%s", id)
-    bf_int(id, list(c(kt, bh), c(kr, bh), c(kr, bp)))
-  }
-  ## The `marg` method has no bound, so its bias column is the physical one
-  ## (`y_max = Inf`); see `.lb_method_bias_pred()`.
-  bf_int_a <- function(id) {
-    kt <- sprintf("k_truncgpd_%s", id); kr <- sprintf("k_%s", id)
-    bp <- sprintf("bias_jensen_truncgpd_%s", id)
-    bf_int(id, list(c(kt, bp), c(kr, bp)))
-  }
-  ## Integrated MixIS: the `mixis` rule on the method's own k columns.
-  mixis_int <- function(id)
-    mixis_flag(sprintf("k_%s", id), sprintf("k_%s_common", id))
-
-  ## PSIS + MM (METHODS.md): the post-MM `k_w` on the folds where MM
-  ## ran, `k_psis` (stored as `k_psis_mm`) on the other folds. `k_F` is
-  ## in no PSIS + MM rule. Per-rep files without the `k_w` columns use
-  ## `k_psis_mm`, which is `max(k_w, k_F)` where MM ran.
-  psis_mm_kw <- function(id = "psis_mm") {
-    need <- sprintf(c("k_%s", "k_w_%s", "mm_%s_applied"), id)
-    if (!all(need %in% names(df))) return(NULL)
-    ap <- as.logical(df[[need[3L]]])
-    ap[is.na(ap)] <- FALSE
-    ifelse(ap, k_of(need[2L]), k_of(need[1L]))
-  }
-  ## The integrated MM ids: the `psis_mm` rule on their own columns.
-  mm_int <- function(id) {
-    v <- psis_mm_kw(id)
-    if (is.null(v)) return(simple(sprintf("k_%s", id)))
-    list(fired = is.finite(v) & v > .LB_FLAG_K, keep = is.finite(v),
-         rule = sprintf("k_w_%s where MM ran, else k_%s; > %g", id, id,
-                        .LB_FLAG_K))
-  }
   ## A method that the built-in registry does not have is a user method
   ## (`method_entry()`, `read_methods()`), registered for this call. Its
   ## `flag` field gives the rule; the `switch()` below covers the
   ## built-in ids only.
   if (is.null(METHOD_REGISTRY[[method]])) {
     entry <- .lb_find_method(method)
-    if (!is.null(entry))
-      return(.lb_user_flag_fired(df, entry, simple, none))
+    if (!is.null(entry)) return(.lb_user_flag_fired(df, entry))
   }
   cfg_b <- METHOD_REGISTRY$cvbridge$config
   switch(method,
-    psis        = simple("k_psis"),
-    psis_mm     = {
-      v <- psis_mm_kw()
-      if (is.null(v)) simple("k_psis_mm")
-      else list(fired = is.finite(v) & v > .LB_FLAG_K, keep = is.finite(v),
-                rule = sprintf(paste0("k_w_psis_mm where MM ran, else ",
-                                      "k_psis_mm; > %g"), .LB_FLAG_K))
-    },
-    psis_marg   = simple("k_psis_marg"),
-    psis_int_an = simple("k_psis_int_an"),
-    psis_int_la = simple("k_psis_int_la"),
-    psis_int_qu = simple("k_psis_int_qu"),
-    psis_int_la_isc = simple("k_psis_int_la_isc"),
-    psis_mm_int_an  = mm_int("psis_mm_int_an"),
-    psis_mm_int_la  = mm_int("psis_mm_int_la"),
-    psis_mm_int_qu  = mm_int("psis_mm_int_qu"),
-    brute_mmraw  = simple("k_brute_mmraw"),
+    psis            = .lb_au_flag_simple(df, "k_psis"),
+    psis_mm         = .lb_au_flag_psis_mm(df),
+    psis_marg       = .lb_au_flag_simple(df, "k_psis_marg"),
+    psis_int_an     = .lb_au_flag_simple(df, "k_psis_int_an"),
+    psis_int_la     = .lb_au_flag_simple(df, "k_psis_int_la"),
+    psis_int_qu     = .lb_au_flag_simple(df, "k_psis_int_qu"),
+    psis_int_la_isc = .lb_au_flag_simple(df, "k_psis_int_la_isc"),
+    psis_mm_int_an  = .lb_au_flag_mm_int(df, "psis_mm_int_an"),
+    psis_mm_int_la  = .lb_au_flag_mm_int(df, "psis_mm_int_la"),
+    psis_mm_int_qu  = .lb_au_flag_mm_int(df, "psis_mm_int_qu"),
+    brute_mmraw     = .lb_au_flag_simple(df, "k_brute_mmraw"),
     ## `k_mixis` is not the primary MixIS diagnostic, but it stays inside
     ## the maximum.
-    mixis     = mixis_flag("k_mixis", "k_mixis_common"),
+    mixis           = .lb_au_flag_mixis(df, "k_mixis", "k_mixis_common"),
     ## `mixis_bal` emits both k columns, so it is scored like `mixis`.
-    mixis_bal = mixis_flag("k_mixis_bal", "k_mixis_bal_common"),
-    cvbridge = bridge("elpd_cvbridge", "mcse_cvbridge", "gap_cvbridge",
-                     cfg_b$mcse_gate, cfg_b$gap_wide),
-    cvbridge_mmall = bridge("elpd_cvbridge_mmall", "mcse_cvbridge_mmall",
-                             "gap_cvbridge_mmall", cfg_b$mcse_gate,
-                             cfg_b$gap_wide),
+    mixis_bal       = .lb_au_flag_mixis(df, "k_mixis_bal",
+                                        "k_mixis_bal_common"),
+    mixis_int_an     = .lb_au_flag_mixis_int(df, "mixis_int_an"),
+    mixis_int_la     = .lb_au_flag_mixis_int(df, "mixis_int_la"),
+    mixis_int_qu     = .lb_au_flag_mixis_int(df, "mixis_int_qu"),
+    mixis_bal_int_an = .lb_au_flag_mixis_int(df, "mixis_bal_int_an"),
+    mixis_bal_int_la = .lb_au_flag_mixis_int(df, "mixis_bal_int_la"),
+    mixis_bal_int_qu = .lb_au_flag_mixis_int(df, "mixis_bal_int_qu"),
+    cvbridge        = .lb_au_flag_bridge(df, "elpd_cvbridge", "mcse_cvbridge",
+                                         "gap_cvbridge", cfg_b$mcse_gate,
+                                         cfg_b$gap_wide),
+    cvbridge_mmall  = .lb_au_flag_bridge(df, "elpd_cvbridge_mmall",
+                                         "mcse_cvbridge_mmall",
+                                         "gap_cvbridge_mmall",
+                                         cfg_b$mcse_gate, cfg_b$gap_wide),
     ## The entry declares `elpd_` and `mcse_` only, so the predicate has
     ## two terms and no gap term. `mlbridge_marg` is a reference on its
     ## only cell, so it normally carries no method row.
-    mlbridge_marg = bridge2("elpd_mlbridge_marg", "mcse_mlbridge_marg",
-                          cfg_b$mcse_gate),
+    mlbridge_marg   = .lb_au_flag_bridge2(df, "elpd_mlbridge_marg",
+                                          "mcse_mlbridge_marg",
+                                          cfg_b$mcse_gate),
     ## The bridge trust rule of `cvbridge` on the method's own columns,
     ## with the `cvbridge` constants. The `Inf` thresholds in the
     ## `cvbridge_marg` config switch its MM rescue off; they are not a
     ## diagnostic threshold. Per-rep files without `gap_cvbridge_marg` use
     ## the two-term rule of `mlbridge_marg`.
-    cvbridge_marg = if ("gap_cvbridge_marg" %in% names(df))
-      bridge("elpd_cvbridge_marg", "mcse_cvbridge_marg", "gap_cvbridge_marg",
-             cfg_b$mcse_gate, cfg_b$gap_wide)
-    else bridge2("elpd_cvbridge_marg", "mcse_cvbridge_marg", cfg_b$mcse_gate),
-    brute_int_an = bf_int_b("brute_int_an"),
-    brute_int_la = bf_int_b("brute_int_la"),
-    brute_int_qu = bf_int_b("brute_int_qu"),
-    brute_marg  = bf_int_a("brute_marg"),
-    mixis_int_an     = mixis_int("mixis_int_an"),
-    mixis_int_la     = mixis_int("mixis_int_la"),
-    mixis_int_qu     = mixis_int("mixis_int_qu"),
-    mixis_bal_int_an = mixis_int("mixis_bal_int_an"),
-    mixis_bal_int_la = mixis_int("mixis_bal_int_la"),
-    mixis_bal_int_qu = mixis_int("mixis_bal_int_qu"),
-    brute = {
-      ## The dangerous-fold rule (METHODS.md): k above 0.7 and the bias
-      ## predictor above 1 nat, over the folds where both are finite.
-      ## The column pair is `.lb_bf_danger_cols()`, which the
-      ## dangerous-fold count also uses. Without a bias column:
-      ## `k_brute > 0.7` alone.
-      d <- .lb_bf_danger_cols(df)
-      if (!is.null(d))
-        list(fired = is.finite(d$k) & d$k > .LB_FLAG_K & is.finite(d$b) &
-               abs(d$b) > 1,
-             keep = is.finite(d$k) & is.finite(d$b),
-             rule = d$rule)
-      else if (!("k_brute" %in% names(df))) none
-      else simple("k_brute")
-    },
-    cvbridge_mm = {
-      ap <- .lb_composite_applied(df, "cvbridge_mm")
-      if (!("elpd_cvbridge" %in% names(df))) none
-      else list(fired = ap$applied, keep = rep(TRUE, n),
-                rule = sprintf("rescue rate of %s", ap$rule))
-    },
-    brute_mm = {
-      ## The rule-B trigger rate. The stored flag also includes the
-      ## post-MM check, so the code uses it only as a fallback.
-      ## The bias input is the hybrid column. A per-rep file without that
-      ## column has only the `y_max = Inf` column, and its sweep used that
-      ## column for the trigger.
-      cfg <- METHOD_REGISTRY$brute_mm$config
-      bcol <- if (any(is.finite(k_of("bias_jensen_truncgpd_brute_hybrid"))))
-        "bias_jensen_truncgpd_brute_hybrid"
-      else "bias_jensen_truncgpd_brute"
-      bb <- k_of(bcol)
-      kk <- k_of("k_brute")
-      if (any(is.finite(bb)) || any(is.finite(kk)))
-        list(fired = (is.finite(bb) & abs(bb) > cfg$bias_gate) |
-               (is.finite(kk) & kk > cfg$k_gate),
-             keep = is.finite(bb) | is.finite(kk),
-             rule = sprintf("abs(%s) > %g | k_brute > %g",
-                            bcol, cfg$bias_gate, cfg$k_gate))
-      else if ("mm_brute_mm_applied" %in% names(df)) {
-        ap <- .lb_brute_mm_applied(df)
-        list(fired = ap$applied, keep = rep(TRUE, n), rule = ap$rule)
-      } else none
-    },
-    none)
+    cvbridge_marg   = if ("gap_cvbridge_marg" %in% names(df))
+      .lb_au_flag_bridge(df, "elpd_cvbridge_marg", "mcse_cvbridge_marg",
+                         "gap_cvbridge_marg", cfg_b$mcse_gate, cfg_b$gap_wide)
+    else .lb_au_flag_bridge2(df, "elpd_cvbridge_marg", "mcse_cvbridge_marg",
+                             cfg_b$mcse_gate),
+    brute_int_an    = .lb_au_flag_bf_int_b(df, "brute_int_an"),
+    brute_int_la    = .lb_au_flag_bf_int_b(df, "brute_int_la"),
+    brute_int_qu    = .lb_au_flag_bf_int_b(df, "brute_int_qu"),
+    brute_marg      = .lb_au_flag_bf_int_a(df, "brute_marg"),
+    brute           = .lb_au_flag_brute(df),
+    cvbridge_mm     = .lb_au_flag_cvbridge_mm(df),
+    brute_mm        = .lb_au_flag_brute_mm(df),
+    .lb_au_flag_none(df))
 }
 
 ## The `%flag` rule of a user method: the `flag` field of its entry
 ## (`method_entry()`), in three forms.
 ##
-##   a column name   `<column> > 0.7`, the rule of `simple()`; no
-##                   `%flag` when the frame does not carry the column
+##   a column name   `<column> > 0.7`, the rule of
+##                   `.lb_au_flag_simple()`; no `%flag` when the frame
+##                   does not carry the column
 ##   a function (df) its result, `list(fired, keep, rule)`
 ##   NULL            `k_<id> > 0.7` when the frame carries `k_<id>`; for
 ##                   a derived row without that column, the component's
 ##                   `k_<component> > 0.7`; else no `%flag` for the
 ##                   method
 ##
-## `simple` and `none` are the helpers of `.lb_flag_fired()`, so a column
-## rule reads the same threshold and writes the same rule text as a
-## built-in rule. "No `%flag`" is `none`: `flag_rule` is NA,
-## `pct_flagged` is NA and `diag_OK` is "N/A".
+## A column rule uses `.lb_au_flag_simple()`, so it reads the same
+## threshold and writes the same rule text as a built-in rule. "No
+## `%flag`" is `.lb_au_flag_none()`: `flag_rule` is NA, `pct_flagged` is
+## NA and `diag_OK` is "N/A".
 ##
 ## A flag function runs inside `tryCatch()`. A function that fails, or
 ## returns a shape other than `list(fired, keep, rule)`, gives `none`
@@ -795,28 +852,29 @@ compose_hybrids <- function(df, spec = NULL) {
 ## the other methods continues. In the result, NA in `fired` counts as
 ## not fired and NA in `keep` as not counted.
 #' @noRd
-.lb_user_flag_fired <- function(df, entry, simple, none) {
+.lb_user_flag_fired <- function(df, entry) {
   id <- entry$id
   flag <- entry$flag
   if (is.null(flag)) {
     nm <- sprintf("k_%s", id)
-    if (nm %in% names(df)) return(simple(nm))
+    if (nm %in% names(df)) return(.lb_au_flag_simple(df, nm))
     ## A derived row is a second estimate of its component, and it often
     ## has no diagnostic of its own. It then takes the Pareto-k of the
     ## component. This rule applies to a user entry; the built-in
-    ## derived row `brute_mmraw` has its own rule in the `switch()`
-    ## below.
+    ## derived row `brute_mmraw` has its own rule in
+    ## `.lb_flag_fired()`.
     if (identical(entry$kind, "derived")) {
       ck <- sprintf("k_%s", (entry$components %||% "")[[1L]])
-      if (ck %in% names(df)) return(simple(ck))
+      if (ck %in% names(df)) return(.lb_au_flag_simple(df, ck))
     }
-    return(none)
+    return(.lb_au_flag_none(df))
   }
-  if (!is.function(flag)) return(simple(as.character(flag)[[1L]]))
+  if (!is.function(flag))
+    return(.lb_au_flag_simple(df, as.character(flag)[[1L]]))
   reject <- function(why) {
     lb_log("audit: method %s: the flag function %s; no %%flag for this method",
            id, why)
-    none
+    .lb_au_flag_none(df)
   }
   r <- tryCatch(flag(df), error = function(e) e)
   if (inherits(r, "error"))
@@ -1418,6 +1476,30 @@ verdict <- function(scores) {
   any(sub("_rep[0-9]+\\.rds$", "", f) == id)
 }
 
+## The tag of each sweep directory of one cell at one S: the `_<tag>`
+## suffix of `<cell>/S<S>_<tag>`, and `""` for the untagged directory.
+## The one parser of an arm name.
+#' @noRd
+.lb_au_arm_tags <- function(dirs, S) {
+  sub(sprintf("^S%d_?", as.integer(S)), "", basename(dirs))
+}
+
+## The sort key of a list of arm tags: the position in `priority`, then
+## the unknown tags, then the tags of `last`. `order(rank, tags)` puts
+## an unknown tag after every listed one, alphabetically.
+##
+## The callers give their own `priority`, because the preferred arm is
+## not the same question in each: `.lb_arms_for_method()` wants the
+## cheapest arm that carries a method, and `.lb_drift_arm()` wants the
+## arm that carries the reference column.
+#' @noRd
+.lb_au_arm_rank <- function(tags, priority, last = LB_ARM_LAST) {
+  rank <- match(tags, priority)
+  rank[is.na(rank)] <- length(priority) + 1L
+  rank[tags %in% last] <- length(priority) + 2L
+  rank
+}
+
 ## Every sweep directory of one cell at one S, tagged or not.
 ##
 ## `resume_dir_for(spec, S)` gives `<cell>/S<S>`, but a sweep carries a
@@ -1431,12 +1513,11 @@ verdict <- function(scores) {
 .lb_sweep_dirs <- function(root, spec, S) {
   spec <- resolve_model(spec)
   base <- dirname(resume_dir_for(spec, S, root = root))
-  stem <- sprintf("S%d", as.integer(S))
-  hit <- list.files(base, pattern = sprintf("^%s(_.+)?$", stem),
+  hit <- list.files(base, pattern = sprintf("^S%d(_.+)?$", as.integer(S)),
                     include.dirs = TRUE, full.names = TRUE)
   hit <- hit[dir.exists(hit)]
   if (!length(hit)) return(character(0))
-  tags <- sub(sprintf("^%s_?", stem), "", basename(hit))
+  tags <- .lb_au_arm_tags(hit, S)
   hit[order(nzchar(tags), tags)]
 }
 
@@ -1449,7 +1530,6 @@ verdict <- function(scores) {
   spec <- resolve_model(spec)
   dirs <- .lb_sweep_dirs(root, spec, S)
   if (!length(dirs)) return(list())
-  stem <- sprintf("S%d", as.integer(S))
   out <- lapply(dirs, function(d) {
     ## An arm that holds only IJ sidecars, checkpoint directories or a
     ## heartbeat is a sweep that has assembled no rep yet. That is not an
@@ -1466,7 +1546,7 @@ verdict <- function(scores) {
     attr(df, "arm_dir") <- d
     df
   })
-  names(out) <- sub(sprintf("^%s_?", stem), "", basename(dirs))
+  names(out) <- .lb_au_arm_tags(dirs, S)
   Filter(Negate(is.null), out)
 }
 
@@ -1662,9 +1742,7 @@ LB_ARM_LAST <- "ij"
                 logical(1))
   if (!any(has)) return(list())
   cand <- arms[has]
-  rank <- match(names(cand), priority)
-  rank[is.na(rank)] <- length(priority) + 1L
-  rank[names(cand) %in% last] <- length(priority) + 2L
+  rank <- .lb_au_arm_rank(names(cand), priority, last)
   cand[order(rank, names(cand))]
 }
 
@@ -1703,6 +1781,93 @@ LB_ARM_LAST <- "ij"
   NULL
 }
 
+## The first part of the audit of one cell, shared by the audit against
+## a reference and the audit without one: load every tag arm at `S`,
+## check the user methods and the moment-matching tail rules, and
+## collect what every row of the cell needs.
+##
+## NULL when the cell has no arm; the skip is printed. The IJ sidecars
+## are returned and not announced, because only the audit against a
+## reference prints that line.
+#' @noRd
+.lb_au_prep_cell <- function(root, spec, S) {
+  arms <- .lb_load_arms(root, spec, S)
+  if (!length(arms)) {
+    cat(sprintf("[audit] %s: skipped, no method sweep at %s/S%d*\n", spec$id,
+                file.path(root, spec$id), as.integer(S)))
+    return(NULL)
+  }
+  .lb_audit_user_method_check(spec, arms)
+  .lb_audit_tail_check(spec, arms)
+  ## The dangerous-fold count comes from whichever arm carries `brute`;
+  ## NA when no arm does, so "no brute row" never reads as "zero
+  ## dangerous folds".
+  dang <- vapply(arms, .lb_dangerous_bf_folds, integer(1))
+  dang <- dang[!is.na(dang)]
+  list(arms = arms,
+       present = unique(unlist(lapply(arms, .lb_methods_present,
+                                      spec = spec))),
+       dang = if (length(dang)) max(dang) else NA_integer_,
+       ij = attr(arms[["ij"]], "ij") %||% list())
+}
+
+## The `provenance` attribute of an audit table, with and without a
+## reference. Provenance is an attribute and not a column: dplyr drops
+## attributes, and a column adds an extra column to every downstream
+## schema. `ref_S` is NA for a table without a reference.
+#' @noRd
+.lb_au_provenance <- function(root, tbl, cells, methods, S, ref_S,
+                              arm_priority) {
+  list(root = root, built_at = Sys.time(),
+       package = tryCatch(as.character(utils::packageVersion("loobench")),
+                          error = function(e) NA_character_),
+       S = as.integer(S), ref_S = as.integer(ref_S),
+       cells = cells, methods = methods %||% "all present",
+       arm_priority = arm_priority,
+       ## The ids of the user cells (model_entry() objects given to the
+       ## call), character(0) without any.
+       user_cells = names(.lb_user_cells()),
+       ## The user methods (method_entry() objects given to the call):
+       ## their ids, the md5 of each `estimate` function named by id,
+       ## and their methods file. character(0) and NA without any.
+       user_methods = .lb_user_method_ids(),
+       user_methods_md5 = .lb_user_method_md5s(),
+       methods_file = .lb_user_methods_file(),
+       ## The moment-matching tail rule behind every scored row of such
+       ## a method: one row per (cell, method, arm). NULL without such a
+       ## row.
+       method_settings = .lb_audit_tail_provenance(root, tbl, S))
+}
+
+## The first columns of an audit row. `arm` is the tag of
+## `<cell>/S<S>_<tag>`, `""` for an untagged directory. The order of
+## preference is `LB_ARM_PRIORITY`; `ij` is never preferred.
+#' @noRd
+.lb_au_row_head <- function(spec, S, method, arm) {
+  data.frame(cell = spec$id, class = spec$class, fold_kind = spec$fold_kind,
+             S = as.integer(S), method = method, arm = arm,
+             stringsAsFactors = FALSE)
+}
+
+## The MCSE columns of an audit row.
+#' @noRd
+.lb_au_row_mcse <- function(sc) {
+  data.frame(tot_mcse = sc$mcse, mcse_source = sc$mcse_source,
+             n_mcse_dropped_reps = sc$n_mcse_dropped_reps,
+             mcse_vs_sd = sc$mcse_sd_ratio, mcse_high = sc$mcse_high,
+             stringsAsFactors = FALSE)
+}
+
+## The diagnostic columns of an audit row. `sd_vs_psis` is filled per
+## cell after the rows of the cell are bound.
+#' @noRd
+.lb_au_row_flags <- function(fr, dang) {
+  data.frame(pct_flagged = fr$pct, flag_rule = fr$rule %||% NA_character_,
+             hostile_override = fr$hostile_override,
+             sd_vs_psis = NA_real_, n_dangerous_brute_folds = dang,
+             stringsAsFactors = FALSE)
+}
+
 ## Every method row of one cell, or NULL when the cell is skipped.
 #' @noRd
 .lb_audit_cell <- function(root, cell, methods, S, ref_S,
@@ -1718,15 +1883,10 @@ LB_ARM_LAST <- "ij"
   ## The methods of one cell at one S are in several tag arms
   ## (`.lb_sweep_dirs()`), so the audit loads every arm and scores each
   ## method in the arm that carries it.
-  arms <- .lb_load_arms(root, spec, S)
-  if (!length(arms)) {
-    cat(sprintf("[audit] %s: skipped, no method sweep at %s/S%d*\n", spec$id,
-                file.path(root, spec$id), as.integer(S)))
-    return(NULL)
-  }
-  .lb_audit_user_method_check(spec, arms)
-  .lb_audit_tail_check(spec, arms)
-  present <- unique(unlist(lapply(arms, .lb_methods_present, spec = spec)))
+  prep <- .lb_au_prep_cell(root, spec, S)
+  if (is.null(prep)) return(NULL)
+  arms <- prep$arms
+  present <- prep$present
 
   ## Read the S = 16000 reference arm when it exists, else fall back to
   ## the method's own S, and record in the `ref` column which arm was read.
@@ -1765,19 +1925,14 @@ LB_ARM_LAST <- "ij"
                 paste(names(arms), collapse = "/")))
     return(NULL)
   }
-  ## The count comes from whichever arm carries `brute`; NA when
-  ## no arm does, so "no brute row" never reads as "zero
-  ## dangerous folds".
-  dang_all <- vapply(arms, .lb_dangerous_bf_folds, integer(1))
-  dang_all <- dang_all[!is.na(dang_all)]
-  dang <- if (length(dang_all)) max(dang_all) else NA_integer_
+  dang <- prep$dang
 
   ## The sidecars of the IJ sweep, keyed by rep id. They are the default
   ## cell-total MCSE of every bridge method of this cell, even when an
   ## ordinary arm scores the elpd: the IJ sweep runs the same reps of the
   ## same cell at the same S again, for this number only (AUDIT.md). An
   ## arm that produced no sidecar contributes nothing.
-  ij_sidecars <- attr(arms[["ij"]], "ij") %||% list()
+  ij_sidecars <- prep$ij
   if (length(ij_sidecars))
     cat(sprintf("[audit] %s: %d IJ sidecar(s) from the ij arm are the default cell-total MCSE\n",
                 spec$id, length(ij_sidecars)))
@@ -1792,28 +1947,19 @@ LB_ARM_LAST <- "ij"
     fr <- .lb_flag_rate(df, m, hostile = TRUE)
     sc$pct_flagged <- fr$pct
     sc <- verdict(sc)
-    data.frame(
-      cell = spec$id, class = spec$class, fold_kind = spec$fold_kind,
-      S = as.integer(S), method = m,
-      ## The arm this row was scored in: the tag of
-      ## `<cell>/S<S>_<tag>`, `""` for an untagged directory. The order
-      ## of preference is `LB_ARM_PRIORITY`; `ij` is never preferred.
-      arm = used_arm,
-      ref = ref_label, ref_S = used_S, ref_sd = ref$ref_sd,
-      ref_n_reps = as.integer(ref$ref_n_reps),
-      n_reps = as.integer(sc$n_reps), n_folds = as.integer(sc$n_folds),
-      tot_bias = sc$bias, tot_bias_pred = sc$bias_pred,
-      tot_sd = sc$sd, tot_se = sc$se, tot_rmse = sc$rmse,
-      tot_mcse = sc$mcse, mcse_source = sc$mcse_source,
-      n_mcse_dropped_reps = sc$n_mcse_dropped_reps,
-      mcse_vs_sd = sc$mcse_sd_ratio, mcse_high = sc$mcse_high,
-      rmse_pred = sc$rmse_pred, pct_flagged = sc$pct_flagged,
-      flag_rule = fr$rule %||% NA_character_,
-      hostile_override = fr$hostile_override,
-      sd_vs_psis = NA_real_,
-      n_dangerous_brute_folds = dang,
-      verdict = sc$verdict, diag_OK = sc$diag_OK,
-      stringsAsFactors = FALSE)
+    cbind(.lb_au_row_head(spec, S, m, used_arm),
+          data.frame(
+            ref = ref_label, ref_S = used_S, ref_sd = ref$ref_sd,
+            ref_n_reps = as.integer(ref$ref_n_reps),
+            n_reps = as.integer(sc$n_reps), n_folds = as.integer(sc$n_folds),
+            tot_bias = sc$bias, tot_bias_pred = sc$bias_pred,
+            tot_sd = sc$sd, tot_se = sc$se, tot_rmse = sc$rmse,
+            stringsAsFactors = FALSE),
+          .lb_au_row_mcse(sc),
+          data.frame(rmse_pred = sc$rmse_pred, stringsAsFactors = FALSE),
+          .lb_au_row_flags(fr, dang),
+          data.frame(verdict = sc$verdict, diag_OK = sc$diag_OK,
+                     stringsAsFactors = FALSE))
   })
   rows <- Filter(Negate(is.null), rows)
   if (!length(rows)) return(NULL)
@@ -1904,27 +2050,8 @@ audit_table <- function(root = lb_config()$refs_root,
   }
   out <- do.call(rbind, parts)
   rownames(out) <- NULL
-  ## Provenance is an attribute and not a column. dplyr drops attributes,
-  ## and a column adds an extra column to every downstream schema.
-  attr(out, "provenance") <- list(
-    root = root, built_at = Sys.time(),
-    package = tryCatch(as.character(utils::packageVersion("loobench")),
-                       error = function(e) NA_character_),
-    S = as.integer(S), ref_S = as.integer(ref_S),
-    cells = cells, methods = ma$ids %||% "all present",
-    arm_priority = arm_priority,
-    ## The ids of the user cells (model_entry() objects given to the
-    ## call), character(0) without any.
-    user_cells = names(.lb_user_cells()),
-    ## The user methods (method_entry() objects given to the call):
-    ## their ids, the md5 of each `estimate` function named by id, and
-    ## their methods file. character(0) and NA without any.
-    user_methods = .lb_user_method_ids(),
-    user_methods_md5 = .lb_user_method_md5s(),
-    methods_file = .lb_user_methods_file(),
-    ## The moment-matching tail rule behind every scored row of such a
-    ## method: one row per (cell, method, arm). NULL without such a row.
-    method_settings = .lb_audit_tail_provenance(root, out, S))
+  attr(out, "provenance") <- .lb_au_provenance(root, out, cells, ma$ids, S,
+                                               ref_S, arm_priority)
   out
 }
 
@@ -1982,25 +2109,19 @@ audit_table <- function(root = lb_config()$refs_root,
 .lb_audit_cell_noref <- function(root, cell, methods, S,
                                  arm_priority = LB_ARM_PRIORITY) {
   spec <- resolve_model(cell)
-  arms <- .lb_load_arms(root, spec, S)
-  if (!length(arms)) {
-    cat(sprintf("[audit] %s: skipped, no method sweep at %s/S%d*\n", spec$id,
-                file.path(root, spec$id), as.integer(S)))
-    return(NULL)
-  }
-  .lb_audit_user_method_check(spec, arms)
-  .lb_audit_tail_check(spec, arms)
-  present <- unique(unlist(lapply(arms, .lb_methods_present, spec = spec)))
-  use <- intersect(methods %||% present, present)
+  prep <- .lb_au_prep_cell(root, spec, S)
+  if (is.null(prep)) return(NULL)
+  arms <- prep$arms
+  use <- intersect(methods %||% prep$present, prep$present)
   if (!length(use)) {
     cat(sprintf("[audit] %s: skipped, no scorable method in %s\n", spec$id,
                 paste(names(arms), collapse = "/")))
     return(NULL)
   }
-  dang_all <- vapply(arms, .lb_dangerous_bf_folds, integer(1))
-  dang_all <- dang_all[!is.na(dang_all)]
-  dang <- if (length(dang_all)) max(dang_all) else NA_integer_
-  ij_sidecars <- attr(arms[["ij"]], "ij") %||% list()
+  dang <- prep$dang
+  ## The IJ sidecars are the default cell-total MCSE here too; without a
+  ## reference the audit does not announce them.
+  ij_sidecars <- prep$ij
 
   totals <- list()
   rows <- lapply(use, function(m) {
@@ -2012,26 +2133,23 @@ audit_table <- function(root = lb_config()$refs_root,
     fr <- .lb_flag_rate(r$df, m, hostile = TRUE)
     totals[[m]] <<- list(arm = r$arm, rep_id = r$agg$rep_id,
                          total = suppressWarnings(as.numeric(r$agg$total)))
-    data.frame(
-      cell = spec$id, class = spec$class, fold_kind = spec$fold_kind,
-      S = as.integer(S), method = m, arm = r$arm,
-      n_reps = as.integer(sc$n_reps), n_folds = as.integer(sc$n_folds),
-      elpd = sc$bias, elpd_se = sc$se, tot_sd = sc$sd,
-      tot_mcse = sc$mcse, mcse_source = sc$mcse_source,
-      n_mcse_dropped_reps = sc$n_mcse_dropped_reps,
-      mcse_vs_sd = sc$mcse_sd_ratio, mcse_high = sc$mcse_high,
-      tot_bias_pred = sc$bias_pred, rmse_pred = sc$rmse_pred,
-      pct_flagged = fr$pct,
-      flag_rule = fr$rule %||% NA_character_,
-      hostile_override = fr$hostile_override,
-      sd_vs_psis = NA_real_, n_dangerous_brute_folds = dang,
-      base = NA_character_, diff = NA_real_, diff_se = NA_real_,
-      ## The reference the cell declares, when its value is missing or
-      ## unusable (the fallback of `build_audit()`); NA for a cell
-      ## without a reference.
-      declared_ref = if (is.null(spec$reference)) NA_character_
-                     else paste(spec$reference$method, collapse = ","),
-      stringsAsFactors = FALSE)
+    cbind(.lb_au_row_head(spec, S, m, r$arm),
+          data.frame(
+            n_reps = as.integer(sc$n_reps), n_folds = as.integer(sc$n_folds),
+            elpd = sc$bias, elpd_se = sc$se, tot_sd = sc$sd,
+            stringsAsFactors = FALSE),
+          .lb_au_row_mcse(sc),
+          data.frame(tot_bias_pred = sc$bias_pred, rmse_pred = sc$rmse_pred,
+                     stringsAsFactors = FALSE),
+          .lb_au_row_flags(fr, dang),
+          data.frame(
+            base = NA_character_, diff = NA_real_, diff_se = NA_real_,
+            ## The reference the cell declares, when its value is
+            ## missing or unusable (the fallback of `build_audit()`); NA
+            ## for a cell without a reference.
+            declared_ref = if (is.null(spec$reference)) NA_character_
+                           else paste(spec$reference$method, collapse = ","),
+            stringsAsFactors = FALSE))
   })
   rows <- Filter(Negate(is.null), rows)
   if (!length(rows)) return(NULL)
@@ -2110,17 +2228,8 @@ audit_table_noref <- function(root = lb_config()$refs_root, cells,
   if (!length(parts)) return(NULL)
   out <- do.call(rbind, parts)
   rownames(out) <- NULL
-  attr(out, "provenance") <- list(
-    root = root, built_at = Sys.time(),
-    package = tryCatch(as.character(utils::packageVersion("loobench")),
-                       error = function(e) NA_character_),
-    S = as.integer(S), ref_S = NA_integer_,
-    cells = cells, methods = ma$ids %||% "all present",
-    arm_priority = arm_priority, user_cells = names(.lb_user_cells()),
-    user_methods = .lb_user_method_ids(),
-    user_methods_md5 = .lb_user_method_md5s(),
-    methods_file = .lb_user_methods_file(),
-    method_settings = .lb_audit_tail_provenance(root, out, S))
+  attr(out, "provenance") <- .lb_au_provenance(root, out, cells, ma$ids, S,
+                                               NA_integer_, arm_priority)
   out
 }
 
@@ -2174,11 +2283,11 @@ audit_table_noref <- function(root = lb_config()$refs_root, cells,
   none <- list(dir = resume_dir_for(spec, S, root = root),
                totals = numeric(0), column = NA_character_)
   if (!length(dirs)) return(none)
-  stem <- sprintf("S%d", as.integer(S))
-  tags <- sub(sprintf("^%s_?", stem), "", basename(dirs))
-  rank <- match(tags, c("ref", LB_ARM_PRIORITY))
-  rank[is.na(rank)] <- length(LB_ARM_PRIORITY) + 2L
-  rank[tags %in% LB_ARM_LAST] <- length(LB_ARM_PRIORITY) + 3L
+  tags <- .lb_au_arm_tags(dirs, S)
+  ## The one rank that differs from `.lb_arms_for_method()`: `ref` comes
+  ## first, because only that arm is certain to carry the reference
+  ## column.
+  rank <- .lb_au_arm_rank(tags, c("ref", LB_ARM_PRIORITY))
   for (dir in dirs[order(rank, tags)]) {
     if (!.lb_au_arm_has_reps(dir, spec$id)) next
     ref <- tryCatch(reference_per_fold(load_sweep(dir), spec),
