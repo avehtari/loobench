@@ -213,10 +213,11 @@
 
 # ── The methods file ──────────────────────────────────────────────────
 
-## The names a methods file sees, besides the base R functions:
+## The names a methods file sees, besides the names of the base package:
 ## `method_entry()` and the helper set that an estimator needs. The file
 ## calls another package with `pkg::fun`. It sees no internal function
-## of loobench.
+## of loobench. The base package gives it file and process access, so a
+## methods file runs with the rights of the user.
 ##
 ## Two helpers serve an estimator that does not work on the per-fold
 ## log-likelihood of the cell's own program: `integrated_log_lik()` for
@@ -230,12 +231,18 @@
 #' Read a methods file
 #'
 #' A methods file is R code that assigns a list of [method_entry()]
-#' results to `methods`. It runs in an environment that has the base R
-#' functions, [method_entry()] and the helpers an estimator needs
+#' results to `methods`. It runs in a new environment that holds
+#' [method_entry()] and the helpers an estimator needs
 #' ([fold_log_lik()], [fold_n_chains()], [psis_elpd_fold()],
 #' [memo_get()], [fold_obs()], [ij_total_mcse()], [truncgpd_mcse()],
-#' [integrated_log_lik()], [n_folds()]), and nothing else. The file
-#' calls another package with `pkg::fun`.
+#' [integrated_log_lik()], [n_folds()]). The parent of that environment
+#' is `baseenv()`, so the file also sees every name of the base package.
+#' It sees no other name of loobench. The file calls another package
+#' with `pkg::fun`.
+#'
+#' The base package holds `system()`, `file()` and `unlink()`, so a
+#' methods file runs R code with the rights of the user. Read a methods
+#' file from another person before you use it.
 #'
 #' Rules for the file:
 #'
@@ -250,6 +257,8 @@
 #' * every column is `<prefix><id>` or starts with `<prefix><id>_` for a
 #'   prefix of [METHOD_COLUMN_PREFIXES], and `elpd_<id>` and
 #'   `mcse_<id>` are both there (a derived row needs `elpd_<id>`);
+#' * every column name is a syntactic R name (`make.names(x) == x`),
+#'   because it becomes a column name of the per-fold frame;
 #' * `family` is `"user"` (the default of [method_entry()]) and
 #'   `dev_deps` is empty;
 #' * when `methods` has names, each name equals the id of its entry.
@@ -346,6 +355,9 @@ read_methods <- function(path) {
 .lb_read_methods_file <- function(path) {
   path <- normalizePath(path, mustWork = TRUE)
   ns <- topenv(environment())
+  ## The parent is `baseenv()`: the file sees the shared names below and
+  ## every name of the base package, and no other name of loobench. The
+  ## base package gives it file and process access.
   env <- new.env(parent = baseenv())
   ## Mark the environment as a methods-file environment
   ## (`.lb_is_methods_file_env()`). The digest of an estimator of this
@@ -464,6 +476,14 @@ read_methods <- function(path) {
                           "with a prefix of METHOD_COLUMN_PREFIXES"),
                    where, id, paste(bad, collapse = ", "), id, id),
            call. = FALSE)
+    ## The column reaches the per-fold frame as given
+    ## (`bind_method_rows()`), and every reader selects it by name.
+    nonsyn <- e$columns[make.names(e$columns) != e$columns]
+    if (length(nonsyn))
+      stop(sprintf(paste0("%s: method %s has column(s) %s that are not ",
+                          "syntactic R names; the suffix of a column has ",
+                          "only letters, digits, '.' and '_'"),
+                   where, id, paste(nonsyn, collapse = ", ")), call. = FALSE)
     ## A derived row is a second estimate that one estimator writes in
     ## its own columns. The audit scores it; no sweep runs it.
     if (derived) {

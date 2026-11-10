@@ -473,6 +473,26 @@ test_that("the check names its source and refuses an entry without estimate", {
   expect_false(out$is_raw$headline)
 })
 
+test_that("a column name that is not a syntactic R name is refused", {
+  ## The id rule accepts `k_a1_k-hat`, and the column reaches the
+  ## per-fold frame as given, so the name must be usable as a column
+  ## name of a data frame.
+  e <- method_entry("a1", estimate = function(...) list(),
+                    columns = c("elpd_a1", "mcse_a1", "k_a1_k-hat"))
+  expect_error(.lb_check_user_methods(list(e), "methods"), "k_a1_k-hat",
+               fixed = TRUE)
+  expect_error(.lb_check_user_methods(list(e), "methods"),
+               "not syntactic R name", fixed = TRUE)
+  f <- local_methods_file(paste0(
+    'methods <- list(method_entry("a1", estimate = function(...) list(),',
+    ' columns = c("elpd_a1", "mcse_a1", "k_a1_k-hat")))'))
+  expect_error(read_methods(f), "not syntactic R name", fixed = TRUE)
+  ## A column with letters, digits and `_` passes.
+  ok <- method_entry("a1", estimate = function(...) list(),
+                     columns = c("elpd_a1", "mcse_a1", "k_a1_khat"))
+  expect_identical(names(.lb_check_user_methods(list(ok), "methods")), "a1")
+})
+
 test_that("a column of a built-in method or of another user method is refused", {
   ## `psis_ij` passes the id rules, but `mcse_psis_ij` is a `psis` column.
   f <- local_methods_file(sprintf("methods <- list(%s)", entry_code("psis_ij")))

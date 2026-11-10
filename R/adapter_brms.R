@@ -254,16 +254,24 @@ resolve_brms_family <- function(bi) {
 ## `standata()`, so a caller sees one contract for both classes.
 .lb_train_idx <- function(spec, n, train_idx) {
   if (is.null(train_idx)) return(NULL)
+  ## The NA check runs before `which()` and before `sort()`, which both
+  ## drop an NA: `c(1, NA)` would otherwise become the training set `1`
+  ## and hold out every other row.
+  na_msg <- sprintf("brms_standata(%s): train_idx has NA; it must be indices in 1:%d",
+                    spec$id, n)
   if (is.logical(train_idx)) {
     if (length(train_idx) != n)
       stop(sprintf("brms_standata(%s): logical train_idx has length %d, need %d",
                    spec$id, length(train_idx), n))
+    if (anyNA(train_idx)) stop(na_msg)
     train_idx <- which(train_idx)
   }
-  idx <- sort(unique(as.integer(train_idx)))
+  idx <- suppressWarnings(as.integer(train_idx))
+  if (anyNA(idx)) stop(na_msg)
+  idx <- sort(unique(idx))
   if (length(idx) == 0L)
     stop(sprintf("brms_standata(%s): train_idx is empty", spec$id))
-  if (anyNA(idx) || min(idx) < 1L || max(idx) > n)
+  if (min(idx) < 1L || max(idx) > n)
     stop(sprintf("brms_standata(%s): train_idx outside 1:%d", spec$id, n))
   idx
 }
@@ -448,14 +456,17 @@ brms_standata <- function(spec, data, train_idx = NULL) {
   n <- length(obs)
   if ("sigma" %in% colnames(draws))
     return(matrix(as.numeric(draws[, "sigma"]), S, n))
-  int_nm <- opts$sigma_intercept %||% "Intercept_sigma"
+  int_nm <- opts[["sigma_intercept"]] %||% "Intercept_sigma"
   if (!(int_nm %in% colnames(draws)))
     stop(sprintf("brms log-lik: gaussian family has neither `sigma` nor %s in the draws",
                  int_nm))
   lsig <- matrix(as.numeric(draws[, int_nm]), S, n)
-  z_nm <- opts$sigma_re %||% "Z_2_sigma_1"
-  j_nm <- opts$sigma_group_index %||% "J_2"
-  r_nm <- opts$sigma_re_par %||% "r_2_sigma_1"
+  ## `[[` and not `$`: `opts$sigma_re` answers with `sigma_re_par` when
+  ## the entry declares that name and not `sigma_re`, and the scale then
+  ## loses its random-effect term.
+  z_nm <- opts[["sigma_re"]] %||% "Z_2_sigma_1"
+  j_nm <- opts[["sigma_group_index"]] %||% "J_2"
+  r_nm <- opts[["sigma_re_par"]] %||% "r_2_sigma_1"
   if (!is.null(sd[[z_nm]]) && !is.null(sd[[j_nm]])) {
     r2 <- .lb_par_matrix(draws, r_nm)
     j2 <- as.integer(sd[[j_nm]])[obs]
@@ -640,9 +651,10 @@ brms_log_lik_fun <- function(family_name) {
   function(draws, standata, obs_idx = NULL, opts = list()) {
     draws <- .lb_plain_draws(draws)
     obs <- as.integer(obs_idx %||% seq_len(as.integer(standata$N)))
-    .lb_check_single_grouping(standata,
-                              has_sigma_re = identical(family_name, "gaussian") &&
-                                !is.null(standata[[opts$sigma_re %||% "Z_2_sigma_1"]]))
+    .lb_check_single_grouping(
+      standata,
+      has_sigma_re = identical(family_name, "gaussian") &&
+        !is.null(standata[[opts[["sigma_re"]] %||% "Z_2_sigma_1"]]))
     mu <- .lb_brms_mu(draws, standata, obs, family_name, opts)
     dens(mu, draws, standata, obs, opts)
   }
@@ -781,6 +793,10 @@ brms_log_lik_upars <- function(bundle, obs_idx) {
   opts <- if (is.null(cell)) list()
           else resolve_model(cell)$adapter_opts %||% list()
   obs <- as.integer(obs_idx)
+  ## Without observations the matrix below has no column, and
+  ## `rowSums()` of it is a fold log-likelihood of 0.
+  if (length(obs) == 0L)
+    stop("log_lik_upars: obs_idx is empty")
   fit <- bundle$fit
   function(upars, sum_obs = TRUE) {
     draws <- .lb_constrain_draws(fit, upars)

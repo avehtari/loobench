@@ -132,6 +132,18 @@ test_that("est_cvbridge's ij_terms attribute survives bind_method_rows", {
                setdiff(schema_for("cvbridge"), names(df)))
 })
 
+test_that("bind_method_rows keeps the column names as given", {
+  ## `as.data.frame()` renames a name that is not a syntactic R name
+  ## (`check.names`), so `mcse_my_k-hat` would become `mcse_my_k.hat`
+  ## and the per-fold frame would miss the declared column.
+  row <- bind_method_rows(list(list(elpd_my = -1, `mcse_my_k-hat` = 0.4)))
+  expect_identical(names(row), c("elpd_my", "mcse_my_k-hat"))
+  expect_equal(row[["mcse_my_k-hat"]], 0.4)
+  ## A syntactic name is unchanged.
+  expect_identical(names(bind_method_rows(list(list(elpd_my = -1)))),
+                   "elpd_my")
+})
+
 test_that("bind_method_rows keeps strings as strings and NULL as NA", {
   row <- bind_method_rows(list(list(la_isc_engine_used = "stan"),
                                list(k_psis = NULL)))

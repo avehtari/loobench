@@ -169,7 +169,11 @@ bind_method_rows <- function(rows) {
   if (length(long))
     stop(sprintf("bind_method_rows(): non-scalar value(s): %s",
                  paste(long, collapse = ", ")))
-  out <- as.data.frame(vals, stringsAsFactors = FALSE)
+  ## `check.names = FALSE`: the column names are the `columns` of the
+  ## method entries, and the audit reads them by name. The default would
+  ## rename a name that is not a syntactic R name. A user method cannot
+  ## declare such a name ([read_methods()] refuses it).
+  out <- as.data.frame(vals, stringsAsFactors = FALSE, check.names = FALSE)
   if (!is.null(ij)) attr(out, "ij_terms") <- ij
   out
 }

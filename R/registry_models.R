@@ -162,8 +162,9 @@ model_entry <- function(id, class, fold_kind, family, data, stan,
   if (length(hit))
     stop(sprintf("model_entry(%s): adapter_opts$%s is now adapter_opts$%s", id,
                  hit[[1L]], old_opts[[hit[[1L]]]]))
-  ## A mixture program implies the separate-program mixture fit.
-  if (!is.null(programs$mixis) && is.null(adapter_opts$mixis_mode))
+  ## A mixture program implies the separate-program mixture fit. `[[`
+  ## reads the exact name; `$` also matches a name with the same start.
+  if (!is.null(programs[["mixis"]]) && is.null(adapter_opts[["mixis_mode"]]))
     adapter_opts$mixis_mode <- "separate_stan"
   if (!is.null(reference) && is.null(reference$method))
     stop(sprintf("model_entry(%s): reference needs a $method", id))

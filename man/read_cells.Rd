@@ -17,11 +17,17 @@ other functions.
 }
 \description{
 A cells file is R code that assigns a list of \code{\link[=model_entry]{model_entry()}}
-results to \code{cells}. It runs in an environment that has the base R
-functions, \code{\link[=model_entry]{model_entry()}}, \code{ref_entry()}, \link{SAMPLING_DEFAULTS} and
-the \verb{RESOURCES_*} constants, and nothing else.
+results to \code{cells}. It runs in a new environment that holds
+\code{\link[=model_entry]{model_entry()}}, \code{ref_entry()}, \link{SAMPLING_DEFAULTS} and the
+\verb{RESOURCES_*} constants. The parent of that environment is
+\code{baseenv()}, so the file also sees every name of the base package.
+It sees no other name of loobench.
 }
 \details{
+The base package holds \code{system()}, \code{file()} and \code{unlink()}, so a
+cells file runs R code with the rights of the user. Read a cells file
+from another person before you use it.
+
 Rules for the file:
 \itemize{
 \item each element of \code{cells} is a \code{\link[=model_entry]{model_entry()}} result;

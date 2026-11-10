@@ -106,6 +106,44 @@ test_that("class stan LOGO reads the group vector of the Stan data list", {
                "group vector grp not found")
 })
 
+test_that("an NA in the group vector is refused by every fold function", {
+  ## `unique()` counts NA as a group and `sort()` drops it, so a fold id
+  ## would point past the last group and `fold_obs()` would return no
+  ## observation.
+  na_data <- list(data = data.frame(g = c("b", NA, "b", "c"),
+                                    stringsAsFactors = FALSE))
+  for (f in list(function() n_folds(logo_spec, na_data),
+                 function() group_index(logo_spec, na_data),
+                 function() fold_obs(logo_spec, na_data, 1)))
+    expect_error(f(), "group column g has NA")
+  ## Class stan: the group vector of the Stan data list.
+  stan_logo <- model_entry(
+    id = "toy_stan_group", class = "stan", fold_kind = "logo",
+    family = "gaussian", data = "extdata/toy_stan_data.rds",
+    stan = "stan/toy_stan.stan", group_col = "grp")
+  sd_na <- list(N = 4L, grp = c(1L, NA, 2L, 1L), weights = rep(1, 4))
+  for (f in list(function() n_folds(stan_logo, sd_na),
+                 function() group_index(stan_logo, sd_na),
+                 function() fold_obs(stan_logo, sd_na, 1)))
+    expect_error(f(), "group vector grp has NA")
+  ## Every message names the cell.
+  expect_error(n_folds(logo_spec, na_data), "toy_group")
+  ## A LOO cell has no group vector, so an NA in that column is no error.
+  expect_equal(n_folds(loo_spec, na_data), 4L)
+})
+
+test_that("fold_obs stops when a fold holds no observation", {
+  ## The fold count and the group vector must describe the same data. An
+  ## empty fold would give an empty log-likelihood column selection.
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    .lb_group_vector = function(spec, data, who) {
+      calls <<- calls + 1L
+      if (calls == 1L) c("a", "b", "c") else c("a", "b")
+    })
+  expect_error(fold_obs(logo_spec, logo_data, 3), "holds no observation")
+})
+
 test_that("folds of a registry cell resolve from its id", {
   ## `spec` may be an id: the helpers resolve it like the adapters do.
   expect_equal(n_folds("sleep", list(data = data.frame(y = 1:180))), 180L)

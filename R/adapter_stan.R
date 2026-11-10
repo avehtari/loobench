@@ -85,6 +85,10 @@ stan_log_lik_upars <- function(bundle, obs_idx, sig_figs = NULL) {
   if (!length(pars))
     stop("log_lik_upars: cannot read the model's `parameters` block names")
   obs <- as.integer(obs_idx)
+  ## `max(integer(0))` is -Inf, so the column check of the closure below
+  ## passes and `rowSums()` of no column gives a fold log-likelihood of 0.
+  if (length(obs) == 0L)
+    stop("log_lik_upars: obs_idx is empty")
   seed <- as.integer((bundle$meta %||% list())$seed %||% 1L)
   function(upars, sum_obs = TRUE) {
     con <- .lb_constrain_draws(fit, upars)
@@ -168,10 +172,16 @@ adapter_stan <- function() {
       attr(out, "lb_train_idx") <- seq_len(n)
       return(out)
     }
-    train_idx <- sort(unique(as.integer(train_idx)))
+    ## The NA check runs before `sort()`, which drops NA: `c(1, NA)` would
+    ## otherwise become the training set `1` and hold out every other row.
+    train_idx <- suppressWarnings(as.integer(train_idx))
+    if (anyNA(train_idx))
+      stop(sprintf("standata(%s): train_idx has NA; it must be indices in 1:%d",
+                   spec$id, n))
+    train_idx <- sort(unique(train_idx))
     if (length(train_idx) == 0L)
       stop(sprintf("standata(%s): train_idx is empty", spec$id))
-    if (any(is.na(train_idx)) || min(train_idx) < 1L || max(train_idx) > n)
+    if (min(train_idx) < 1L || max(train_idx) > n)
       stop(sprintf("standata(%s): train_idx outside 1:%d", spec$id, n))
     ## One rule for every stan cell: keep `N` and zero the held-out
     ## weights. A data list without `weights` is a defect (see the file

@@ -1,8 +1,10 @@
 ## adapter.R --- the two-implementation adapter interface.
 ##
 ## There are two implementations, `stan` and `brms`. Both are
-## [adapter_base()] with the same five overrides: `n_obs()`,
-## `standata()`, `extract_log_lik()`, `log_lik_upars()` and `y_bound()`.
+## [adapter_base()] with these five overrides: `n_obs()`, `standata()`,
+## `extract_log_lik()`, `log_lik_upars()` and `y_bound()`. [adapter_brms()]
+## overrides two more, `stan_source()` and `fit_sampling()`, for its
+## generated-quantities log-likelihood path (seven in total).
 ## The shared members (`fit_full()`, `fit_fold()`, `log_lik_fold()`, ...)
 ## are in [adapter_base()].
 ##
@@ -66,17 +68,19 @@
 mixture_target <- function(spec, alpha = NULL) {
   spec <- resolve_model(spec)
   opts <- spec$adapter_opts %||% list()
-  mode <- opts$mixis_mode %||% "none"
+  mode <- opts[["mixis_mode"]] %||% "none"
   if (identical(mode, "none"))
     stop(sprintf(paste0("mixture_target(%s): the cell declares ",
                         "adapter_opts$mixis_mode = \"none\", i.e. it has NO mixture-IS ",
                         "proposal program. mixis and mixis_bal cannot run on it; the ",
                         "cell supports %s."),
                  spec$id, paste(spec$methods_supported, collapse = ", ")))
+  ## `[[` and not `$`: with `$`, a program role whose name only starts
+  ## with `mixis` would answer for the absent `mixis` role.
   rel <- switch(
     mode,
-    separate_stan = spec$programs$mixis,
-    data_flag     = opts$mixture_stan %||% spec$stan,
+    separate_stan = spec$programs[["mixis"]],
+    data_flag     = opts[["mixture_stan"]] %||% spec$stan,
     stop(sprintf(paste0("mixture_target(%s): unknown adapter_opts$mixis_mode \"%s\" ",
                         "(expected separate_stan, data_flag or none)"),
                  spec$id, paste(format(mode), collapse = " "))))
@@ -172,14 +176,18 @@ mixture_target <- function(spec, alpha = NULL) {
 #'
 #' Returns the list of functions that every adapter is made of. Both
 #' concrete adapters are this list with a few entries replaced:
-#' [adapter_stan()] replaces `standata()` and `n_obs()`, `adapter_brms()`
-#' replaces `standata()`, `load_data()` and the log-likelihood path.
+#' [adapter_stan()] replaces `standata()`, `n_obs()` and the
+#' log-likelihood path, [adapter_brms()] replaces those and the
+#' Stan-source and sampler-argument members.
 #'
 #' # Overriding
 #'
-#' Pass the replacements in `overrides`. The function installs them
-#' before it returns the closures, so `fit_full()` and `fit_fold()` call
-#' the replacement:
+#' Pass the replacements in `overrides`. Each name must be a member of
+#' the adapter (a name of the returned list, or `log_lik_upars()`, the
+#' one member that the base does not implement); any other name is an
+#' error, so a misspelled name cannot pass without effect. The function
+#' installs the replacements before it returns the closures, so
+#' `fit_full()` and `fit_fold()` call the replacement:
 #'
 #' ```r
 #' adapter_stan <- function() adapter_base(list(standata = function(...) ...))
@@ -231,7 +239,8 @@ mixture_target <- function(spec, alpha = NULL) {
 #' }
 #'
 #' @param overrides Named list of functions that replace entries of the
-#'   base implementation.
+#'   base implementation. Every name must be an adapter member, see
+#'   "Overriding".
 #' @return A named list of functions.
 #' @export
 #' @examples
@@ -464,17 +473,33 @@ adapter_base <- function(overrides = list()) {
 
   ## The gradient of the same density (with Jacobian) at each row of
   ## `upars`: a matrix of the same dimensions. One call per row, as for
-  ## `log_density()`. A row where the call fails is NA.
+  ## `log_density()`. A row where the call fails is NA, and one log line
+  ## reports the count and the first message: a caller that uses the
+  ## gradients (the hybrid bridge proposal) cannot see the NA rows in its
+  ## result. A failure on every row is an error, because the result then
+  ## carries no gradient at all.
   self$grad_log_density <- function(bundle, upars) {
     if (is.null(bundle$fit))
       stop("grad_log_density: the bundle has no fit object (draws-only bundle)")
     upars <- as.matrix(upars)
+    n_bad <- 0L
+    first_err <- NULL
     g <- t(apply(upars, 1L, function(u)
       tryCatch(as.numeric(bundle$fit$grad_log_prob(
                  unconstrained_variables = as.numeric(u), jacobian = TRUE)),
-               error = function(e) rep(NA_real_, ncol(upars)))))
+               error = function(e) {
+                 n_bad <<- n_bad + 1L
+                 if (is.null(first_err)) first_err <<- conditionMessage(e)
+                 rep(NA_real_, ncol(upars))
+               })))
     if (ncol(upars) == 1L) g <- t(g)
     dimnames(g) <- dimnames(upars)
+    if (n_bad > 0L && n_bad == nrow(upars))
+      stop(sprintf("grad_log_density: the gradient failed on all %d rows (%s)",
+                   nrow(upars), first_err))
+    if (n_bad > 0L)
+      lb_log("grad_log_density: %d of %d rows are NA (%s)", n_bad,
+             nrow(upars), first_err)
     g
   }
 
@@ -490,13 +515,20 @@ adapter_base <- function(overrides = list()) {
   self$internal_member <- function(name) self[[name]]
 
   ## Install the overrides before returning: the closures above resolve
-  ## `self$...` when they run, so they use the replacements. Names
-  ## that are not part of the interface are allowed, so an adapter can
-  ## carry a class-specific helper (a family table, for example) in the
-  ## same list.
+  ## `self$...` when they run, so they use the replacements. Every name
+  ## must be an adapter member, so a misspelled name is an error here
+  ## and not a member that stays the base version. `log_lik_upars()` is
+  ## a member of the interface that the base does not implement.
   if (length(overrides) > 0) {
     if (is.null(names(overrides)) || any(!nzchar(names(overrides))))
       stop("adapter_base: overrides must be a fully named list")
+    members <- c(names(self), "log_lik_upars")
+    unknown <- setdiff(names(overrides), members)
+    if (length(unknown))
+      stop(sprintf(paste0("adapter_base: override(s) %s are not adapter ",
+                          "members; the members are %s"),
+                   paste(unknown, collapse = ", "),
+                   paste(members, collapse = ", ")))
     self[names(overrides)] <- overrides
   }
   self

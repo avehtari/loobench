@@ -44,7 +44,9 @@ n_folds <- function(spec, data) {
     if (is.null(df))
       stop(sprintf("n_folds(%s): brms data has no $data element", spec$id))
     if (identical(spec$fold_kind, "loo")) return(nrow(df))
-    return(length(unique(df[[spec$group_col]])))
+    ## Through `.lb_group_vector()`, so that the group column of a brms
+    ## cell takes the same checks as the group vector of a stan cell.
+    return(length(unique(.lb_group_vector(spec, data, "n_folds"))))
   }
   if (identical(spec$class, "stan")) {
     if (identical(spec$fold_kind, "logo"))
@@ -65,10 +67,17 @@ n_folds <- function(spec, data) {
 .lb_group_vector <- function(spec, data, who) {
   col <- if (identical(spec$class, "stan")) data[[spec$group_col]]
          else data$data[[spec$group_col]]
+  what <- if (identical(spec$class, "stan")) "vector" else "column"
   if (is.null(col))
     stop(sprintf("%s(%s): group %s %s not found in the data", who, spec$id,
-                 if (identical(spec$class, "stan")) "vector" else "column",
-                 spec$group_col))
+                 what, spec$group_col))
+  ## An NA names no group. `unique()` counts it as one group and `sort()`
+  ## drops it, so the last fold id would hold out no observation.
+  if (anyNA(col))
+    stop(sprintf(paste0("%s(%s): group %s %s has NA in %d of %d entries; ",
+                        "every observation needs a group"),
+                 who, spec$id, what, spec$group_col, sum(is.na(col)),
+                 length(col)))
   col
 }
 
@@ -121,7 +130,17 @@ fold_obs <- function(spec, data, fold) {
   if (identical(spec$fold_kind, "loo")) return(fold)
   col <- .lb_group_vector(spec, data, "fold_obs")
   groups <- sort(unique(col))
-  as.integer(which(col == groups[fold]))
+  out <- as.integer(which(col == groups[fold]))
+  ## An empty fold would select no log-likelihood column and give a fold
+  ## score of 0, so it is an error here.
+  if (length(out) == 0L)
+    stop(sprintf(paste0("fold_obs(%s): fold %d holds no observation; the ",
+                        "group %s %s has %d distinct values, the cell has %d ",
+                        "folds"),
+                 spec$id, fold,
+                 if (identical(spec$class, "stan")) "vector" else "column",
+                 spec$group_col, length(groups), nf))
+  out
 }
 
 ## ── Dispatch ──────────────────────────────────────────────────────────

@@ -137,6 +137,20 @@ test_that("train_idx accepts a logical mask and rejects nonsense", {
   expect_error(brms_standata("sleep", list(formula = ~1)), "no \\$data frame")
 })
 
+test_that("train_idx rejects an NA, in the integer form and in the mask", {
+  ## `sort()` drops an NA, so the check must run before it: `c(1, NA)`
+  ## would otherwise train on observation 1 and hold out 143 rows.
+  d <- cell_data("sleep")
+  expect_error(brms_standata("sleep", d, c(1L, NA)), "train_idx has NA")
+  expect_error(brms_standata("sleep", d, c(NA_real_, 2, 3)),
+               "train_idx has NA")
+  mask <- rep(TRUE, 144L)
+  mask[7L] <- NA
+  expect_error(brms_standata("sleep", d, mask), "train_idx has NA")
+  ## A valid training set still passes.
+  expect_equal(sum(brms_standata("sleep", d, 2:144)$weights), 143)
+})
+
 test_that("the standata carries the cell, the family and the training rows", {
   ## `fit_full()` and `fit_fold()` call `extract_log_lik()` before they
   ## fill `meta`, so these attributes are the only identity a freshly
@@ -318,6 +332,32 @@ test_that("pupil_sigma uses the per-observation distributional sigma", {
     want[, j] <- stats::dnorm(sd$Y[i], mean = mu, sd = exp(lsig), log = TRUE)
   }
   expect_equal(ll, want)
+})
+
+test_that("the distributional sigma reads the names of adapter_opts exactly", {
+  ## `opts$sigma_re` with `$` answers with `sigma_re_par` when the entry
+  ## declares only the second name, and the random-effect term of the
+  ## scale is then dropped without a message.
+  sd <- list(N = 3L, Y = c(1, 2, 3), Kc = 0L, M_1 = 0L, M_2 = 1L,
+             J_2 = c(1L, 2L, 1L), Z_2_sigma_1 = c(1, 0.5, 2))
+  S <- 2L
+  pars <- list(Intercept = c(1.5, 1.6), Intercept_sigma = c(-0.5, -0.4),
+               r_2_sigma_1 = matrix(c(0.1, 0.2, 0.3, 0.4), S, 2L))
+  draws <- synth_draws(pars)
+  opts <- list(sigma_re_par = "r_2_sigma_1")
+  ll <- brms_log_lik_fun("gaussian")(draws, sd, 1:3, opts)
+  want <- matrix(NA_real_, S, 3L)
+  for (i in 1:3) {
+    lsig <- pars$Intercept_sigma +
+      pars$r_2_sigma_1[, sd$J_2[i]] * sd$Z_2_sigma_1[i]
+    want[, i] <- stats::dnorm(sd$Y[i], mean = pars$Intercept,
+                              sd = exp(lsig), log = TRUE)
+  }
+  expect_equal(ll, want)
+  ## The same result with every name declared.
+  expect_equal(brms_log_lik_fun("gaussian")(
+    draws, sd, 1:3, list(sigma_re = "Z_2_sigma_1",
+                         sigma_re_par = "r_2_sigma_1")), want)
 })
 
 test_that("a second grouping factor on mu is refused, not dropped", {
@@ -527,6 +567,17 @@ test_that("voice takes the generated-quantities path from its own draws", {
   colnames(gq) <- sprintf("log_lik[%d]", seq_len(sd$N))
   ll <- brms_extract_log_lik(list(draws = gq, standata = sd, spec = "voice"))
   expect_equal(ll, unname(gq))
+})
+
+## ── log_lik_upars ─────────────────────────────────────────────────────
+
+test_that("brms log_lik_upars refuses an empty obs_idx", {
+  ## `brms_log_lik_matrix()` with no observation returns an S x 0 matrix,
+  ## and `rowSums()` of it is a fold log-likelihood of 0.
+  bundle <- list(fit = list(), standata = cell_standata("sleep"),
+                 meta = list(family_name = "gaussian"))
+  expect_error(brms_log_lik_upars(bundle, integer(0)), "obs_idx is empty")
+  expect_true(is.function(brms_log_lik_upars(bundle, c(1L, 2L))))
 })
 
 ## ── The adapter object ────────────────────────────────────────────────

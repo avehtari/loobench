@@ -8,7 +8,8 @@ adapter_base(overrides = list())
 }
 \arguments{
 \item{overrides}{Named list of functions that replace entries of the
-base implementation.}
+base implementation. Every name must be an adapter member, see
+"Overriding".}
 }
 \value{
 A named list of functions.
@@ -16,13 +17,17 @@ A named list of functions.
 \description{
 Returns the list of functions that every adapter is made of. Both
 concrete adapters are this list with a few entries replaced:
-\code{\link[=adapter_stan]{adapter_stan()}} replaces \code{standata()} and \code{n_obs()}, \code{adapter_brms()}
-replaces \code{standata()}, \code{load_data()} and the log-likelihood path.
+\code{\link[=adapter_stan]{adapter_stan()}} replaces \code{standata()}, \code{n_obs()} and the
+log-likelihood path, \code{\link[=adapter_brms]{adapter_brms()}} replaces those and the
+Stan-source and sampler-argument members.
 }
 \section{Overriding}{
-Pass the replacements in \code{overrides}. The function installs them
-before it returns the closures, so \code{fit_full()} and \code{fit_fold()} call
-the replacement:
+Pass the replacements in \code{overrides}. Each name must be a member of
+the adapter (a name of the returned list, or \code{log_lik_upars()}, the
+one member that the base does not implement); any other name is an
+error, so a misspelled name cannot pass without effect. The function
+installs the replacements before it returns the closures, so
+\code{fit_full()} and \code{fit_fold()} call the replacement:
 
 \if{html}{\out{<div class="sourceCode r">}}\preformatted{adapter_stan <- function() adapter_base(list(standata = function(...) ...))
 }\if{html}{\out{</div>}}

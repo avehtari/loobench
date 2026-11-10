@@ -19,14 +19,20 @@ elements of it, as the \code{methods} argument of the public functions.
 }
 \description{
 A methods file is R code that assigns a list of \code{\link[=method_entry]{method_entry()}}
-results to \code{methods}. It runs in an environment that has the base R
-functions, \code{\link[=method_entry]{method_entry()}} and the helpers an estimator needs
+results to \code{methods}. It runs in a new environment that holds
+\code{\link[=method_entry]{method_entry()}} and the helpers an estimator needs
 (\code{\link[=fold_log_lik]{fold_log_lik()}}, \code{\link[=fold_n_chains]{fold_n_chains()}}, \code{\link[=psis_elpd_fold]{psis_elpd_fold()}},
 \code{\link[=memo_get]{memo_get()}}, \code{\link[=fold_obs]{fold_obs()}}, \code{\link[=ij_total_mcse]{ij_total_mcse()}}, \code{\link[=truncgpd_mcse]{truncgpd_mcse()}},
-\code{\link[=integrated_log_lik]{integrated_log_lik()}}, \code{\link[=n_folds]{n_folds()}}), and nothing else. The file
-calls another package with \code{pkg::fun}.
+\code{\link[=integrated_log_lik]{integrated_log_lik()}}, \code{\link[=n_folds]{n_folds()}}). The parent of that environment
+is \code{baseenv()}, so the file also sees every name of the base package.
+It sees no other name of loobench. The file calls another package
+with \code{pkg::fun}.
 }
 \details{
+The base package holds \code{system()}, \code{file()} and \code{unlink()}, so a
+methods file runs R code with the rights of the user. Read a methods
+file from another person before you use it.
+
 Rules for the file:
 \itemize{
 \item each element of \code{methods} is a \code{\link[=method_entry]{method_entry()}} result. An
@@ -40,6 +46,8 @@ selection keyword (\code{"headline"}, \code{"reference"}) or an old id of
 \item every column is \verb{<prefix><id>} or starts with \verb{<prefix><id>_} for a
 prefix of \link{METHOD_COLUMN_PREFIXES}, and \verb{elpd_<id>} and
 \verb{mcse_<id>} are both there (a derived row needs \verb{elpd_<id>});
+\item every column name is a syntactic R name (\code{make.names(x) == x}),
+because it becomes a column name of the per-fold frame;
 \item \code{family} is \code{"user"} (the default of \code{\link[=method_entry]{method_entry()}}) and
 \code{dev_deps} is empty;
 \item when \code{methods} has names, each name equals the id of its entry.

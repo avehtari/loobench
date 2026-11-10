@@ -165,6 +165,24 @@ test_that("standata rejects an impossible training set", {
   expect_error(ad$standata(spec, data.frame(y = 1:3)), "Stan data list")
 })
 
+test_that("standata rejects an NA in train_idx", {
+  ## An NA index names no observation. `sort()` drops it, so the check
+  ## must run before the sort; else `c(1, NA)` trains on observation 1
+  ## alone and holds out every other row.
+  spec <- resolve_model("phase3")
+  d <- ad$load_data(spec)
+  n <- ad$n_obs(spec, d)
+  expect_error(ad$standata(spec, d, train_idx = c(1L, NA)),
+               "train_idx has NA")
+  expect_error(ad$standata(spec, d, train_idx = c(NA_real_, 2, 3)),
+               "train_idx has NA")
+  ## A value that is not a number becomes NA in the conversion.
+  expect_error(ad$standata(spec, d, train_idx = c("1", "a")),
+               "train_idx has NA")
+  ## A valid training set still passes.
+  expect_silent(invisible(ad$standata(spec, d, train_idx = seq_len(n - 1L))))
+})
+
 ## ── stan_source ───────────────────────────────────────────────────────
 
 test_that("every stan cell has its base Stan file on disk", {
@@ -210,6 +228,24 @@ test_that("log_lik_fold sums the columns of one fold", {
   expect_error(ad$log_lik_fold(b, 1L), "no log_lik")
 })
 
+## ── log_lik_upars ─────────────────────────────────────────────────────
+
+## A bundle that carries only what `stan_log_lik_upars()` reads before
+## it returns its closure: no CmdStan runs here.
+upars_bundle <- function()
+  list(fit = list(), standata = list(N = 3L), meta = list(seed = 1L),
+       model = list(variables = function() list(parameters = list(mu = 1))))
+
+test_that("stan log_lik_upars refuses an empty obs_idx", {
+  ## `max(integer(0))` is -Inf, so the column check of the closure
+  ## passes and the result is a vector of zeros, which reads as a fold
+  ## log-likelihood of 0.
+  expect_error(stan_log_lik_upars(upars_bundle(), integer(0)),
+               "obs_idx is empty")
+  ## A fold with observations builds the closure.
+  expect_true(is.function(stan_log_lik_upars(upars_bundle(), c(1L, 2L))))
+})
+
 ## ── Dispatch ──────────────────────────────────────────────────────────
 
 test_that("adapter_for resolves the stan class and refuses inventions", {
@@ -236,4 +272,53 @@ test_that("overrides reach the internal calls, post-hoc assignment does not", {
   expect_error(loobench:::.lb_check_adapter(bad, "toy"),
                "INTERNAL standata")
   expect_silent(loobench:::.lb_check_adapter(good, "toy"))
+})
+
+test_that("adapter_base refuses an override name outside the interface", {
+  f <- function(...) NULL
+  ## A misspelled member would be carried along and never called.
+  expect_error(adapter_base(list(standta = f)), "standta")
+  expect_error(adapter_base(list(standta = f)), "not adapter member")
+  expect_error(adapter_base(list(standata = f, y_bund = f)), "y_bund")
+  ## Every name the two adapters pass is a member.
+  expect_silent(invisible(adapter_base(list(
+    n_obs = f, standata = f, stan_source = f, fit_sampling = f,
+    extract_log_lik = f, log_lik_upars = f, y_bound = f))))
+  expect_true(is.function(adapter_stan()$y_bound))
+  expect_true(is.function(adapter_brms()$log_lik_upars))
+})
+
+## ── grad_log_density ──────────────────────────────────────────────────
+
+## A fit stub whose gradient fails on the rows that `fail()` selects.
+grad_fit <- function(fail) list(
+  grad_log_prob = function(unconstrained_variables, jacobian) {
+    u <- as.numeric(unconstrained_variables)
+    if (fail(u)) stop("grad_log_prob: domain error")
+    c(u[1L], -u[2L])
+  })
+
+test_that("grad_log_density reports the rows it could not evaluate", {
+  u <- matrix(c(1, -1, -2, 1, 1, 1), 3L, 2L)
+  ## Rows 2 and 3 fail; their gradients stay NA and one line reports them.
+  expect_output(g <- adapter_base()$grad_log_density(
+                  list(fit = grad_fit(function(x) x[1L] < 0)), u),
+                "2 of 3 rows are NA")
+  expect_equal(dim(g), dim(u))
+  expect_equal(g[1L, ], c(1, -1))
+  expect_true(all(is.na(g[2:3, ])))
+  ## A gradient that works on every row logs nothing.
+  expect_silent(g2 <- adapter_base()$grad_log_density(
+                  list(fit = grad_fit(function(x) FALSE)), u))
+  expect_equal(g2[, 1L], u[, 1L])
+})
+
+test_that("grad_log_density stops when every row fails", {
+  u <- matrix(c(1, 2, 3, 4), 2L, 2L)
+  expect_error(adapter_base()$grad_log_density(
+                 list(fit = grad_fit(function(x) TRUE)), u),
+               "failed on all 2 rows")
+  expect_error(adapter_base()$grad_log_density(
+                 list(fit = grad_fit(function(x) TRUE)), u),
+               "domain error")
 })

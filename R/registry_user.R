@@ -60,9 +60,15 @@
 #' Read a cells file
 #'
 #' A cells file is R code that assigns a list of [model_entry()]
-#' results to `cells`. It runs in an environment that has the base R
-#' functions, [model_entry()], `ref_entry()`, [SAMPLING_DEFAULTS] and
-#' the `RESOURCES_*` constants, and nothing else.
+#' results to `cells`. It runs in a new environment that holds
+#' [model_entry()], `ref_entry()`, [SAMPLING_DEFAULTS] and the
+#' `RESOURCES_*` constants. The parent of that environment is
+#' `baseenv()`, so the file also sees every name of the base package.
+#' It sees no other name of loobench.
+#'
+#' The base package holds `system()`, `file()` and `unlink()`, so a
+#' cells file runs R code with the rights of the user. Read a cells file
+#' from another person before you use it.
 #'
 #' Rules for the file:
 #'
