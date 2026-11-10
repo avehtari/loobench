@@ -101,7 +101,7 @@ model-specific files are prepared versions of the original data.
 | `student_r2d2_brms` | UCI Student Performance (Cortez and Silva 2008), CC BY 4.0 |
 | `voice_brms` | UCI LSVT Voice Rehabilitation (Tsanas et al. 2014), CC BY 4.0 |
 | `pupil_brms`, `pupil_sigma_brms` | `bcogsci::df_pupil_complete` |
-| `nabiximols_brms` | Lintzeris et al. (2019) clinical trial, shared with permission |
+| `nabiximols_brms` | Lintzeris et al. (2019) clinical trial; data: Lintzeris et al. (2020), shared with permission |
 | `Mh_*`, `Mtbh_*`, `Mth_*`, `lsat_*`, `mcycle_gp-accel_gp` | posteriordb |
 | `exp3_fixed_data`, `phase3` | simulated (Paananen et al. 2021, experiment 3) |
 
