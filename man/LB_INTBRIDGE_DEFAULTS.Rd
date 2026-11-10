@@ -24,13 +24,15 @@ The method \code{config} supplies the thresholds; \code{LB_BRIDGE_DEFAULTS}
 never does. \code{METHOD_REGISTRY$cvbridge_marg$config} sets both to
 \code{Inf}, which disables the rescue on the reference.
 
-The two \verb{bridge_*_offset} entries set the seeds of the proposal draws
-of \code{mlbridge_marg}. Fold \code{g} uses \code{seed_for(cell, rep, g) + bridge_seed_offset} for the bridge of its fold fit and
-\code{seed_for(cell, rep, g) + bridge_full_seed_offset} for its own bridge
-of the full fit; a retry adds \code{seed_step}. The full fit thus gets
-independent proposal draws in each fold. One shared estimate would
-enter all \code{G} folds of a rep with the same error, and its proposal
-error would add \code{G} times to the cell total.
+The proposal draws of \code{mlbridge_marg} take their seeds from
+\code{.lb_es_proposal_seed()} (\code{R/fit.R}), which gives every
+\verb{(rep, fold, stream, try)} its own seed. Fold \code{g} bridges its fold
+fit on the \code{"fold"} stream and the full fit on the \code{"full"} stream,
+so the full fit gets independent proposal draws in each fold. One
+shared estimate would enter all \code{G} folds of a rep with the same
+error, and its proposal error would add \code{G} times to the cell total.
+\code{seed_step} is the seed step of a marginal-fit retry; the proposal
+seeds do not use it.
 
 \code{proposal_fit} is the covariance of the normal proposal of
 \code{mlbridge_marg}: \code{"sample"} (the sample covariance) or \code{"hybrid"}

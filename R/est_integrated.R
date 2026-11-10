@@ -251,14 +251,15 @@ est_psis_marg <- function(ad, spec, full, fold, config, rep_id, sampling, memo) 
 #' never does. `METHOD_REGISTRY$cvbridge_marg$config` sets both to
 #' `Inf`, which disables the rescue on the reference.
 #'
-#' The two `bridge_*_offset` entries set the seeds of the proposal draws
-#' of `mlbridge_marg`. Fold `g` uses `seed_for(cell, rep, g) +
-#' bridge_seed_offset` for the bridge of its fold fit and
-#' `seed_for(cell, rep, g) + bridge_full_seed_offset` for its own bridge
-#' of the full fit; a retry adds `seed_step`. The full fit thus gets
-#' independent proposal draws in each fold. One shared estimate would
-#' enter all `G` folds of a rep with the same error, and its proposal
-#' error would add `G` times to the cell total.
+#' The proposal draws of `mlbridge_marg` take their seeds from
+#' `.lb_es_proposal_seed()` (`R/fit.R`), which gives every
+#' `(rep, fold, stream, try)` its own seed. Fold `g` bridges its fold
+#' fit on the `"fold"` stream and the full fit on the `"full"` stream,
+#' so the full fit gets independent proposal draws in each fold. One
+#' shared estimate would enter all `G` folds of a rep with the same
+#' error, and its proposal error would add `G` times to the cell total.
+#' `seed_step` is the seed step of a marginal-fit retry; the proposal
+#' seeds do not use it.
 #'
 #' `proposal_fit` is the covariance of the normal proposal of
 #' `mlbridge_marg`: `"sample"` (the sample covariance) or `"hybrid"`
@@ -270,8 +271,6 @@ est_psis_marg <- function(ad, spec, full, fold, config, rep_id, sampling, memo) 
 LB_INTBRIDGE_DEFAULTS <- list(n_try_full = 3L, n_try_fold = 2L,
                               seed_step = 7777L, mm_modes = "mean",
                               mcse_gate = 0.3, gap_wide = 50,
-                              bridge_seed_offset = 4242L,
-                              bridge_full_seed_offset = 2121L,
                               proposal_fit = "sample")
 
 ## A marginal fit with a fit retry. The retry gate is "every
@@ -322,17 +321,18 @@ LB_INTBRIDGE_DEFAULTS <- list(n_try_full = 3L, n_try_fold = 2L,
 }
 
 ## The log marginal likelihood of one marginal fit
-## ([.lb_normal_bridge_logml()], R/bridge_normal.R), with proposal seed
-## `base`. A run that is not finite is repeated with the next proposal
-## seed (`base + seed_step`, ...), up to `n_try` runs; the fit stays the
-## same. The last result is returned, also when it is not finite.
+## ([.lb_normal_bridge_logml()], R/bridge_normal.R), with the proposal
+## seeds `seeds`. A run that is not finite is repeated with the next seed
+## of `seeds`; the fit stays the same. The last result is returned, also
+## when it is not finite. The caller builds `seeds` with
+## [.lb_es_proposal_seed()], one seed per try.
 #' @noRd
-.lb_marginal_logml <- function(ad, spec, what, bundle, sampling, n_try, base,
-                               cfg) {
+.lb_marginal_logml <- function(ad, spec, what, bundle, sampling, seeds, cfg) {
   n_ch <- .lb_n_chains(sampling, bundle)
+  seeds <- as.integer(seeds)
   out <- NULL
-  for (att in seq_len(max(1L, as.integer(n_try)))) {
-    seed <- as.integer(base + (att - 1L) * cfg$seed_step)
+  for (att in seq_along(seeds)) {
+    seed <- seeds[att]
     out <- tryCatch(.lb_normal_bridge_logml(
                       bundle, ad, n_ch, seed,
                       proposal_fit = cfg$proposal_fit %||% "sample"),
@@ -349,11 +349,12 @@ LB_INTBRIDGE_DEFAULTS <- list(n_try_full = 3L, n_try_fold = 2L,
 ## Integrated CV bridge sampling on the marginal model: the difference of
 ## the two log marginal likelihoods, each against its own fitted normal
 ## proposal. The fits are those of `cvbridge_marg` and `brute_marg`
-## (memo keys `marginal_fit_*`). Each fold bridges the full fit with its
-## own proposal seed (`bridge_full_seed_offset`), so the proposal errors
-## of the full-fit estimate are independent across the folds of a rep
-## and average out in the cell total. Both estimates of a fold are in
-## the memo (`marginal_logml_full_fold<f>`, `marginal_logml_fold<f>`).
+## (memo keys `marginal_fit_*`). Each fold bridges the full fit on the
+## `"full"` proposal-seed stream of [.lb_es_proposal_seed()], so the
+## proposal errors of the full-fit estimate are independent across the
+## folds of a rep and average out in the cell total. Both estimates of a
+## fold are in the memo (`marginal_logml_full_fold<f>`,
+## `marginal_logml_fold<f>`).
 #' @noRd
 est_mlbridge_marg <- function(ad, spec, full, fold, config, rep_id, sampling,
                             memo) {
@@ -362,16 +363,18 @@ est_mlbridge_marg <- function(ad, spec, full, fold, config, rep_id, sampling,
   cfg <- utils::modifyList(LB_INTBRIDGE_DEFAULTS, config %||% list())
   p <- .lb_marginal_fits(ad, spec, rep_id, fold, sampling, memo, cfg)
   f <- as.integer(fold)
-  seed_f <- seed_for(spec, rep_id, f)
+  ## One proposal-seed stream per bridge, one seed per try.
+  prop_seeds <- function(stream, n_try)
+    .lb_es_proposal_seed(spec, rep_id, f, stream,
+                         seq_len(max(1L, as.integer(n_try))))
   lm_full <- memo_get(memo, sprintf("marginal_logml_full_fold%d", f),
                       function() .lb_marginal_logml(
                         ad, spec, sprintf("full (fold%04d)", f), p$full,
-                        sampling, cfg$n_try_full,
-                        seed_f + cfg$bridge_full_seed_offset, cfg))
+                        sampling, prop_seeds("full", cfg$n_try_full), cfg))
   lm_fold <- memo_get(memo, sprintf("marginal_logml_fold%d", f),
                       function() .lb_marginal_logml(
                         ad, spec, sprintf("fold%04d", f), p$fold, sampling,
-                        cfg$n_try_fold, seed_f + cfg$bridge_seed_offset, cfg))
+                        prop_seeds("fold", cfg$n_try_fold), cfg))
   elpd <- as.numeric(lm_full$logml) - as.numeric(lm_fold$logml)
   ## The method contract has a single `mcse_` column, so the MCSEs of
   ## the two log marginal likelihoods are combined in quadrature (the

@@ -112,9 +112,10 @@ est_brute_int_la <- function(ad, spec, full, fold, config, rep_id,
 # ── Integrated brute force: `brute_marg` (marginal-model refit) ────────
 
 ## The fold's pure-marginal fit is shared with `cvbridge_marg` and
-## `mlbridge_marg` (memo key of `.lb_marginal_fits()`) when one of them
-## already ran in this task; otherwise it is fitted here, without a
-## retry.
+## `mlbridge_marg`: one memo key and one fit function
+## ([.lb_marginal_fit()]) with the retry count of
+## [.lb_marginal_fits()], so the method order inside a task does not add
+## a fit.
 ##
 ## No bound. The adapter's `y_bound()` reads the conditional model and
 ## not the marginal fit. The full-data bound needs the full marginal fit,
@@ -126,12 +127,10 @@ est_brute_marg <- function(ad, spec, full, fold, config, rep_id,
                                   sampling, memo) {
   spec <- resolve_model(spec)
   f <- as.integer(fold)
-  fit_key <- sprintf("marginal_fit_fold%d", f)
-  b <- if (memo_has(memo, fit_key))
-         memo_get(memo, fit_key, function() NULL)
-       else
-         memo_get(memo, sprintf("marginal_fold%d", f),
-                  function() fit_marginal(ad, spec, rep_id, sampling, fold = f))
+  cfg <- utils::modifyList(LB_INTBRIDGE_DEFAULTS, config %||% list())
+  b <- memo_get(memo, sprintf("marginal_fit_fold%d", f),
+                function() .lb_marginal_fit(ad, spec, rep_id, sampling, f,
+                                            cfg$n_try_fold))
   if (is.null(b$log_lik_g) || ncol(b$log_lik_g) < f)
     stop(sprintf("est_brute_marg(%s): the fold-%d marginal fit has no log_lik_g column %d",
                  spec$id, f, f))

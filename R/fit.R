@@ -93,6 +93,79 @@ seed_for <- function(spec, rep_id, target) {
   as.integer(LB_SEED_BASE + block + term)
 }
 
+## ── R-side proposal seeds ─────────────────────────────────────────────
+
+## Width of one cell's block of proposal seeds, and the number of tries
+## per stream. The two marginal bridges of `mlbridge_marg` need one seed
+## per (rep, fold, stream, try); one stream and one try need 1e6 terms
+## (rep 0..999 times fold 1..1000), so one cell needs
+## `2 * LB_PROPOSAL_MAX_TRY` of them.
+LB_PROPOSAL_CELL_BLOCK <- 8000000L
+LB_PROPOSAL_MAX_TRY <- 4L
+
+## The proposal streams: the bridge of the full marginal fit and the
+## bridge of the fold marginal fit.
+LB_PROPOSAL_STREAMS <- c("full", "fold")
+
+## Deterministic seed of one R-side bridge proposal.
+##
+## The layout is separate from the MCMC layout of [seed_for()], because
+## the terms of `seed_for()` leave no room for two streams of 1e6 terms:
+##
+## ```
+## seed = LB_SEED_BASE (24877) + cell_block + slot * 1000000
+##        + rep_id * 1000 + fold - 1
+## cell_block = (djb2(cell id) %% 256) * 8000000
+## slot       = (stream index - 1) * LB_PROPOSAL_MAX_TRY + (try - 1)
+## ```
+##
+## The map is injective over `(rep_id, fold, stream, try)` inside a cell:
+## `rep_id * 1000 + fold - 1` is in `0:999999` and each slot adds its own
+## multiple of 1e6. It is injective across cells whose blocks differ: a
+## cell term stays below the block width. Two cells with the same
+## `djb2(cell id) %% 256` share their proposal seeds, as they share
+## their MCMC seeds. The largest value is 2048024876, below
+## `.Machine$integer.max`.
+##
+## A proposal seed can equal an MCMC seed of some cell, because the two
+## layouts use different block widths. The bridge needs distinctness
+## among the proposal seeds only: an MCMC seed goes to Stan's RNG and to
+## the resampling of the Pathfinder inits, and those draw other variates
+## than the proposal matrix.
+##
+## `rep_id`, `fold` and `att` are recycled to a common length.
+#' @noRd
+.lb_es_proposal_seed <- function(spec, rep_id, fold, stream, att = 1L) {
+  spec <- resolve_model(spec)
+  idx <- if (length(stream) == 1L) match(stream, LB_PROPOSAL_STREAMS) else NA_integer_
+  if (is.na(idx))
+    stop(sprintf(".lb_es_proposal_seed(%s): stream must be one of %s, got %s",
+                 spec$id, paste(LB_PROPOSAL_STREAMS, collapse = ", "),
+                 paste(format(stream), collapse = " ")))
+  rep_id <- suppressWarnings(as.integer(rep_id))
+  fold <- suppressWarnings(as.integer(fold))
+  att <- suppressWarnings(as.integer(att))
+  n <- max(length(rep_id), length(fold), length(att))
+  if (!n || !length(rep_id) || !length(fold) || !length(att))
+    stop(sprintf(".lb_es_proposal_seed(%s): rep_id, fold and att must not be empty",
+                 spec$id))
+  rep_id <- rep_len(rep_id, n)
+  fold <- rep_len(fold, n)
+  att <- rep_len(att, n)
+  if (anyNA(rep_id) || any(rep_id < 0L | rep_id > 999L))
+    stop(sprintf(".lb_es_proposal_seed(%s): rep_id must be in 0:999", spec$id))
+  if (anyNA(fold) || any(fold < 1L | fold > 1000L))
+    stop(sprintf(".lb_es_proposal_seed(%s): fold must be in 1:1000", spec$id))
+  if (anyNA(att) || any(att < 1L | att > LB_PROPOSAL_MAX_TRY))
+    stop(sprintf(".lb_es_proposal_seed(%s): att must be in 1:%d; the proposal seed layout has %d slots per stream",
+                 spec$id, LB_PROPOSAL_MAX_TRY, LB_PROPOSAL_MAX_TRY))
+  block <- as.numeric(.lb_str_hash(spec$id) %% 256L) *
+    as.numeric(LB_PROPOSAL_CELL_BLOCK)
+  slot <- (idx - 1L) * LB_PROPOSAL_MAX_TRY + (att - 1L)
+  s <- LB_SEED_BASE + block + slot * 1e6 + rep_id * 1000 + fold - 1
+  as.integer(s)
+}
+
 ## ── Pathfinder inits ──────────────────────────────────────────────────
 
 ## Canonical Pathfinder configuration.

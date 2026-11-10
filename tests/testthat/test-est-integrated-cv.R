@@ -46,7 +46,9 @@ test_that("brute_marg reads the fold's column of the marginal fold fit", {
   spec <- resolve_model("pupil_group")
   m <- int_matrix(200L, 20L, 2)
   memo <- memo_new()
-  inject(memo, "marginal_fold5", list(fit = "live", log_lik_g = m))
+  ## The fold marginal fit is under the key that `cvbridge_marg` and
+  ## `mlbridge_marg` also read.
+  inject(memo, "marginal_fit_fold5", list(fit = "live", log_lik_g = m))
   out <- est_brute_marg(adapter_for("brms"), spec, NULL, 5L, list(),
                                1L, SAMP_INT, memo)
   expect_equal(out$elpd_brute_marg,
@@ -59,13 +61,43 @@ test_that("brute_marg reads the fold's column of the marginal fold fit", {
   expect_lte(out$bias_jensen_truncgpd_brute_marg, 0)
   expect_true(is.na(out$bias_jensen_truncgpd_brute_marg_hybrid))
   expect_equal(out$k_truncgpd_brute_marg, st$k_truncgpd)
-  ## A fit made by cvbridge_marg or mlbridge_marg in the same task is
-  ## reused.
-  memo2 <- memo_new()
-  inject(memo2, "marginal_fit_fold5", list(fit = "live", log_lik_g = m))
-  out2 <- est_brute_marg(adapter_for("brms"), spec, NULL, 5L, list(),
-                                1L, SAMP_INT, memo2)
-  expect_identical(out2, out)
+})
+
+test_that("brute_marg and mlbridge_marg make one fold fit in either order", {
+  ## Both methods read the fold marginal fit under one memo key, so the
+  ## method order inside a task does not add a fit.
+  spec <- resolve_model("pupil_group")
+  m <- int_matrix(200L, 20L, 4)
+  n_fit <- 0L
+  local_mocked_bindings(
+    fit_marginal = function(ad, spec, rep_id, sampling, data = NULL,
+                            fold = NULL, seed = NULL, ...) {
+      n_fit <<- n_fit + 1L
+      list(fit = TRUE, log_lik_g = m,
+           which = if (is.null(fold)) "full" else "fold")
+    },
+    .lb_normal_bridge_logml = function(bundle, ad, n_chains, seed,
+                                       cfg = list(), ...)
+      list(logml = if (identical(bundle$which, "full")) -100 else -110,
+           mcse_logml = 0.01, error = NA_character_))
+  ad <- adapter_base(list(
+    unconstrain = function(bundle, draws = NULL) matrix(0, 4L, 2L)))
+  run <- list(
+    brute = function(memo)
+      est_brute_marg(ad, spec, list(fit = TRUE), 5L, list(), 1L, SAMP_INT,
+                     memo),
+    bridge = function(memo)
+      est_mlbridge_marg(ad, spec, list(fit = TRUE), 5L, list(), 1L, SAMP_INT,
+                        memo))
+  for (order in list(c("brute", "bridge"), c("bridge", "brute"))) {
+    n_fit <- 0L
+    memo <- memo_new()
+    for (step in order) run[[step]](memo)
+    ## One full fit and one fold fit, in both orders.
+    expect_identical(n_fit, 2L, info = paste(order, collapse = " then "))
+    expect_true(memo_has(memo, "marginal_fit_fold5"))
+    expect_false(memo_has(memo, "marginal_fold5"))
+  }
 })
 
 test_that("mixis_int_<mode> is the MixIS closed form on the integrated matrix", {

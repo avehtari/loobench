@@ -493,8 +493,30 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
       ncol(upars_full), ncol(upars_loo))))
   lp_full <- function(u) as.numeric(ad$log_density(full, u))
   lp_loo <- function(u) as.numeric(ad$log_density(fold_refit, u))
+  ## The MM translation can move a draw onto a parameter boundary, where
+  ## Stan raises a domain exception and the whole-matrix call fails. Such
+  ## a call is repeated row by row with the exception mapped to `-Inf`
+  ## ([.lb_log_density_mm()], `R/est_mm.R`, the one definition of that
+  ## mapping); [.lb_bb_core()] drops the `-Inf` rows. Any other error
+  ## reaches the caller. The MM direction uses these two closures and the
+  ## plain direction does not, so the plain numbers do not change.
+  lp_mm <- function(bundle, u) {
+    v <- tryCatch(as.numeric(ad$log_density(bundle, u)),
+                  error = function(e) {
+                    if (!grepl("Exception", conditionMessage(e), fixed = TRUE))
+                      stop(e)
+                    NULL
+                  })
+    if (!is.null(v)) return(v)
+    lp <- .lb_log_density_mm(ad, bundle, u)
+    lb_log("%s: %d of %d draws of the MM bridge direction are on a parameter boundary; their log density is -Inf",
+           who, attr(lp, "n_inf"), length(lp))
+    as.numeric(lp)
+  }
   list(upars_full = upars_full, upars_loo = upars_loo,
        lp_full = lp_full, lp_loo = lp_loo,
+       lp_full_mm = function(u) lp_mm(full, u),
+       lp_loo_mm = function(u) lp_mm(fold_refit, u),
        q22 = lp_full(upars_full), q11 = lp_loo(upars_loo), error = NULL)
 }
 
@@ -517,8 +539,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   tr <- tryCatch(.lb_mm_mean_transform(qs$upars_full, qs$upars_loo),
                  error = function(e) NULL)
   if (is.null(tr)) return(.lb_bridge_err("MM transform (mean) failed"))
-  q21_mm <- qs$lp_loo(tr$forward(qs$upars_full))
-  q12_mm <- qs$lp_full(tr$backward(qs$upars_loo))
+  q21_mm <- qs$lp_loo_mm(tr$forward(qs$upars_full))
+  q12_mm <- qs$lp_full_mm(tr$backward(qs$upars_loo))
   r <- .lb_bb_core(qs$q11 - q12_mm, q21_mm - qs$q22, cfg,
                    return_influence = return_influence)
   r$delta_norm <- tr$delta_norm
@@ -611,12 +633,10 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ##
 ## The `_hybrid` pair is the one the audit and rule B read.
 #' @noRd
-.lb_bf_truncgpd <- function(log_lik, n_chains = 1L, y_max = Inf,
-                            y_max_alt = NULL) {
+.lb_bf_truncgpd <- function(log_lik, y_max = Inf, y_max_alt = NULL) {
   na <- list(mcse = NA_real_, bias = NA_real_, k = NA_real_,
              mcse_hybrid = NA_real_, bias_hybrid = NA_real_)
-  d <- tryCatch(truncgpd_mcse(log_lik, y_max = y_max, y_max_alt = y_max_alt,
-                              n_chains = n_chains),
+  d <- tryCatch(truncgpd_mcse(log_lik, y_max = y_max, y_max_alt = y_max_alt),
                 error = function(e) NULL)
   if (is.null(d)) return(na)
   list(mcse = as.numeric(d$mcse_truncgpd),
@@ -720,7 +740,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
                                 y_max_full = NA_real_) {
   ll <- as.numeric(ll)
   k_bf <- if (all(is.finite(ll))) pareto_k(exp(ll - max(ll))) else NA_real_
-  tg <- .lb_bf_truncgpd(ll, n_chains, y_max = y_max,
+  tg <- .lb_bf_truncgpd(ll, y_max = y_max,
                         y_max_alt = .lb_hybrid_bound(y_max, y_max_full))
   list(elpd = matrixStats::logSumExp(ll) - log(length(ll)),
        mcse = .lb_mcse_log_mean_exp(ll, n_chains),
@@ -754,8 +774,17 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
     return(NA_real_)
   log_w <- as.numeric(res$log_weights)
   s_draws <- length(log_g)
-  psis_obj <- tryCatch(suppressWarnings(loo::psis(log_w, r_eff = NA)),
-                       error = function(e) NULL)
+  ## `r_eff = 1` is the convention of this package (see the header of
+  ## `R/diagnostics.R`). On a failure the MCSE uses the raw iwmm weights,
+  ## which ignores the post-MM tail, so the fall back gets a log line.
+  psis_obj <- tryCatch(suppressWarnings(loo::psis(log_w, r_eff = 1)),
+                       error = function(e) {
+                         lb_log(paste0("mcse_iwmm: PSIS smoothing of the ",
+                                       "post-MM weights failed (%s); the MCSE ",
+                                       "uses the raw weights"),
+                                conditionMessage(e))
+                         NULL
+                       })
   if (!is.null(psis_obj)) {
     sm <- tryCatch(as.vector(stats::weights(psis_obj, log = TRUE,
                                             normalize = TRUE)),
@@ -779,12 +808,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   e_epd <- sum(w * g)
   if (!is.finite(e_epd) || e_epd <= 0) return(NA_real_)
   n_ch <- as.integer(n_chains)
-  r_eff <- tryCatch({
-    if (!is.na(n_ch) && n_ch > 1L && s_draws %% n_ch == 0L)
-      as.numeric(posterior::ess_mean(matrix(log_g, s_draws %/% n_ch, n_ch))) /
-        s_draws
-    else as.numeric(posterior::ess_mean(log_g)) / s_draws
-  }, error = function(e) 1.0)
+  if (is.na(n_ch)) n_ch <- 1L
+  r_eff <- .lb_es_ess_chains(log_g, n_ch) / s_draws
   if (!is.finite(r_eff) || r_eff <= 0) r_eff <- 1.0
   var_epd <- sum(w^2 * (g - e_epd)^2) / r_eff
   if (!is.finite(var_epd) || var_epd < 0) return(NA_real_)
@@ -925,7 +950,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   ## i.e. `log_weights + log_lik` at the post-MM draws, with `y_max = Inf`
   ## and no hybrid bound: the weight has no upper bound.
   tg_mm <- if (!is.null(ll_mm) && length(ll_mm) == length(res$log_weights))
-    .lb_bf_truncgpd(as.numeric(res$log_weights) + ll_mm, base$n_chains)
+    .lb_bf_truncgpd(as.numeric(res$log_weights) + ll_mm)
   else .lb_bf_truncgpd(numeric(0))
   out$mm <- list(elpd = log(as.numeric(res$expectation)),
                  mcse = .lb_mcse_iwmm(res, ll_at_mm, base$n_chains),
@@ -954,14 +979,12 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 }
 
 ## The reported diagnostic: `max(k_w, k_F)` when MM ran, the pre-MM
-## `k_brute` when it did not. NA-tolerant.
+## `k_brute` when it did not. The maximum is [.lb_mm_kmax()] of
+## `R/est_mm.R`, the one definition of that pair, and it is NA-tolerant.
 #' @noRd
 .lb_bf_mm_reported_k <- function(r) {
   if (!identical(r$status, "fired")) return(as.numeric(r$base$k))
-  v <- c(as.numeric(r$k_w), as.numeric(r$k_F))
-  v <- v[is.finite(v)]
-  if (!length(v)) return(NA_real_)
-  max(v)
+  .lb_mm_kmax(r$k_w, r$k_F)
 }
 
 # ── Estimators ─────────────────────────────────────────────────────────

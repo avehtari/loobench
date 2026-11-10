@@ -118,6 +118,46 @@ test_that("every registry cell gives an in-range seed", {
   expect_true(all(s <= .Machine$integer.max))
 })
 
+test_that("no two registry cells share a seed block", {
+  ## The block is `(djb2(id) %% 256) * 4000000`. Two cells with the same
+  ## block share every seed, at every rep, target and fold, so their
+  ## reps are not independent.
+  ids <- registry_ids()
+  blocks <- vapply(ids, function(i) seed_for(i, 0, "full") - SEED_BASE,
+                   integer(1))
+  expect_identical(unname(ids[duplicated(blocks)]), character(0))
+  ## Each block is a multiple of the block width.
+  expect_true(all(blocks %% 4000000L == 0L))
+})
+
+test_that("proposal seeds are distinct over rep, fold, stream and try", {
+  ## The proposal seeds of the marginal bridges seed R's RNG. Two
+  ## bridges with one seed draw the same proposal matrix, so the layout
+  ## must be injective over (rep, fold, stream, try) inside a cell.
+  id <- "pupil_group"
+  reps <- rep(0:999, each = 1000L)
+  folds <- rep(1:1000, times = 1000L)
+  seeds <- unlist(lapply(c("full", "fold"), function(st)
+    lapply(seq_len(LB_PROPOSAL_MAX_TRY), function(a)
+      .lb_es_proposal_seed(id, reps, folds, st, a))), use.names = FALSE)
+  expect_length(seeds, 2L * LB_PROPOSAL_MAX_TRY * 1000000L)
+  expect_true(is.integer(seeds))
+  expect_true(all(seeds >= 1L & seeds <= .Machine$integer.max))
+  expect_equal(anyDuplicated(seeds), 0L)
+  ## The two streams of one fold differ, and so do two cells.
+  expect_false(.lb_es_proposal_seed(id, 3L, 4L, "full") ==
+                 .lb_es_proposal_seed(id, 3L, 4L, "fold"))
+  expect_false(.lb_es_proposal_seed(id, 3L, 4L, "full") ==
+                 .lb_es_proposal_seed("sleep", 3L, 4L, "full"))
+  ## The bounds of the layout are checked, not assumed.
+  expect_error(.lb_es_proposal_seed(id, 1000L, 1L, "full"), "rep_id")
+  expect_error(.lb_es_proposal_seed(id, 1L, 1001L, "full"), "fold")
+  expect_error(.lb_es_proposal_seed(id, 1L, 0L, "full"), "fold")
+  expect_error(.lb_es_proposal_seed(id, 1L, 1L, "mix"), "stream")
+  expect_error(.lb_es_proposal_seed(id, 1L, 1L, "full",
+                                    LB_PROPOSAL_MAX_TRY + 1L), "att")
+})
+
 test_that("seed_for refuses inputs that would collide", {
   expect_error(seed_for("sleep", 1000, "full"), "rep_id must be in 0:999")
   expect_error(seed_for("sleep", -1, "full"), "rep_id must be in 0:999")

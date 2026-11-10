@@ -102,11 +102,11 @@ test_that("a non-finite log marginal likelihood is retried with the next proposa
     else list(logml = -5, mcse_logml = 0.1, error = NA_character_)
   })
   cfg <- LB_INTBRIDGE_DEFAULTS
-  base <- seed_for("pupil_group", 2L, 4L) + cfg$bridge_seed_offset
+  want <- .lb_es_proposal_seed("pupil_group", 2L, 4L, "fold", 1:2)
   out <- .lb_marginal_logml(adapter_base(), "pupil_group", "fold0004",
-                            list(fit = TRUE), list(chains = 4L), 2L, base, cfg)
+                            list(fit = TRUE), list(chains = 4L), want, cfg)
   expect_identical(out$logml, -5)
-  expect_identical(seeds, as.integer(c(base, base + cfg$seed_step)))
+  expect_identical(seeds, want)
 })
 
 test_that("each fold bridges the full fit with its own proposal seed", {
@@ -134,12 +134,12 @@ test_that("each fold bridges the full fit with its own proposal seed", {
   }
   seeds <- vapply(calls, `[[`, numeric(1), "seed")
   which <- vapply(calls, `[[`, character(1), "which")
-  sf <- vapply(1:2, function(f) seed_for("pupil_group", 3L, f), numeric(1))
   expect_identical(which, c("full", "fold", "full", "fold"))
-  expect_equal(seeds, c(sf[1] + cfg$bridge_full_seed_offset,
-                        sf[1] + cfg$bridge_seed_offset,
-                        sf[2] + cfg$bridge_full_seed_offset,
-                        sf[2] + cfg$bridge_seed_offset))
+  expect_equal(seeds, as.numeric(c(
+    .lb_es_proposal_seed("pupil_group", 3L, 1L, "full"),
+    .lb_es_proposal_seed("pupil_group", 3L, 1L, "fold"),
+    .lb_es_proposal_seed("pupil_group", 3L, 2L, "full"),
+    .lb_es_proposal_seed("pupil_group", 3L, 2L, "fold"))))
   ## Both estimates are fold keys, so the memo purge of a fold removes them.
   expect_true(memo_has(memo, "marginal_logml_full_fold2"))
   memo_purge_fold(memo, 2L)

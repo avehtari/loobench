@@ -52,6 +52,45 @@ test_that("pareto_k degrades to NA instead of raising", {
   expect_true(is.na(pareto_k(rep(0, 100))))
 })
 
+# ── .lb_es_ess_chains ────────────────────────────────────────────────
+
+test_that(".lb_es_ess_chains reshapes by chain and returns NA on a failure", {
+  set.seed(31L)
+  x <- as.numeric(stats::rnorm(800))
+  ## Four chains: the chain-major matrix form.
+  expect_equal(.lb_es_ess_chains(x, 4L),
+               as.numeric(posterior::ess_mean(matrix(x, 200L, 4L))),
+               tolerance = 1e-12)
+  ## A chain count that does not divide the length: one chain.
+  one <- as.numeric(posterior::ess_mean(x))
+  expect_equal(.lb_es_ess_chains(x, 3L), one, tolerance = 1e-12)
+  expect_equal(.lb_es_ess_chains(x, 1L), one, tolerance = 1e-12)
+  expect_equal(.lb_es_ess_chains(x, 0L), one, tolerance = 1e-12)
+  ## A chain count that is NA, and an input the ESS cannot take.
+  expect_true(is.na(.lb_es_ess_chains(x, NA_integer_)))
+  expect_true(is.na(.lb_es_ess_chains(character(3), 1L)))
+})
+
+# ── reff_correct_mcse ────────────────────────────────────────────────
+
+test_that("reff_correct_mcse keeps its accuracy at a small plug-in", {
+  ## The correction is the log-normal moment match. For a small `m` the
+  ## limit is `m / sqrt(r_eff)`. A form that subtracts 1 from `exp(m^2)`
+  ## loses every digit of `m^2` below the resolution of 1.
+  m <- 1e-9
+  for (re in c(1, 0.9, 0.5, 0.1))
+    expect_equal(reff_correct_mcse(m, re), m / sqrt(re), tolerance = 1e-9,
+                 info = sprintf("r_eff = %g", re))
+  ## The convention that keeps a bad plug-in gives the same value.
+  expect_equal(reff_correct_mcse(m, 0.5, na_on_fail = FALSE),
+               m / sqrt(0.5), tolerance = 1e-9)
+  ## Typical values stay at the moment-match value.
+  for (mi in c(0.1, 1)) for (re in c(0.5, 1))
+    expect_equal(reff_correct_mcse(mi, re),
+                 sqrt(log(1 + (exp(mi^2) - 1) / re)), tolerance = 1e-12,
+                 info = sprintf("m = %g, r_eff = %g", mi, re))
+})
+
 # ── truncgpd_mcse ────────────────────────────────────────────────────
 
 test_that("truncgpd_mcse guards degenerate input", {
@@ -144,9 +183,10 @@ test_that("ij_total_mcse reproduces the pinned values with .lb_ij_reff", {
                tolerance = 1e-15)
   expect_equal(ij_total_mcse(m, lo, 1L), 0.03909104340933757,
                tolerance = 1e-15)
-  ## The helper produces the correction that it applies.
-  psi_reff <- .lb_ij_reff(seq_len(1000), 4L)
-  expect_true(is.finite(psi_reff) || is.na(psi_reff))
+  ## The helper produces the correction that it applies. The literal is
+  ## the stored value of a monotone series under four chains.
+  expect_equal(.lb_ij_reff(seq_len(1000), 4L), 0.001183529490230221,
+               tolerance = 1e-12)
 })
 
 # ── mm_gate_diagnostics ──────────────────────────────────────────────

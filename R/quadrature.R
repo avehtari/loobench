@@ -89,7 +89,9 @@ gh_rule_phys <- function(n) {
 gh_moment_rel_err <- function(x, lw) {
   n <- length(x)
   m <- n - 1L
-  tm <- lw + 2 * m * log(abs(x))
+  ## The m = 0 term is 0. Written out, because a node at 0 makes
+  ## `2 * m * log(abs(x))` the product `0 * -Inf`, which is NaN.
+  tm <- if (m == 0L) lw else lw + 2 * m * log(abs(x))
   mx <- max(tm)
   lse <- mx + log(sum(exp(tm - mx)))
   abs(exp(lse - lgamma(m + 0.5)) - 1)

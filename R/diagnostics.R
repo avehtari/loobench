@@ -3,8 +3,12 @@
 ## This file holds every diagnostic and every MCSE of the package. An
 ## estimator module must not define one of its own. This includes
 ## `.lb_mcse_log_mean_exp()` (the loo Eq. 6 MCSE with uniform weights,
-## used by `brute`) and `.lb_ij_reff()` (the ESS block that
-## [ij_total_mcse()] and the per-fold bridge IJ terms share).
+## used by `brute`), `.lb_ij_reff()` (the `ess_basic` relative
+## efficiency of an influence series, which [ij_total_mcse()] and the
+## per-fold bridge IJ terms share) and `.lb_es_ess_chains()` (the
+## chain-major `ess_mean` call that the MCSE and diagnostic functions
+## of this file and of `R/est_bridge.R` share; each caller keeps its own
+## fallback).
 ##
 ## PSIS and the Pareto-k diagnostic are those of Vehtari et al. (2024).
 ## The conventions of this file:
@@ -64,6 +68,31 @@ pareto_k <- function(x, r_eff = 1, tail = "right", are_log_weights = FALSE) {
   if (is.list(kh)) as.numeric(kh$khat) else as.numeric(kh)
 }
 
+# ── The shared chain-aware ESS block ─────────────────────────────────
+
+#' `posterior::ess_mean()` of one vector, with the MCMC autocorrelation
+#'
+#' The vector goes in as `n_chains` chain-major chains of equal length
+#' when the chain count divides its length, and as one chain otherwise.
+#' Any failure, including a chain count that is `NA`, gives `NA_real_`.
+#'
+#' This is the shared part only.  Every caller keeps its own fallback
+#' (1, the draw count, or `NA`) and its own transformation of the ESS.
+#'
+#' @param x numeric vector, chain-major (chain 1's draws first).
+#' @param n_chains integer chain count.
+#' @return the ESS, or `NA_real_`.
+#' @noRd
+.lb_es_ess_chains <- function(x, n_chains = 1L) {
+  n <- length(x)
+  n_ch <- suppressWarnings(as.integer(n_chains))
+  tryCatch({
+    if (n_ch > 1L && n %% n_ch == 0L)
+      as.numeric(posterior::ess_mean(matrix(x, n %/% n_ch, n_ch)))
+    else as.numeric(posterior::ess_mean(x))
+  }, error = function(e) NA_real_)
+}
+
 # ── Per-obs r_eff and the r_eff correction of a loo Eq. 6 MCSE ───────
 
 #' Per-obs relative efficiency of the likelihood, ESS(lik_i) / S.
@@ -84,17 +113,11 @@ reff_per_obs <- function(ll, n_chains = 1L) {
   n <- ncol(ll)
   n_ch <- if (is.null(n_chains) || !is.finite(n_chains) || n_chains < 1L)
             1L else as.integer(n_chains)
-  iter_per_chain <- s_full %/% n_ch
   vapply(seq_len(n), function(i) {
     ll_i <- ll[, i]
     if (!all(is.finite(ll_i))) return(1.0)
     lik_i <- exp(ll_i - max(ll_i))
-    ess <- if (n_ch > 1L && s_full %% n_ch == 0L) {
-      arr <- matrix(lik_i, nrow = iter_per_chain, ncol = n_ch)
-      tryCatch(as.numeric(posterior::ess_mean(arr)), error = function(e) NA_real_)
-    } else {
-      tryCatch(as.numeric(posterior::ess_mean(lik_i)), error = function(e) NA_real_)
-    }
+    ess <- .lb_es_ess_chains(lik_i, n_ch)
     r_eff <- if (is.finite(ess) && ess > 0) ess / s_full else 1.0
     max(min(r_eff, 1.0), 1e-3)
   }, numeric(1))
@@ -127,7 +150,9 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
     fail <- if (na_on_fail) NA_real_ else m
     if (!is.finite(m) || m <= 0) return(fail)
     if (!is.finite(re) || re <= 0) return(fail)
-    v <- log(1 + (exp(m^2) - 1) / re)
+    ## `log1p` and `expm1`: a plug-in near zero keeps every digit. The
+    ## form `log(1 + (exp(m^2) - 1) / re)` returns 0 for m below 1e-8.
+    v <- log1p(expm1(m^2) / re)
     if (!is.finite(v) || v < 0) return(fail)
     sqrt(v)
   }, numeric(1))
@@ -167,12 +192,7 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
   lik <- exp(log_lik - max(log_lik))
   e_epd <- mean(lik)
   if (!is.finite(e_epd) || e_epd <= 0) return(NA_real_)
-  r_eff <- tryCatch({
-    if (n_ch > 1L)
-      as.numeric(posterior::ess_mean(matrix(log_lik, s_draws %/% n_ch, n_ch))) /
-        s_draws
-    else as.numeric(posterior::ess_mean(log_lik)) / s_draws
-  }, error = function(e) 1.0)
+  r_eff <- .lb_es_ess_chains(log_lik, n_ch) / s_draws
   if (!is.finite(r_eff) || r_eff <= 0) r_eff <- 1.0
   var_epd <- sum((lik - e_epd)^2) / (s_draws^2 * r_eff)
   if (!is.finite(var_epd) || var_epd < 0) return(NA_real_)
@@ -459,7 +479,6 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #'   unbounded support.
 #' @param y_max_alt optional second bound (the hybrid); `NULL` or
 #'   non-finite leaves every `_hybrid` field `NA`.
-#' @param n_chains unused; kept so that the signature stays stable.
 #' @return list of 17 fields.  The estimator module adds its own `_<id>`
 #'   suffix to each name (`mcse_truncgpd_brute` and so on).  Fields: `mcse_truncgpd`,
 #'   `bias_jensen_truncgpd`, `truncation_source`, `k_truncgpd`,
@@ -470,8 +489,7 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #' set.seed(1)
 #' truncgpd_mcse(rnorm(4000, -2, 1), y_max = 1)$mcse_truncgpd
 #' @export
-truncgpd_mcse <- function(log_lik, y_max = Inf, y_max_alt = NULL,
-                          n_chains = 1L) {
+truncgpd_mcse <- function(log_lik, y_max = Inf, y_max_alt = NULL) {
   na_row <- list(
     mcse_truncgpd = NA_real_,
     bias_jensen_truncgpd = NA_real_,
@@ -515,7 +533,7 @@ truncgpd_mcse <- function(log_lik, y_max = Inf, y_max_alt = NULL,
   mu_bulk <- mean(x_bulk)
   v_bulk <- stats::var(x_bulk)
   p_tail <- m / s_draws
-  m1_bulk <- mean(x_bulk)
+  m1_bulk <- mu_bulk
   m2_bulk <- mean(x_bulk^2)
   m3_bulk <- mean(x_bulk^3)
   m4_bulk <- mean(x_bulk^4)
@@ -680,11 +698,7 @@ psis_truncgpd_bias <- function(log_lik, n_chains = 1L) {
   n_ch <- suppressWarnings(as.integer(n_chains))
   if (!length(n_ch) || is.na(n_ch) || n_ch < 1L) n_ch <- 1L
   lik <- exp(ll - max(ll))
-  ess <- if (n_ch > 1L && s_draws %% n_ch == 0L)
-    tryCatch(as.numeric(posterior::ess_mean(matrix(lik, nrow = s_draws %/% n_ch,
-                                                   ncol = n_ch))),
-             error = function(e) NA_real_)
-  else tryCatch(as.numeric(posterior::ess_mean(lik)), error = function(e) NA_real_)
+  ess <- .lb_es_ess_chains(lik, n_ch)
   r_eff <- if (is.finite(ess) && ess > 0) ess / s_draws else 1.0
   r_eff <- max(min(r_eff, 1.0), 1e-3)
   d <- tryCatch(truncgpd_mcse(-ll, y_max = Inf), error = function(e) NULL)
@@ -717,14 +731,7 @@ mixis_jensen_bias <- function(v, l_common, n_chains = 1L) {
   v <- as.matrix(v)
   n_ch <- suppressWarnings(as.integer(n_chains))
   if (!length(n_ch) || is.na(n_ch) || n_ch < 1L) n_ch <- 1L
-  ess_of <- function(x) {
-    n <- length(x)
-    tryCatch({
-      if (n_ch > 1L && n %% n_ch == 0L)
-        as.numeric(posterior::ess_mean(matrix(x, nrow = n %/% n_ch, ncol = n_ch)))
-      else as.numeric(posterior::ess_mean(x))
-    }, error = function(e) NA_real_)
-  }
+  ess_of <- function(x) .lb_es_ess_chains(x, n_ch)
   plug_in <- vapply(seq_len(ncol(v)), function(i) {
     w <- v[, i]
     w <- w[is.finite(w)]
@@ -831,14 +838,7 @@ mm_gate_diagnostics <- function(lw_before, lw_after, log_lik,
       out$k_F_iter0 <- functional_k(lw_before)
   }
   a <- exp(lw_after + log_lik - max(lw_after + log_lik))
-  s_draws <- length(a)
-  n_ch <- as.integer(n_chains)
-  out$ess <- tryCatch({
-    if (n_ch > 1L && s_draws %% n_ch == 0L)
-      as.numeric(posterior::ess_mean(matrix(a, s_draws %/% n_ch, n_ch)))
-    else
-      as.numeric(posterior::ess_mean(a))
-  }, error = function(e) NA_real_)
+  out$ess <- .lb_es_ess_chains(a, n_chains)
   out
 }
 
@@ -988,14 +988,7 @@ mixis_total_mcse <- function(l_common, mixis_w, n_chains = 1L) {
   ## phi_total[s] = N * infl_u[s] - sum_i infl_v[s, i]
   phi_total <- n * infl_u - rowSums(infl_v)
   var_phi <- stats::var(phi_total)
-  iter_per_chain <- s_draws %/% n_ch
-  ess_phi <- tryCatch({
-    if (n_ch > 1L)
-      as.numeric(posterior::ess_mean(
-        matrix(phi_total, nrow = iter_per_chain, ncol = n_ch)))
-    else
-      as.numeric(posterior::ess_mean(phi_total))
-  }, error = function(e) NA_real_)
+  ess_phi <- .lb_es_ess_chains(phi_total, n_ch)
   if (!length(ess_phi) || !is.finite(ess_phi) || ess_phi <= 0)
     ess_phi <- NA_real_
   if (is.finite(var_phi) && is.finite(ess_phi)) sqrt(var_phi / ess_phi)

@@ -4,7 +4,7 @@
 \alias{truncgpd_mcse}
 \title{Pareto-corrected (truncGPD) MCSE and Jensen bias of \code{log(mean(exp(x)))}}
 \usage{
-truncgpd_mcse(log_lik, y_max = Inf, y_max_alt = NULL, n_chains = 1L)
+truncgpd_mcse(log_lik, y_max = Inf, y_max_alt = NULL)
 }
 \arguments{
 \item{log_lik}{numeric S-vector of raw per-draw log-likelihood values.
@@ -15,8 +15,6 @@ unbounded support.}
 
 \item{y_max_alt}{optional second bound (the hybrid); \code{NULL} or
 non-finite leaves every \verb{_hybrid} field \code{NA}.}
-
-\item{n_chains}{unused; kept so that the signature stays stable.}
 }
 \value{
 list of 17 fields.  The estimator module adds its own \verb{_<id>}

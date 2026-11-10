@@ -325,6 +325,37 @@ test_that("the cvbridge_marg seam gets the same numbers as est_cvbridge", {
                "is not implemented")
 })
 
+test_that("the MM bridge direction maps a Stan domain exception to -Inf", {
+  ## The MM translation moves a draw of the full fit past a parameter
+  ## boundary of the fold target. Stan raises a domain exception there.
+  ## The plain direction evaluates the same two targets at the original
+  ## draws, so it stays finite.
+  p <- lb_pair(S = 600L)
+  thr <- max(c(p$full$upars[, 1L], p$fold$upars[, 1L])) + 0.01
+  base_lp <- p$fold$fit$log_prob
+  p$fold$fit$log_prob <- function(unconstrained_variables, jacobian = TRUE) {
+    if (unconstrained_variables[1L] > thr)
+      stop("Exception: normal_lpdf: Scale parameter is 0, but must be positive!")
+    base_lp(unconstrained_variables, jacobian)
+  }
+  full <- lb_norm_bundle(p$full)
+  fold <- lb_norm_bundle(p$fold, target = 1L)
+  ad <- lb_pair_adapter(fold)
+  expect_true(is.finite(.lb_cvbridge_run(full, fold, ad)$elpd))
+  mm <- .lb_cvbridge_mmall_run(full, fold, ad, mm_mode = "mean")
+  expect_true(is.finite(mm$elpd))
+  expect_true(is.finite(mm$mcse))
+  ## An error that is not a domain exception reaches the caller.
+  p$fold$fit$log_prob <- function(unconstrained_variables, jacobian = TRUE) {
+    if (unconstrained_variables[1L] > thr) stop("log density failed")
+    base_lp(unconstrained_variables, jacobian)
+  }
+  fold2 <- lb_norm_bundle(p$fold, target = 1L)
+  expect_error(.lb_cvbridge_mmall_run(full, fold2, lb_pair_adapter(fold2),
+                                      mm_mode = "mean"),
+               "log density failed")
+})
+
 # ── 4. The IJ per-fold terms ───────────────────────────────────────────
 
 test_that("config$ij_mcse attaches per-fold IJ terms for both arms", {

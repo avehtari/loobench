@@ -104,6 +104,17 @@ test_that("n = 120 works and the moment test with teeth passes", {
   }
 })
 
+test_that("the moment test is finite for a rule with one node", {
+  ## At n = 1 the node is 0 and the moment order m is 0, so the term
+  ## `2 * m * log(abs(x))` is `0 * -Inf`. The m = 0 term is 0.
+  r <- gh_rule_phys(1L)
+  err <- gh_moment_rel_err(r$x, r$lw)
+  expect_true(is.finite(err))
+  expect_lt(err, 1e-12)
+  p1 <- gauss_hermite(1L, probabilists = FALSE)
+  expect_lt(gh_moment_rel_err(p1$nodes, p1$log_weights), 1e-12)
+})
+
 test_that("mu and sigma shift and scale the probabilists' rule", {
   gh <- gauss_hermite(20L, mu = -1.5, sigma = 2.25)
   expect_equal(sum(gh$weights), 1, tolerance = 1e-13)

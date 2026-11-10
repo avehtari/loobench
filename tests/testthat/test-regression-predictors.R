@@ -52,8 +52,7 @@ test_that("truncgpd_mcse with the hybrid bound gives the stored values", {
     y_max_full <- exp(max(ll[, i]) + 0.4)
     for (y_max in c(Inf, 1, 0.5)) {
       alt <- .lb_hybrid_bound(y_max, y_max_full)
-      out <- truncgpd_mcse(ll[, i], y_max = y_max, y_max_alt = alt,
-                           n_chains = 4L)
+      out <- truncgpd_mcse(ll[, i], y_max = y_max, y_max_alt = alt)
       expect_regression(lapply(out[fields], as.numeric), REG_MODULE,
                         sprintf("hybrid_col%d_ymax%g", i, y_max))
     }
