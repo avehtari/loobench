@@ -39,6 +39,18 @@
   .lb_cc_item(step, check, "ok", if (is.character(r)) r else ok_message)
 }
 
+## Run `fun()` for its side effect only. Returns NULL when it succeeds,
+## and a `fail` row with the error message when it fails. It is for a
+## call that prepares a step and reports no row of its own, so a
+## successful run adds nothing to the report.
+#' @noRd
+.lb_cc_guard <- function(step, check, fun, fix) {
+  tryCatch({
+    fun()
+    NULL
+  }, error = function(e) .lb_cc_item(step, check, "fail", conditionMessage(e), fix))
+}
+
 # ── Step 1: the entry ─────────────────────────────────────────────────
 
 #' @noRd
@@ -170,7 +182,9 @@
   if (identical(spec$class, "brms") && !is.null(sd) && !gq) {
     add(.lb_cc_try(2L, "one grouping factor", function() {
       fam <- .lb_family_name(spec, data)
-      sig <- spec$adapter_opts$sigma_re %||% "Z_2_sigma_1"
+      ## `[[` and not `$`: `$` on a list matches a longer name with the
+      ## same start, and `adapter_opts` comes from the user entry.
+      sig <- spec$adapter_opts[["sigma_re"]] %||% "Z_2_sigma_1"
       .lb_check_single_grouping(sd, has_sigma_re = identical(fam, "gaussian") &&
                                   !is.null(sd[[sig]]))
       "at most one grouping factor on mu"
@@ -304,7 +318,11 @@
 .lb_cc_methods <- function(spec) {
   reg <- .lb_method_set()
   est <- Filter(function(id) identical(reg[[id]]$kind, "estimator"), names(reg))
-  head <- tryCatch(resolve_methods("headline", spec), error = function(e) character(0))
+  ## An error of the "headline" set is reported in the reason of every
+  ## built-in id, so no id reads as excluded by `methods_supported`.
+  h <- tryCatch(resolve_methods("headline", spec), error = function(e) e)
+  head_err <- if (inherits(h, "error")) conditionMessage(h) else NA_character_
+  head <- if (inherits(h, "error")) character(0) else h
   reason <- vapply(est, function(id) {
     e <- reg[[id]]
     role <- e$requires_program %||% NULL
@@ -321,7 +339,8 @@
     ## The "headline" keyword lists the built-in methods only, so the
     ## `methods_supported` subset of the cell applies to those ids.
     if (!is.null(METHOD_REGISTRY[[id]]) && !id %in% head)
-      return("excluded by methods_supported")
+      return(if (is.na(head_err)) "excluded by methods_supported"
+             else sprintf("the headline set does not resolve: %s", head_err))
     ""
   }, character(1))
   data.frame(method = est, available = !nzchar(reason), reason = reason,
@@ -435,7 +454,17 @@ check_cell <- function(cells, methods = NULL, fit = FALSE, chains = 4L,
     checks <- rbind(checks, rows)
     if (any(rows$status == "fail")) break
   }
-  .lb_cc_result(spec$id, checks, .lb_cc_methods(spec))
+  ## The method table follows the steps, so an error in it reports as
+  ## step 7. The result then has the checks and no method table.
+  mt <- tryCatch(.lb_cc_methods(spec), error = function(e) e)
+  if (inherits(mt, "error")) {
+    fix <- paste0("the method set must resolve; check the method_entry() ",
+                  "objects of `methods`")
+    checks <- rbind(checks, .lb_cc_item(7L, "method table", "fail",
+                                        conditionMessage(mt), fix))
+    mt <- NULL
+  }
+  .lb_cc_result(spec$id, checks, mt)
 }
 
 #' @export
@@ -555,11 +584,20 @@ LB_CC_TOL <- 1e-6
   ## Step 3: every program compiles.
   ## The base program as the fits use it: on the brms
   ## generated-quantities path, the copy with `log_lik`.
-  base_src <- ad$stan_source(spec, "base", data)
-  progs <- c(base = as.character(base_src))
-  if (!identical(mode, "none")) progs <- c(progs, mixis = mixture_target(spec)$stan_file)
-  for (r in setdiff(names(roles), "mixis"))
-    progs <- c(progs, stats::setNames(.lb_cell_path(spec, roles[[r]]), r))
+  base_src <- NULL
+  progs <- NULL
+  g <- .lb_cc_guard(3L, "program list", function() {
+    base_src <<- ad$stan_source(spec, "base", data)
+    progs <<- c(base = as.character(base_src))
+    if (!identical(mode, "none"))
+      progs <<- c(progs, mixis = mixture_target(spec)$stan_file)
+    for (r in setdiff(names(roles), "mixis"))
+      progs <<- c(progs, stats::setNames(.lb_cell_path(spec, roles[[r]]), r))
+  }, "every program of the cell needs a readable Stan file")
+  if (!is.null(g)) {
+    add(g)
+    return(done())
+  }
   for (k in names(progs))
     add(.lb_cc_try(3L, sprintf("compile %s", k), function() {
       compile_model(progs[[k]],
@@ -602,11 +640,22 @@ LB_CC_TOL <- 1e-6
     sprintf("%d draw(s) x %d observation(s)", nrow(ll), ncol(ll))
   }, "log_lik must have one finite column per observation"))
   if (failed()) return(done())
-  up <- ad$unconstrain(full)
-  idx <- unique(round(seq(1, nrow(up), length.out = min(20L, nrow(up)))))
-  up <- up[idx, , drop = FALSE]
-  lp_base <- ad$log_density(full, up)
-  llf <- .lb_mixis_fold_matrix(ad, spec, full, data, "check_cell", "short-fit")[idx, , drop = FALSE]
+  up <- NULL
+  lp_base <- NULL
+  llf <- NULL
+  g <- .lb_cc_guard(4L, "log density at the draws", function() {
+    up <<- ad$unconstrain(full)
+    idx <- unique(round(seq(1, nrow(up), length.out = min(20L, nrow(up)))))
+    up <<- up[idx, , drop = FALSE]
+    lp_base <<- ad$log_density(full, up)
+    llf <<- .lb_mixis_fold_matrix(ad, spec, full, data, "check_cell",
+                                  "short-fit")[idx, , drop = FALSE]
+  }, paste0("the program must give its log density and the fold log-lik at ",
+            "the unconstrained draws of the fit"))
+  if (!is.null(g)) {
+    add(g)
+    return(done())
+  }
   add(.lb_cc_try(4L, "zero weight", function() {
     fold <- ad$fit_fold(spec, rep_id = 1L, fold = 1L, sampling = short, data = data)
     cmp <- .lb_cc_close(lp_base - ad$log_density(fold, up), llf[, 1L])
@@ -635,9 +684,18 @@ LB_CC_TOL <- 1e-6
 
   ## Step 5: the mixture program.
   if (!identical(mode, "none")) {
-    tgt <- mixture_target(spec)
-    sd0 <- utils::modifyList(ad$standata(spec, data, train_idx = NULL), tgt$standata_patch)
-    sd0$mixis <- 0L
+    tgt <- NULL
+    sd0 <- NULL
+    g <- .lb_cc_guard(5L, "mixture data", function() {
+      tgt <<- mixture_target(spec)
+      sd0 <<- utils::modifyList(ad$standata(spec, data, train_idx = NULL),
+                                tgt$standata_patch)
+      sd0$mixis <<- 0L
+    }, "the mixture program and its Stan data must be available")
+    if (!is.null(g)) {
+      add(g)
+      return(done())
+    }
     sd1 <- sd0
     sd1$mixis <- 1L
     alpha <- .lb_cc_alpha(nf)
@@ -653,7 +711,14 @@ LB_CC_TOL <- 1e-6
                           label = sprintf("%s check %s", spec$id, label))
       ad$log_density(b, up)
     }
-    m <- compile_model(tgt$stan_file)
+    m <- NULL
+    g <- .lb_cc_guard(5L, "mixture model", function()
+      m <<- compile_model(tgt$stan_file),
+      "the mixture program must compile")
+    if (!is.null(g)) {
+      add(g)
+      return(done())
+    }
     lp0 <- NULL
     add(.lb_cc_try(5L, "mixis = 0", function() {
       lp0 <<- lp_at(m, sd0, "mix0")

@@ -252,24 +252,21 @@
 
   if (!identical(id, "cvbridge_mm"))
     stop(sprintf(".lb_composite_applied(): no rule for composite %s", id))
-  {
-    cfg <- METHOD_REGISTRY$cvbridge$config
-    if (have_gate) {
-      ap <- as.logical(df[[gate]])
-      ## An NA flag cannot certify the plain component, so it is suspect.
-      ap[is.na(ap)] <- TRUE
-      rule <- sprintf("%s (NA = suspect)", gate)
-    } else {
-      ap <- .lb_cvbridge_mm_suspect(df, cfg$mcse_gate, cfg$gap_wide)
-      rule <- sprintf(paste0("!is.finite(elpd_cvbridge) | mcse_cvbridge >= %g | ",
-                             "gap_cvbridge > %g"), cfg$mcse_gate, cfg$gap_wide)
-    }
-    ## A non-finite plain value always takes the rescue. The predicate
-    ## already does it; the stored flag does not.
-    return(list(applied = ap | !is.finite(.lb_num_col(df, "elpd_cvbridge")),
-                rule = rule))
+  cfg <- METHOD_REGISTRY$cvbridge$config
+  if (have_gate) {
+    ap <- as.logical(df[[gate]])
+    ## An NA flag cannot certify the plain component, so it is suspect.
+    ap[is.na(ap)] <- TRUE
+    rule <- sprintf("%s (NA = suspect)", gate)
+  } else {
+    ap <- .lb_cvbridge_mm_suspect(df, cfg$mcse_gate, cfg$gap_wide)
+    rule <- sprintf(paste0("!is.finite(elpd_cvbridge) | mcse_cvbridge >= %g | ",
+                           "gap_cvbridge > %g"), cfg$mcse_gate, cfg$gap_wide)
   }
-
+  ## A non-finite plain value always takes the rescue. The predicate
+  ## already does it; the stored flag does not.
+  list(applied = ap | !is.finite(.lb_num_col(df, "elpd_cvbridge")),
+       rule = rule)
 }
 
 ## Which folds of a frame take the MM value of `brute_mm`: the stored
@@ -394,7 +391,10 @@ load_sweep <- function(dir) {
     stop(sprintf("load_sweep(%s): no <cell>_rep<NNN>.rds file here", dir))
 
   parts <- lapply(files, function(f) {
-    d <- tryCatch(.lb_read_frame(f), error = function(e) NULL)
+    d <- tryCatch(.lb_read_frame(f), error = function(e) e)
+    if (inherits(d, "error"))
+      stop(sprintf("load_sweep(%s): %s cannot be read: %s", dir, basename(f),
+                   conditionMessage(d)))
     if (!is.data.frame(d) || !nrow(d))
       stop(sprintf("load_sweep(%s): %s is not a non-empty data.frame", dir,
                    basename(f)))
@@ -449,8 +449,15 @@ load_sweep <- function(dir) {
 
   side <- sort(list.files(dir, pattern = "^.+_rep[0-9]+_ij\\.rds$",
                           full.names = TRUE))
-  ij <- lapply(side, function(f) tryCatch(lb_alias_ij(readRDS(f)),
-                                          error = function(e) NULL))
+  ## A sidecar that cannot be read is left out, and the line names the
+  ## file and the reason: the cell-total MCSE of its rep then comes from
+  ## another source.
+  ij <- lapply(side, function(f)
+    tryCatch(lb_alias_ij(readRDS(f)), error = function(e) {
+      lb_log("load_sweep(%s): %s cannot be read and is left out: %s", dir,
+             basename(f), conditionMessage(e))
+      NULL
+    }))
   keys <- vapply(seq_along(side), function(i) {
     r <- ij[[i]]$rep_id %||% suppressWarnings(
       as.integer(sub("^.*_rep0*([0-9]+)_ij\\.rds$", "\\1", basename(side[[i]]))))
@@ -562,15 +569,8 @@ compose_hybrids <- function(df, spec = NULL) {
     list(fired = is.finite(v) & v > .LB_FLAG_K, keep = is.finite(v),
          rule = sprintf("%s > %g", nm, .LB_FLAG_K))
   }
-  max_of <- function(a, b) {
-    if (!any(c(a, b) %in% names(df))) return(none)
-    va <- k_of(a); vb <- k_of(b)
-    v <- suppressWarnings(pmax(va, vb, na.rm = TRUE))
-    v[!is.finite(v)] <- NA_real_
-    list(fired = is.finite(v) & v > .LB_FLAG_K, keep = is.finite(v),
-         rule = sprintf("max(%s, %s) > %g", a, b, .LB_FLAG_K))
-  }
-  ## MixIS: like `max_of()`, plus a fold whose two Pareto-k values are
+  ## MixIS: a fold is flagged when the maximum of its two Pareto-k
+  ## values is above the threshold. A fold whose two Pareto-k values are
   ## both NA counts as flagged and stays in the denominator. A degenerate
   ## mixture leaves both NA (`.lb_mixis_terms()` guard). The diagnostic
   ## then cannot confirm the fold, so the fold is a warning and not a
@@ -1407,6 +1407,17 @@ verdict <- function(scores) {
   as.integer(sum(keep & d$k > .LB_FLAG_K & abs(d$b) > 1))
 }
 
+## Does one arm directory carry a per-rep file of the cell `id`?
+##
+## The name rule is the rule of `load_sweep()`: `<id>_rep<N>.rds` with
+## any number of digits. A sidecar (`<id>_rep<N>_ij.rds`), a checkpoint
+## directory and a heartbeat do not count.
+#' @noRd
+.lb_au_arm_has_reps <- function(dir, id) {
+  f <- list.files(dir, pattern = "_rep[0-9]+\\.rds$")
+  any(sub("_rep[0-9]+\\.rds$", "", f) == id)
+}
+
 ## Every sweep directory of one cell at one S, tagged or not.
 ##
 ## `resume_dir_for(spec, S)` gives `<cell>/S<S>`, but a sweep carries a
@@ -1443,9 +1454,7 @@ verdict <- function(scores) {
     ## An arm that holds only IJ sidecars, checkpoint directories or a
     ## heartbeat is a sweep that has assembled no rep yet. That is not an
     ## error; skip the arm without a message.
-    if (!length(Sys.glob(file.path(d, sprintf("%s_rep[0-9][0-9][0-9].rds",
-                                              spec$id)))))
-      return(NULL)
+    if (!.lb_au_arm_has_reps(d, spec$id)) return(NULL)
     raw <- tryCatch(load_sweep(d), error = function(e) {
       cat(sprintf("[audit] %s: arm %s unreadable (%s)\n", spec$id,
                   basename(d), conditionMessage(e)))
@@ -1864,7 +1873,7 @@ LB_ARM_LAST <- "ij"
 #' @param arm_priority Tag preference when several arms carry a method;
 #'   the default is `LB_ARM_PRIORITY`. A validation audit puts its own tag
 #'   first, e.g. `c("pred", LB_ARM_PRIORITY)`.
-#' @return A data.frame with 29 columns (see AUDIT.md §1.5 and
+#' @return A data.frame with 30 columns (see AUDIT.md §1.5 and
 #'   GLOSSARY.md §4), with
 #'   `attr(, "provenance")` recording the root, the time and the
 #'   arguments. For the user methods it records
@@ -2131,9 +2140,20 @@ audit_table_noref <- function(root = lb_config()$refs_root, cells,
 ## The drift verdict rule, keyed on the raw ratio. A ratio near 1
 ## with a significant shift is the finite-S bias signature; a ratio near
 ## 2 with a shift is a different finding (REFERENCES.md).
+##
+## `n_high` is the number of usable reps of the `S_high` arm. The ratio
+## is also not finite when that arm has at least two reps and the
+## cross-rep SD of an arm is 0, and that condition is not a missing arm.
 #' @noRd
-.lb_drift_verdict <- function(ratio, z) {
-  if (!length(ratio) || !is.finite(ratio)) return("no S=16000 arm")
+.lb_drift_verdict <- function(ratio, z, n_high = 0L, n_low = 2L) {
+  if (!length(ratio) || !is.finite(ratio)) {
+    if (!(length(n_high) && isTRUE(as.integer(n_high) >= 2L)))
+      return("no S=16000 arm")
+    ## The SD of the low arm needs two reps too.
+    if (!(length(n_low) && isTRUE(as.integer(n_low) >= 2L)))
+      return("no S=4000 arm")
+    return("zero spread in an arm")
+  }
   if (ratio >= 1.8 && (!is.finite(z) || abs(z) < 2)) return("sqrt(S) OK")
   if (ratio < 1.8 && is.finite(z) && abs(z) >= 2) return("FINITE-S BIAS")
   if (ratio < 1.8) return("sub-sqrt(S) scaling")
@@ -2160,11 +2180,13 @@ audit_table_noref <- function(root = lb_config()$refs_root, cells,
   rank[is.na(rank)] <- length(LB_ARM_PRIORITY) + 2L
   rank[tags %in% LB_ARM_LAST] <- length(LB_ARM_PRIORITY) + 3L
   for (dir in dirs[order(rank, tags)]) {
-    if (!length(Sys.glob(file.path(dir, sprintf("%s_rep[0-9][0-9][0-9].rds",
-                                                spec$id)))))
-      next
+    if (!.lb_au_arm_has_reps(dir, spec$id)) next
     ref <- tryCatch(reference_per_fold(load_sweep(dir), spec),
-                    error = function(e) NULL)
+                    error = function(e) {
+                      lb_log("[drift] %s: arm %s unusable (%s)", spec$id,
+                             basename(dir), conditionMessage(e))
+                      NULL
+                    })
     if (is.null(ref)) next
     tot <- ref$per_rep$total[is.finite(ref$per_rep$total)]
     if (length(tot) < 2L) next
@@ -2246,7 +2268,7 @@ reference_drift <- function(root = lb_config()$refs_root,
       n_S4000 = length(t4), n_S16000 = length(t16),
       sd_S4000 = sd4, sd_S16000 = sd16, ratio = ratio,
       delta_ref_value = delta, se_delta = se, z = z,
-      verdict = .lb_drift_verdict(ratio, z),
+      verdict = .lb_drift_verdict(ratio, z, length(t16), length(t4)),
       n_out_S4000 = length(t4) - length(tr4),
       n_out_S16000 = length(t16) - length(tr16),
       sd_S4000_trim = sd4t, sd_S16000_trim = sd16t,

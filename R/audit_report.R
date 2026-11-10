@@ -487,14 +487,18 @@
 
 #' @noRd
 .lb_ar_convention_section <- function() {
+  ## The thresholds of the bridge trust rule come from the method
+  ## config, so the text and the rule cannot disagree.
+  cfg <- METHOD_REGISTRY$cvbridge$config
   c("## Reference convention", "",
     "The reference of each cell is registry DATA (`spec$reference`), never",
     "a cell name in the code. Every reference runs at S = 16000; the `ref`",
     "column tags the arm that was read, so a same-S fallback is visible.",
     "",
     "- `cvbridge_mm` is the default: `elpd_cvbridge` where the bridge trust",
-    "  gate passes, else `elpd_cvbridge_mmall`. The gate is",
-    "  `!is.finite(elpd_cvbridge) | mcse_cvbridge >= 0.3 | gap_cvbridge > 50`.",
+    "  rule accepts the fold, else `elpd_cvbridge_mmall`. The rule is",
+    sprintf("  `!is.finite(elpd_cvbridge) | mcse_cvbridge >= %g | gap_cvbridge > %g`.",
+            cfg$mcse_gate, cfg$gap_wide),
     "- `roaches` uses `psis_marg`: the conditional bridge has a known",
     "  `log_lik` offset on that cell.",
     "- `roaches_p` and `phase3` use the plain `cvbridge` arm, with no",
@@ -680,7 +684,7 @@ audit_report_md <- function(tbl, drift = NULL, title = NULL, noref = NULL) {
                               "against a reference that mixes them per fold, ",
                               "so their bias is partly tautological."),
                        paste0("On the two pupil cells the conditional CV bridge ",
-                              "bridge is cross-density disjoint, which is why ",
+                              "is cross-density disjoint, which is why ",
                               "the reference is an integrated arm."))))
   if (nrow(rest))
     out <- c(out, .lb_ar_section(

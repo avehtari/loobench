@@ -37,7 +37,7 @@ the default is \code{LB_ARM_PRIORITY}. A validation audit puts its own tag
 first, e.g. \code{c("pred", LB_ARM_PRIORITY)}.}
 }
 \value{
-A data.frame with 29 columns (see AUDIT.md §1.5 and
+A data.frame with 30 columns (see AUDIT.md §1.5 and
 GLOSSARY.md §4), with
 \code{attr(, "provenance")} recording the root, the time and the
 arguments. For the user methods it records

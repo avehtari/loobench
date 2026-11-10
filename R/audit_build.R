@@ -47,7 +47,7 @@
 ## inside 100 characters (the width of a typical editor frame).
 #' @noRd
 .lb_audit_cell_line <- function(cell, sub) {
-  if (!nrow(sub))
+  if (is.null(sub) || !nrow(sub))
     return(sprintf("%-20.20s   skipped, no row", cell))
   ab <- abs(suppressWarnings(as.numeric(sub$tot_bias)))
   ab <- ab[is.finite(ab)]

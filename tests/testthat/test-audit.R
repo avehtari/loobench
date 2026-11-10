@@ -123,6 +123,49 @@ test_that("an arm with only IJ sidecars is skipped without a message", {
   expect_false(any(grepl("unreadable", out)))
 })
 
+test_that("an arm is found when its rep numbers are not three digits", {
+  ## `load_sweep()` reads `<cell>_rep<N>.rds` with any number of digits,
+  ## so the arm test accepts the same names.
+  root <- new_tempdir()
+  spec <- resolve_model("sleep")
+  dir <- resume_dir_for(spec, 400L, root = root)
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  invisible(lapply(1000:1002, function(r) {
+    df <- audit_method_rep("sleep", 1L)
+    df$rep_id <- r
+    safe_saveRDS(df, per_rep_path(dir, spec, r))
+  }))
+  expect_true(.lb_au_arm_has_reps(dir, "sleep"))
+  expect_false(.lb_au_arm_has_reps(dir, "roaches_p"))
+  arms <- .lb_load_arms(root, spec, 400L)
+  expect_named(arms, "")
+  expect_identical(sort(unique(arms[[1L]]$rep_id)), 1000:1002)
+  ## A directory with a sidecar only, and a directory with no file.
+  side <- file.path(root, "side")
+  dir.create(side, recursive = TRUE, showWarnings = FALSE)
+  expect_false(.lb_au_arm_has_reps(side, "sleep"))
+  safe_saveRDS(audit_sidecar("sleep", 1L, 400L, 0.5),
+               ij_sidecar_path(side, spec, 1L))
+  expect_false(.lb_au_arm_has_reps(side, "sleep"))
+})
+
+test_that("reference_drift reads arms whose rep numbers are not three digits", {
+  root <- new_tempdir()
+  invisible(lapply(1:3, function(i) {
+    ref <- audit_ref_rep("sleep", i)
+    met <- audit_method_rep("sleep", i)
+    ref$rep_id <- 999L + i
+    met$rep_id <- 999L + i
+    audit_write_rep(root, "sleep", 1600L, ref)
+    audit_write_rep(root, "sleep", 400L, met)
+  }))
+  d <- reference_drift(root, cells = "sleep", S_low = 400L, S_high = 1600L)
+  expect_equal(nrow(d), 1L)
+  expect_identical(d$n_S4000, 3L)
+  expect_identical(d$n_S16000, 3L)
+  expect_equal(d$ratio, 2)
+})
+
 test_that("a degenerate MixIS rep is flagged and leaves the bias, not -1e82", {
   ## A degenerate mixture rep (a `mcycle_gp-accel_gp` shape): both
   ## k NA on every fold, elpd 0 on all folds but one, -1.9e84 on that
@@ -218,6 +261,41 @@ test_that("load_sweep refuses a duplicated rep", {
   safe_saveRDS(audit_method_rep("sleep", 2L), per_rep_path(dir, spec, 4L))
   expect_error(load_sweep(dir), "duplicated rep id")
   expect_error(load_sweep(dir), "2")
+})
+
+test_that("load_sweep names the read error of a per-rep file and of a sidecar", {
+  root <- audit_toy_root()
+  spec <- resolve_model("sleep")
+  dir <- resume_dir_for(spec, 400L, root = root)
+  ## A per-rep file that is not an RDS file: the error keeps the reason.
+  writeLines("not an rds file", per_rep_path(dir, spec, 9L))
+  expect_error(load_sweep(dir), "cannot be read")
+  file.remove(per_rep_path(dir, spec, 9L))
+  ## A sidecar that is not an RDS file: one log line with the file name
+  ## and the reason, and the frame still loads.
+  writeLines("not an rds file", ij_sidecar_path(dir, spec, 2L))
+  out <- utils::capture.output(df <- load_sweep(dir))
+  expect_true(nrow(df) > 0L)
+  expect_true(any(grepl(basename(ij_sidecar_path(dir, spec, 2L)), out,
+                        fixed = TRUE)))
+  expect_length(attr(df, "ij"), 1L)
+})
+
+test_that("reference_drift names the reason of an arm it cannot use", {
+  root <- new_tempdir()
+  spec <- resolve_model("sleep")
+  ## The arm carries per-rep files and no reference column, so
+  ## `reference_per_fold()` fails and the skip states the reason.
+  bridge <- unlist(lapply(c("cvbridge", "cvbridge_mmall"), method_columns))
+  invisible(lapply(1:3, function(r) {
+    m <- audit_method_rep("sleep", r)
+    audit_write_rep(root, "sleep", 400L, m[, setdiff(names(m), bridge)])
+  }))
+  out <- utils::capture.output(
+    d <- reference_drift(root, cells = "sleep", S_low = 400L, S_high = 1600L))
+  expect_null(d)
+  expect_true(any(grepl("S400", out, fixed = TRUE)))
+  expect_true(any(grepl("elpd_cvbridge", out, fixed = TRUE)))
 })
 
 test_that("load_sweep refuses an empty directory and a column mismatch", {
@@ -898,7 +976,7 @@ test_that("audit_table gives one tagged row per (cell, method)", {
   expect_true(mixis$mcse_high)
   expect_identical(mixis$mcse_source, "total")
 
-  ## The 29 columns of the audit table, in order (`AUDIT.md` §1.5). The
+  ## The 30 columns of the audit table, in order (`AUDIT.md` §1.5). The
   ## `arm` column states which arm produced the row.
   expect_identical(names(tab),
                    c("cell", "class", "fold_kind", "S", "method", "arm", "ref",
@@ -998,6 +1076,35 @@ test_that("reference_drift reports a missing S=16000 arm as such", {
   expect_true(is.na(d$ratio))
   expect_identical(d$verdict, "no S=16000 arm")
   expect_identical(d$n_S16000, 0L)
+})
+
+test_that("the drift verdict separates a missing arm from an arm of zero spread", {
+  expect_identical(.lb_drift_verdict(NA_real_, NA_real_), "no S=16000 arm")
+  expect_identical(.lb_drift_verdict(NA_real_, NA_real_, 0L), "no S=16000 arm")
+  expect_identical(.lb_drift_verdict(NA_real_, 1, 3L), "zero spread in an arm")
+  expect_identical(.lb_drift_verdict(NA_real_, 1, 3L, 1L), "no S=4000 arm")
+  ## Every other verdict keeps its rule.
+  expect_identical(.lb_drift_verdict(2, NA_real_, 3L), "sqrt(S) OK")
+  expect_identical(.lb_drift_verdict(1, 3, 3L), "FINITE-S BIAS")
+  expect_identical(.lb_drift_verdict(1, NA_real_, 3L), "sub-sqrt(S) scaling")
+  expect_identical(.lb_drift_verdict(1.9, 3, 3L), "shifted mean (check)")
+})
+
+test_that("reference_drift reports an arm of zero spread as such", {
+  root <- new_tempdir()
+  ## The same reference total in every rep of the S = 1600 arm, so its
+  ## cross-rep SD is 0 and the ratio is not finite.
+  invisible(lapply(1:3, function(r) {
+    ref <- audit_ref_rep("sleep", 2L)
+    ref$rep_id <- as.integer(r)
+    audit_write_rep(root, "sleep", 1600L, ref)
+    audit_write_rep(root, "sleep", 400L, audit_method_rep("sleep", r))
+  }))
+  d <- reference_drift(root, cells = "sleep", S_low = 400L, S_high = 1600L)
+  expect_identical(d$n_S16000, 3L)
+  expect_equal(d$sd_S16000, 0)
+  expect_true(is.na(d$ratio))
+  expect_identical(d$verdict, "zero spread in an arm")
 })
 
 test_that("reference_drift skips a cell with no reference", {

@@ -203,6 +203,76 @@ test_that("a compile error stops check_cell at step 3", {
   expect_false(any(r$checks$step >= 4L))
 })
 
+## A stub adapter for the fit steps: no Stan, no fit. `log_density()`
+## fails, so the step-4 call outside a check must still report.
+cc_stub_adapter <- function(n = 4L) {
+  list(stan_source = function(spec, role, data) "stub.stan",
+       load_data = function(spec) list(),
+       n_obs = function(spec, data) n,
+       fit_full = function(spec, rep_id, sampling, data)
+         list(meta = list(S = 20L), log_lik = matrix(-1, 5L, n)),
+       unconstrain = function(fit) matrix(0, 5L, 2L),
+       log_density = function(fit, upars) stop("log_prob fails on the draws"))
+}
+
+test_that("the guard of a prepare call adds a row only on an error", {
+  expect_null(.lb_cc_guard(5L, "mixture data", function() 1L, "fix it"))
+  row <- .lb_cc_guard(5L, "mixture data", function() stop("no mixture target"),
+                      "fix it")
+  expect_identical(row$status, "fail")
+  expect_identical(row$step, 5L)
+  expect_identical(row$check, "mixture data")
+  expect_match(row$message, "no mixture target", fixed = TRUE)
+  expect_identical(row$fix, "fix it")
+  ## A guarded call writes its results into the caller's variables.
+  outer <- NULL
+  expect_null(.lb_cc_guard(5L, "mixture data", function() {
+    outer <<- list(a = 1)
+    outer$mixis <<- 0L
+  }, "fix it"))
+  expect_identical(outer, list(a = 1, mixis = 0L))
+})
+
+test_that("a failing log density of step 4 is a fail row with a fix", {
+  spec <- resolve_model("sleep")
+  ## No mixture program and no other program: steps 5 and 6 do not run.
+  spec$adapter_opts$mixis_mode <- "none"
+  spec$programs <- NULL
+  testthat::local_mocked_bindings(
+    adapter_for = function(class) cc_stub_adapter(),
+    compile_model = function(stan_file, include_dir = NULL, cache = TRUE) "model",
+    n_folds = function(spec, data = NULL, ...) 4L,
+    sampling_for = function(spec, S, ...) list())
+  rows <- .lb_cc_fit(spec, list(chains = 1L, iter_warmup = 5L,
+                                iter_sampling = 5L))
+  bad <- rows[rows$status == "fail", , drop = FALSE]
+  expect_identical(nrow(bad), 1L)
+  expect_match(bad$message, "log_prob fails on the draws", fixed = TRUE)
+  expect_true(nzchar(bad$fix))
+  expect_identical(bad$step, 4L)
+})
+
+test_that("a method table that fails is a fail row, and a headline error names itself", {
+  ## The reason of every built-in id carries the error of the headline
+  ## set, so the table never reports it as a cell restriction.
+  testthat::local_mocked_bindings(
+    resolve_methods = function(...) stop("the headline set fails"))
+  tbl <- .lb_cc_methods(resolve_model("sleep"))
+  expect_true(any(grepl("the headline set fails", tbl$reason, fixed = TRUE)))
+  expect_false(any(tbl$reason == "excluded by methods_supported"))
+
+  ## An error of the whole table is a fail row of the report.
+  testthat::local_mocked_bindings(
+    .lb_method_set = function() stop("the method set fails"))
+  r <- check_cell("sleep")
+  expect_false(r$ok)
+  expect_null(r$methods)
+  row <- cc_row(r, "method table")
+  expect_identical(row$status, "fail")
+  expect_match(row$message, "the method set fails", fixed = TRUE)
+  expect_true(nzchar(row$fix))
+})
+
 test_that("check_cell takes several cells and gives data frames", {
   proj <- local_user_project()
   my <- read_cells(file.path(proj, "cells.R"))

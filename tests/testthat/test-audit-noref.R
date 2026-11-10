@@ -91,6 +91,31 @@ test_that("a cell whose declared reference has no value is reported without one,
                         res$markdown, fixed = TRUE)))
 })
 
+test_that("build_audit reports a cell with no row next to a cell without a reference", {
+  root <- new_tempdir()
+  ## `cars_lm` has reps and no reference; `sleep` declares a reference
+  ## and has no sweep, so the table of the cells with a reference is
+  ## NULL and the line of `sleep` gets no rows.
+  e <- noref_cars(root)
+  out <- capture.output(res <- build_audit(list("sleep", e), root = root,
+                                           S = 400L, ref_S = 1600L,
+                                           dry_run = TRUE))
+  expect_identical(res$status, 2L)
+  expect_identical(res$skipped, "sleep")
+  expect_null(res$table)
+  expect_identical(unique(res$noref$cell), "cars_lm")
+  expect_true(any(grepl("sleep .*skipped, no row", out)))
+})
+
+test_that("a cell line without rows reads as skipped", {
+  expect_match(.lb_audit_cell_line("sleep", NULL), "skipped, no row")
+  expect_match(.lb_audit_noref_line("sleep", NULL), "skipped, no row")
+  empty <- data.frame(cell = character(0), tot_bias = numeric(0),
+                      diag_OK = character(0), ref = character(0),
+                      stringsAsFactors = FALSE)
+  expect_match(.lb_audit_cell_line("sleep", empty), "skipped, no row")
+})
+
 test_that("a cell with a reference gives the same table with or without a no-reference cell", {
   root <- audit_toy_root()
   e <- noref_cars(root)
