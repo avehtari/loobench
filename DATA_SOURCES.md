@@ -156,7 +156,8 @@ A field that does not apply is omitted.
 - Size: 1725 students in 73 schools.
 - Original: Creswell, M. (1991).  A multilevel bivariate model.  In
   Prosser, R., Rasbash, J. and Goldstein, H. (eds), *Data Analysis with
-  ML3*, 76–108.  Institute of Education, London.
+  ML3*, 76–108.  Institute of Education, London.  The R packages hmi
+  and HRW cite this chapter as the source of the data.
 - Via: Rasbash, J. et al. (2000), *A User's Guide to MLwiN*; mlmRev;
   Lee, Sim, Ji and Rabe-Hesketh (2018).
 
