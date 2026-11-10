@@ -175,6 +175,43 @@ test_that("the markers used in the body are exactly the ones defined", {
   expect_true(any(grepl("mlbridge_marg[3]", md, fixed = TRUE)))
 })
 
+test_that("the report marks a row whose predicted bias is a partial sum", {
+  root <- audit_toy_root()
+  tab <- ar_toy_table(root)
+  tab$mcse_source <- "ij"
+  tab$tot_bias_pred[[1L]] <- -0.5
+  tab$n_bias_pred_dropped_folds <- c(3L, NA_integer_, NA_integer_, NA_integer_)
+  md <- audit_report_md(tab)
+  expect_true(any(grepl(sprintf("%s[6]", tab$method[[1L]]), md, fixed = TRUE)))
+  ## The footnote is wrapped over several lines, so it is read as one
+  ## sentence. The row has 3 reps and 4 folds.
+  flat <- paste(trimws(md), collapse = " ")
+  expect_true(grepl("sum over the folds with a finite predictor", flat,
+                    fixed = TRUE))
+  expect_true(grepl("3 fold record(s) of the marked row(s)", flat, fixed = TRUE))
+  ## No record left out: no marker and no footnote.
+  tab$n_bias_pred_dropped_folds <- c(0L, NA_integer_, NA_integer_, NA_integer_)
+  expect_false(any(grepl("[6]", audit_report_md(tab), fixed = TRUE)))
+})
+
+test_that("the report marks a brute row that has no predicted bias", {
+  root <- audit_toy_root()
+  tab <- ar_toy_table(root)
+  tab$mcse_source <- "ij"
+  tab$method[[1L]] <- "brute"
+  tab$tot_bias_pred[[1L]] <- NA_real_
+  tab$n_bias_pred_dropped_folds <- NA_integer_
+  md <- audit_report_md(tab)
+  expect_true(any(grepl("brute[2][7]", md, fixed = TRUE)))
+  flat <- paste(trimws(md), collapse = " ")
+  expect_true(grepl("y_max = Inf", flat, fixed = TRUE))
+  ## With a predicted bias the row keeps marker [2] only.
+  tab$tot_bias_pred[[1L]] <- -0.5
+  md2 <- audit_report_md(tab)
+  expect_true(any(grepl("brute[2]", md2, fixed = TRUE)))
+  expect_false(any(grepl("[7]", md2, fixed = TRUE)))
+})
+
 test_that("a report with no accepted change has no footnote section", {
   root <- audit_toy_root()
   tab <- ar_toy_table(root)

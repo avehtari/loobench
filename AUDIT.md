@@ -1,6 +1,6 @@
 # loobench audit
 
-Last updated: 2026-11-08
+Last updated: 2026-11-10
 
 This document defines how `loobench` scores a cross-validation
 estimator against the reference of a cell.  It covers the inputs and
@@ -174,13 +174,15 @@ One method can be present in more than one arm.  The audit tries the
 arms in this order and keeps the first arm that gives at least two
 usable reps:
 
-1. the tags in `LB_ARM_PRIORITY`: `mm`, `pmm`, `balp`, `intmm`,
-   `slow`, `fast`, `bal`, `bfmm`, `cwam`, `isc`, `intloo`, `ref`, `""`
-   (untagged).  `mm` holds `psis` and `psis_mm` on one set of fits on
-   the 15 non-integrated LOO cells.  On those cells it replaces the
-   PSIS and MM columns of the `fast` and `pmm` arms.  `balp` holds
-   `mixis_bal` with its bias predictor.  `intmm` holds `psis_int_an`
-   and `psis_mm_int_an` on one set of fits.  Both come before `fast`.
+1. the tags in `LB_ARM_PRIORITY`: `mm`, `pmm`, `balp`, `mixp`,
+   `intmm`, `slow`, `fast`, `bal`, `bfmm`, `cwam`, `isc`, `intloo`,
+   `ref`, `""` (untagged).  `mm` holds `psis` and `psis_mm` on one set
+   of fits on the 15 non-integrated LOO cells.  On those cells it
+   replaces the PSIS and MM columns of the `fast` and `pmm` arms.
+   `balp` holds `mixis_bal` with its bias predictor.  `mixp` holds
+   `mixis` and `mixis_bal` with their bias predictors.  `intmm` holds
+   `psis_int_an` and `psis_mm_int_an` on one set of fits.  All three
+   come before `fast`.
    The tags are directory names and do not change with the method ids;
 2. any other tag, in alphabetical order;
 3. the tag `ij` (`LB_ARM_LAST`), always last.
@@ -237,6 +239,7 @@ The columns of `audit_table.rds`:
 | `n_dangerous_brute_folds` | per-cell count of §3.4 |
 | `verdict` | §4.1 |
 | `diag_OK` | §4.2 |
+| `n_bias_pred_dropped_folds` | (rep, fold) records that the predicted-bias sums left out (§2.6) |
 
 - `sd_vs_psis` compares rows of the same cell and S.  It is `NA` when
   the cell has no `psis` row, or when that row has `tot_sd <= 0`.
@@ -588,6 +591,25 @@ upper bound.
 - At `k > 1` the predictor depends on S, because the truncation point
   depends on S.  Do not use `bias_pred` from one S to predict the bias
   at another S.
+- The `brute` and `brute_int_<m>` rows read the `_hybrid` predictor
+  column only.  The `brute_mm` and `brute_mmraw` rows read the post-MM
+  column first and the `_hybrid` column second (the table above).  An
+  arm whose per-rep files hold no finite value in the columns that the
+  method reads gives `tot_bias_pred = NA` for the row.  The
+  physical column `bias_jensen_truncgpd_brute` (`y_max = Inf`) is a
+  different predictor, and the audit does not read it in its place.
+  The report marks such a row (§6).
+
+`bias_pred_r` is a sum over a subset of the folds when some fold of
+rep `r` has no finite predictor.  `n_bias_pred_dropped_folds` counts
+the (rep, fold) records that these sums left out, over the reps that
+enter `tot_bias_pred`.
+
+| value | meaning |
+|---|---|
+| `0` | every fold of every such rep has a finite predictor |
+| `> 0` | `tot_bias_pred` is a mean of partial sums; the report marks the row (§6) |
+| `NA` | the row has no `tot_bias_pred`: no predictor column, or no rep with a finite fold |
 
 `rmse_pred = sqrt(tot_bias_pred^2 + tot_mcse^2)` is the error that a
 user predicts for one rep from the outputs of that rep.  Compare it
@@ -632,7 +654,8 @@ the same `%flag` rules (§3) as the audit table.  Columns:
 - `tot_mcse`, `mcse_source`, `mcse_vs_sd`, `mcse_high`,
   `tot_bias_pred` and `rmse_pred` (the method's own predictions),
   `pct_flagged`, `flag_rule`, `hostile_override`, `sd_vs_psis`,
-  `n_dangerous_brute_folds`: as in the audit table.
+  `n_dangerous_brute_folds`, `n_bias_pred_dropped_folds`: as in the
+  audit table.
 - `base`: the method of the cell that is expected to be most accurate,
   the first match in this order: `cvbridge_mm`, `cvbridge_marg`,
   `mlbridge_marg`, `cvbridge_mmall`, `cvbridge`, `brute_mm`,
@@ -1115,6 +1138,8 @@ registry order.  A cell block has:
 | `[3]` | `mlbridge_marg` | the two-term rule of `mlbridge_marg` (§3.2) |
 | `[4]` | rows with `mcse_source = rss` | `mcse` is the per-fold RSS (§2.4) |
 | `[5]` | rows with `n_mcse_dropped_reps` > 0 | the RSS left out folds with a non-finite MCSE (§2.4) |
+| `[6]` | rows with `n_bias_pred_dropped_folds` > 0 | `bias_pred` is a sum over the folds with a finite predictor, with the count of the records left out (§2.6) |
+| `[7]` | `brute`, `brute_mm`, `brute_mmraw`, `brute_int_<m>` rows with `bias_pred` = `-` | the row has no predicted bias; the `y_max = Inf` column is not read in its place (§2.6) |
 
 A reading order for one cell:
 

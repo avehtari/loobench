@@ -470,6 +470,25 @@ test_that("an NA fold MCSE is counted, and an MCSE patch file fills it", {
   expect_error(load_sweep(dir), "not mcse_ columns")
 })
 
+test_that("the predicted-bias sum counts the folds it leaves out", {
+  df <- data.frame(rep_id = rep(1:3, each = 4L), fold = rep(1:4, 3L),
+                   elpd_psis = -1, mcse_psis = 0.1, k_psis = 0.2,
+                   bias_jensen_truncgpd_psis = c(0.01, 0.02, NA, NA,
+                                                 0.01, 0.02, 0.03, 0.04,
+                                                 NA, NA, NA, NA),
+                   stringsAsFactors = FALSE)
+  agg <- aggregate_per_rep(df, "psis")
+  ## Rep 1: the sum is over two of four folds. Rep 2: every fold is in
+  ## the sum. Rep 3: no fold has a finite predictor, so the rep has no
+  ## predicted bias and no count.
+  expect_equal(agg$bias_pred, c(0.03, 0.1, NA_real_))
+  expect_identical(agg$n_bias_pred_dropped, c(2L, 0L, NA_integer_))
+  ## A frame without the predictor column has no count either.
+  no_pred <- df[, setdiff(names(df), "bias_jensen_truncgpd_psis")]
+  expect_identical(aggregate_per_rep(no_pred, "psis")$n_bias_pred_dropped,
+                   rep(NA_integer_, 3L))
+})
+
 test_that("aggregate_per_rep reads the bridge cell total from the sidecar", {
   root <- audit_toy_root()
   raw <- load_sweep(resume_dir_for(resolve_model("sleep"), 400L, root = root))
@@ -976,7 +995,7 @@ test_that("audit_table gives one tagged row per (cell, method)", {
   expect_true(mixis$mcse_high)
   expect_identical(mixis$mcse_source, "total")
 
-  ## The 30 columns of the audit table, in order (`AUDIT.md` §1.5). The
+  ## The 31 columns of the audit table, in order (`AUDIT.md` §1.5). The
   ## `arm` column states which arm produced the row.
   expect_identical(names(tab),
                    c("cell", "class", "fold_kind", "S", "method", "arm", "ref",
@@ -986,10 +1005,47 @@ test_that("audit_table gives one tagged row per (cell, method)", {
                      "n_mcse_dropped_reps", "mcse_vs_sd",
                      "mcse_high", "rmse_pred", "pct_flagged", "flag_rule",
                      "hostile_override", "sd_vs_psis",
-                     "n_dangerous_brute_folds", "verdict", "diag_OK"))
+                     "n_dangerous_brute_folds", "verdict", "diag_OK",
+                     "n_bias_pred_dropped_folds"))
   prov <- attr(tab, "provenance")
   expect_identical(prov$root, root)
   expect_identical(prov$ref_S, 1600L)
+})
+
+test_that("audit_table counts the records left out of the predicted bias", {
+  root <- audit_toy_root()
+  spec <- resolve_model("sleep")
+  dir <- resume_dir_for(spec, 400L, root = root)
+  ## `psis` gets a per-fold predictor on two folds of rep 1, on every
+  ## fold of rep 2 and on no fold of rep 3. `mixis` gets one on every
+  ## fold of every rep.
+  pred <- list(c(0.01, 0.02, NA, NA), c(0.01, 0.02, 0.03, 0.04),
+               rep(NA_real_, 4L))
+  for (r in 1:3) {
+    f <- per_rep_path(dir, spec, r)
+    d <- readRDS(f)
+    d$bias_jensen_truncgpd_psis <- pred[[r]]
+    d$bias_jensen_mixis <- 0.5
+    safe_saveRDS(d, f)
+  }
+  tab <- audit_table(root = root, cells = "sleep",
+                     methods = c("psis", "mixis", "cvbridge"), S = 400L,
+                     ref_S = 1600L)
+  p <- tab[tab$method == "psis", ]
+  m <- tab[tab$method == "mixis", ]
+  b <- tab[tab$method == "cvbridge", ]
+  ## The predicted bias stays the mean over the reps with a finite sum.
+  expect_equal(p$tot_bias_pred, mean(c(0.03, 0.1)))
+  expect_identical(p$n_bias_pred_dropped_folds, 2L)
+  ## Every fold of every rep is finite: the count is 0.
+  expect_equal(m$tot_bias_pred, 2)
+  expect_identical(m$n_bias_pred_dropped_folds, 0L)
+  ## A method with no predictor column has no predicted bias and no
+  ## count.
+  expect_true(is.na(b$tot_bias_pred))
+  expect_identical(b$n_bias_pred_dropped_folds, NA_integer_)
+  ## The column is last, so the position of every other column stays.
+  expect_identical(names(tab)[[ncol(tab)]], "n_bias_pred_dropped_folds")
 })
 
 test_that("audit_table never scores a method against itself", {

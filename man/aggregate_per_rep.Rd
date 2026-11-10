@@ -22,7 +22,9 @@ from \code{df}.}
 A data.frame with \code{rep_id}, \code{total}, \code{mcse_total},
 \code{mcse_source}, \code{n_mcse_dropped} (folds with a finite elpd and a
 non-finite MCSE, left out of an \code{"rss"} total), \code{n_folds},
-\code{pct_flagged} (within that rep) and \code{bias_pred}, plus the
+\code{pct_flagged} (within that rep), \code{bias_pred} and
+\code{n_bias_pred_dropped} (folds without a finite bias predictor, left
+out of \code{bias_pred}; \code{NA} when the rep has no \code{bias_pred}), plus the
 attributes \code{method}, \code{elpd_col} and \code{n_folds_expected}.
 }
 \description{

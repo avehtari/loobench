@@ -15,8 +15,10 @@ already holding the reference cell total.}
 \value{
 A one-row data.frame with \code{n_reps}, \code{n_folds}, \code{bias}, \code{sd},
 \code{se}, \code{rmse}, \code{mcse}, \code{mcse_sd_ratio}, \code{mcse_high}, \code{mcse_source},
-\code{pct_flagged}, \code{bias_pred}, \code{rmse_pred} and \code{ref_sd}; \code{NULL} when
-fewer than two reps are usable.
+\code{pct_flagged}, \code{bias_pred}, \code{rmse_pred}, \code{ref_sd} and
+\code{n_bias_pred_dropped_folds} (the (rep, fold) records that the
+per-rep sums of \code{bias_pred} left out); \code{NULL} when fewer than two
+reps are usable.
 }
 \description{
 \deqn{err_r = total_r - \sum_f elpd\_ref\_bar[f]}

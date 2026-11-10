@@ -37,7 +37,7 @@ the default is \code{LB_ARM_PRIORITY}. A validation audit puts its own tag
 first, e.g. \code{c("pred", LB_ARM_PRIORITY)}.}
 }
 \value{
-A data.frame with 30 columns (see AUDIT.md §1.5 and
+A data.frame with 31 columns (see AUDIT.md §1.5 and
 GLOSSARY.md §4), with
 \code{attr(, "provenance")} recording the root, the time and the
 arguments. For the user methods it records
@@ -75,6 +75,14 @@ row was scored against (AUDIT.md). The reference is normally
 and the tag records it, so a same-S fallback cannot pass for a
 converged reference. \code{ref_S} carries the same number as an integer,
 so no downstream code parses the string.
+}
+
+\section{The \code{n_bias_pred_dropped_folds} column}{
+\code{tot_bias_pred} is the mean over reps of a per-rep SUM over the folds
+with a finite bias predictor. The last column counts the (rep, fold)
+records that those sums left out, over the reps that enter
+\code{tot_bias_pred}. It is 0 when every fold of every such rep is finite,
+and \code{NA} when the row has no predicted bias (AUDIT.md §2.6).
 }
 
 \examples{

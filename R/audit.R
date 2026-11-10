@@ -1060,7 +1060,9 @@ compose_hybrids <- function(df, spec = NULL) {
 #' @return A data.frame with `rep_id`, `total`, `mcse_total`,
 #'   `mcse_source`, `n_mcse_dropped` (folds with a finite elpd and a
 #'   non-finite MCSE, left out of an `"rss"` total), `n_folds`,
-#'   `pct_flagged` (within that rep) and `bias_pred`, plus the
+#'   `pct_flagged` (within that rep), `bias_pred` and
+#'   `n_bias_pred_dropped` (folds without a finite bias predictor, left
+#'   out of `bias_pred`; `NA` when the rep has no `bias_pred`), plus the
 #'   attributes `method`, `elpd_col` and `n_folds_expected`.
 #' @export
 #' @examples
@@ -1121,8 +1123,13 @@ aggregate_per_rep <- function(df, method, n_folds_expected = NULL,
     mc <- .lb_rep_mcse(d, method, ij[[as.character(r)]])
     if (isTRUE(mc$mixed)) mixed_reps <<- c(mixed_reps, as.integer(r))
     ## The predicted bias of the rep: the sum over its finite folds.
+    ## `n_bias_pred_dropped` counts the folds that the sum leaves out,
+    ## so a partial sum is visible. A rep with no finite fold has no
+    ## predicted bias, so it has no count either.
     v <- .lb_method_bias_pred(d, method)
-    bp <- if (!is.null(v) && any(is.finite(v))) sum(v[is.finite(v)]) else NA_real_
+    fin <- if (is.null(v)) logical(0) else is.finite(v)
+    bp <- if (any(fin)) sum(v[fin]) else NA_real_
+    n_bp_dropped <- if (any(fin)) sum(!fin) else NA_integer_
     data.frame(rep_id = as.integer(r),
                total = if (all(ok)) sum(e) else NA_real_,
                mcse_total = mc$value,
@@ -1131,6 +1138,7 @@ aggregate_per_rep <- function(df, method, n_folds_expected = NULL,
                n_folds = sum(ok),
                pct_flagged = .lb_flag_rate(d, method, hostile = FALSE)$pct,
                bias_pred = bp,
+               n_bias_pred_dropped = as.integer(n_bp_dropped),
                stringsAsFactors = FALSE)
   })
   out <- do.call(rbind, rows)
@@ -1250,8 +1258,10 @@ reference_per_fold <- function(df_ref, spec) {
 #'   already holding the reference cell total.
 #' @return A one-row data.frame with `n_reps`, `n_folds`, `bias`, `sd`,
 #'   `se`, `rmse`, `mcse`, `mcse_sd_ratio`, `mcse_high`, `mcse_source`,
-#'   `pct_flagged`, `bias_pred`, `rmse_pred` and `ref_sd`; `NULL` when
-#'   fewer than two reps are usable.
+#'   `pct_flagged`, `bias_pred`, `rmse_pred`, `ref_sd` and
+#'   `n_bias_pred_dropped_folds` (the (rep, fold) records that the
+#'   per-rep sums of `bias_pred` left out); `NULL` when fewer than two
+#'   reps are usable.
 #' @export
 #' @examples
 #' agg <- data.frame(rep_id = 1:3, total = c(-10, -11, -12),
@@ -1278,8 +1288,16 @@ score_vs_reference <- function(agg, ref) {
   src <- unique(agg$mcse_source[keep])
   src <- src[!is.na(src)]
   bp <- suppressWarnings(as.numeric(agg$bias_pred))[keep]
-  bp <- bp[is.finite(bp)]
-  bias_pred <- if (length(bp)) mean(bp) else NA_real_
+  bp_ok <- is.finite(bp)
+  bias_pred <- if (any(bp_ok)) mean(bp[bp_ok]) else NA_real_
+  ## The folds that the per-rep sums left out, over the reps that enter
+  ## `bias_pred`. NA when no rep has a predicted bias, and NA when the
+  ## per-rep frame carries no count.
+  has_nd <- "n_bias_pred_dropped" %in% names(agg)
+  nd <- if (has_nd) suppressWarnings(as.integer(agg$n_bias_pred_dropped))[keep]
+        else rep(NA_integer_, length(bp))
+  n_bp_dropped <- if (has_nd && any(bp_ok) && !anyNA(nd[bp_ok]))
+                    as.integer(sum(nd[bp_ok])) else NA_integer_
   pf <- suppressWarnings(as.numeric(agg$pct_flagged))[keep]
   pf <- pf[is.finite(pf)]
 
@@ -1307,6 +1325,7 @@ score_vs_reference <- function(agg, ref) {
     rmse_pred = if (is.finite(bias_pred) && is.finite(mcse))
       sqrt(bias_pred^2 + mcse^2) else NA_real_,
     ref_sd = if (length(ref_sd)) ref_sd else NA_real_,
+    n_bias_pred_dropped_folds = n_bp_dropped,
     stringsAsFactors = FALSE)
 }
 
@@ -1959,7 +1978,11 @@ LB_ARM_LAST <- "ij"
           data.frame(rmse_pred = sc$rmse_pred, stringsAsFactors = FALSE),
           .lb_au_row_flags(fr, dang),
           data.frame(verdict = sc$verdict, diag_OK = sc$diag_OK,
-                     stringsAsFactors = FALSE))
+                     stringsAsFactors = FALSE),
+          ## Last column: the position of every other column stays.
+          data.frame(
+            n_bias_pred_dropped_folds = sc$n_bias_pred_dropped_folds,
+            stringsAsFactors = FALSE))
   })
   rows <- Filter(Negate(is.null), rows)
   if (!length(rows)) return(NULL)
@@ -2003,6 +2026,14 @@ LB_ARM_LAST <- "ij"
 #' converged reference. `ref_S` carries the same number as an integer,
 #' so no downstream code parses the string.
 #'
+#' # The `n_bias_pred_dropped_folds` column
+#'
+#' `tot_bias_pred` is the mean over reps of a per-rep SUM over the folds
+#' with a finite bias predictor. The last column counts the (rep, fold)
+#' records that those sums left out, over the reps that enter
+#' `tot_bias_pred`. It is 0 when every fold of every such rep is finite,
+#' and `NA` when the row has no predicted bias (AUDIT.md §2.6).
+#'
 #' @param root Results root holding `<cell>/S<S>` directories.
 #' @param cells Cell ids to score.
 #' @param methods `NULL` (score every method the sweep carries), method
@@ -2019,7 +2050,7 @@ LB_ARM_LAST <- "ij"
 #' @param arm_priority Tag preference when several arms carry a method;
 #'   the default is `LB_ARM_PRIORITY`. A validation audit puts its own tag
 #'   first, e.g. `c("pred", LB_ARM_PRIORITY)`.
-#' @return A data.frame with 30 columns (see AUDIT.md §1.5 and
+#' @return A data.frame with 31 columns (see AUDIT.md §1.5 and
 #'   GLOSSARY.md §4), with
 #'   `attr(, "provenance")` recording the root, the time and the
 #'   arguments. For the user methods it records
@@ -2149,6 +2180,8 @@ audit_table <- function(root = lb_config()$refs_root,
             ## for a cell without a reference.
             declared_ref = if (is.null(spec$reference)) NA_character_
                            else paste(spec$reference$method, collapse = ","),
+            ## Last column, as in `audit_table()`.
+            n_bias_pred_dropped_folds = sc$n_bias_pred_dropped_folds,
             stringsAsFactors = FALSE))
   })
   rows <- Filter(Negate(is.null), rows)
@@ -2194,7 +2227,8 @@ audit_table <- function(root = lb_config()$refs_root,
 #'   of the per-rep cell total;
 #' * the MCSE columns, `tot_bias_pred` and `rmse_pred` (the method's own
 #'   predictions), `pct_flagged`, `flag_rule`, `hostile_override`,
-#'   `sd_vs_psis` and `n_dangerous_brute_folds`, as in [audit_table()];
+#'   `sd_vs_psis`, `n_dangerous_brute_folds` and
+#'   `n_bias_pred_dropped_folds`, as in [audit_table()];
 #' * `base`, `diff`, `diff_se`: the difference of `elpd` to the base
 #'   method and its SE (paired over the reps when both methods come from
 #'   the same arm). The base is the first method of the cell in an order

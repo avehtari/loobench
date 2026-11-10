@@ -377,7 +377,8 @@ The frame order is `cell, class, fold_kind, S, method, arm, ref,
 ref_S, ref_sd, ref_n_reps, n_reps, n_folds, tot_bias, tot_bias_pred,
 tot_sd, tot_se, tot_rmse, tot_mcse, mcse_source, mcse_vs_sd,
 mcse_high, rmse_pred, pct_flagged, flag_rule, hostile_override,
-sd_vs_psis, n_dangerous_brute_folds, verdict, diag_OK`.
+sd_vs_psis, n_dangerous_brute_folds, verdict, diag_OK,
+n_bias_pred_dropped_folds`.
 
 | column | meaning |
 |---|---|
@@ -393,6 +394,7 @@ sd_vs_psis, n_dangerous_brute_folds, verdict, diag_OK`.
 | `mcse_vs_sd` | `tot_mcse / tot_sd`. Near 1 means a calibrated MCSE. |
 | `method` | Method id (estimator, composite or derived audit row). |
 | `n_dangerous_brute_folds` | Number of fold records that the `brute` `%flag` fires on: `k_truncgpd_brute > 0.7` and `abs(bias_jensen_truncgpd_brute_hybrid) > 1`; a per-rep file without these columns uses `k_brute` and `bias_jensen_truncgpd_brute` (AUDIT.md). Cell-level (largest over the arms); NA without a usable column pair. |
+| `n_bias_pred_dropped_folds` | Number of (rep, fold) records that the per-rep sums of the bias predictor left out, over the reps that enter `tot_bias_pred`. 0 when every fold of every such rep is finite; NA when the row has no `tot_bias_pred` (AUDIT.md §2.6). |
 | `n_folds` | Mean number of finite folds per usable rep, rounded. |
 | `n_reps` | Number of reps with a finite error. At least 2, else no row. |
 | `pct_flagged` | %flag of the method over all fold records of the scoring arm (§4.1). |

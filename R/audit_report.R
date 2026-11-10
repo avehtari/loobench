@@ -106,7 +106,42 @@
     },
     text = paste0("In some reps a fold with a finite elpd has a non-finite ",
                   "MCSE (`n_mcse_dropped_reps` > 0). The RSS leaves that ",
-                  "fold out, so `mcse` understates the cell-total MCSE.")))
+                  "fold out, so `mcse` understates the cell-total MCSE.")),
+  list(
+    test = function(tab) {
+      v <- suppressWarnings(as.integer(
+        .lb_ar_col(tab, "n_bias_pred_dropped_folds", NA_integer_)))
+      !is.na(v) & v > 0
+    },
+    ## The count is per row, so the text is built from the marked rows.
+    text = function(tab) {
+      v <- suppressWarnings(as.integer(
+        .lb_ar_col(tab, "n_bias_pred_dropped_folds", NA_integer_)))
+      hit <- !is.na(v) & v > 0
+      sprintf(paste0("`bias_pred` of a marked row is a sum over the folds ",
+                     "with a finite predictor. %d fold record(s) of the ",
+                     "marked row(s) have no finite predictor, so they ",
+                     "are not in the sum. The column ",
+                     "`n_bias_pred_dropped_folds` of the audit table gives ",
+                     "the count of each row."),
+              sum(v[hit]))
+    }),
+  list(
+    test = function(tab) {
+      m <- as.character(.lb_ar_col(tab, "method", NA_character_))
+      bp <- suppressWarnings(as.numeric(.lb_ar_col(tab, "tot_bias_pred")))
+      !is.na(m) & !is.finite(bp) &
+        (m %in% c("brute", "brute_mm", "brute_mmraw") |
+           grepl("^brute_int_", m))
+    },
+    text = paste0("This row has no predicted bias. The `brute` family reads ",
+                  "the truncated-GPD predictor of the `_hybrid` columns ",
+                  "(`brute_mm` and `brute_mmraw` read the post-MM column ",
+                  "first), and `bias_pred` is `-` when the arm holds no ",
+                  "finite value in the columns that the method reads. The ",
+                  "physical column `bias_jensen_truncgpd_brute` ",
+                  "(`y_max = Inf`) is a different predictor, and the audit ",
+                  "does not read it in its place.")))
 
 ## The marker string of each row, plus the marker ids the body uses.
 #' @noRd
@@ -570,15 +605,25 @@
     "")
 }
 
+## The text of one footnote. A `text` field that is a function of the
+## table builds the text from the marked rows, so a count can be in it.
 #' @noRd
-.lb_ar_footnote_section <- function(used) {
+.lb_ar_footnote_text <- function(i, tab) {
+  tx <- .LB_AR_FOOTNOTES[[i]]$text
+  if (is.function(tx))
+    tx <- tryCatch(tx(tab), error = function(e) NA_character_)
+  as.character(tx)[[1L]]
+}
+
+#' @noRd
+.lb_ar_footnote_section <- function(used, tab) {
   if (!length(used)) return(character(0))
   c("---", "", "## Footnotes", "",
     "Each marker in a method cell points to a remark on the scoring",
     "rule of that row. Only the markers that this report uses are",
     "listed.", "",
     vapply(used, function(i)
-      sprintf("- [%d] %s", i, .LB_AR_FOOTNOTES[[i]]$text), character(1)),
+      sprintf("- [%d] %s", i, .lb_ar_footnote_text(i, tab)), character(1)),
     "")
 }
 
@@ -612,8 +657,10 @@
 #'
 #' A marker such as `[1]` after a method id points to a remark on the
 #' scoring rule: the `mixis_bal` flag rule, the `brute` flag
-#' columns, the two-term `mlbridge_marg` predicate, and a row whose `mcse`
-#' is the per-fold RSS. The definitions are printed once, at the end.
+#' columns, the two-term `mlbridge_marg` predicate, a row whose `mcse`
+#' is the per-fold RSS, a row whose MCSE left out a fold, a row whose
+#' `bias_pred` is a sum over part of the folds, and a `brute` row with
+#' no `bias_pred`. The definitions are printed once, at the end.
 #'
 #' @param tbl An audit table from [audit_table()]. Needs `cell` and
 #'   `method`; every other column is padded when absent.
@@ -692,5 +739,5 @@ audit_report_md <- function(tbl, drift = NULL, title = NULL, noref = NULL) {
       intro = "Rows whose `fold_kind` is neither `loo` nor `logo`."))
   if (has_noref) out <- c(out, .lb_ar_noref_section(noref))
   if (!is.null(drift)) out <- c(out, .lb_ar_drift_section(drift))
-  .lb_ar_fit_width(c(out, .lb_ar_footnote_section(mk$used)))
+  .lb_ar_fit_width(c(out, .lb_ar_footnote_section(mk$used, tbl)))
 }

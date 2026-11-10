@@ -48,7 +48,8 @@ measured without one, per \verb{(cell, method)} at one method \code{S}:
 of the per-rep cell total;
 \item the MCSE columns, \code{tot_bias_pred} and \code{rmse_pred} (the method's own
 predictions), \code{pct_flagged}, \code{flag_rule}, \code{hostile_override},
-\code{sd_vs_psis} and \code{n_dangerous_brute_folds}, as in \code{\link[=audit_table]{audit_table()}};
+\code{sd_vs_psis}, \code{n_dangerous_brute_folds} and
+\code{n_bias_pred_dropped_folds}, as in \code{\link[=audit_table]{audit_table()}};
 \item \code{base}, \code{diff}, \code{diff_se}: the difference of \code{elpd} to the base
 method and its SE (paired over the reps when both methods come from
 the same arm). The base is the first method of the cell in an order

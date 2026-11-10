@@ -50,8 +50,10 @@ cannot widen a line.
 \section{Footnote markers}{
 A marker such as \verb{[1]} after a method id points to a remark on the
 scoring rule: the \code{mixis_bal} flag rule, the \code{brute} flag
-columns, the two-term \code{mlbridge_marg} predicate, and a row whose \code{mcse}
-is the per-fold RSS. The definitions are printed once, at the end.
+columns, the two-term \code{mlbridge_marg} predicate, a row whose \code{mcse}
+is the per-fold RSS, a row whose MCSE left out a fold, a row whose
+\code{bias_pred} is a sum over part of the folds, and a \code{brute} row with
+no \code{bias_pred}. The definitions are printed once, at the end.
 }
 
 \examples{

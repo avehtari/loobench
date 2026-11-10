@@ -21,6 +21,10 @@ test_that("a cell without a reference gets elpd, its SE and the paired differenc
   expect_false(any(c("tot_bias", "tot_rmse", "verdict", "diag_OK",
                      "ref", "ref_sd") %in% names(tab)))
   expect_true(all(c("tot_bias_pred", "rmse_pred") %in% names(tab)))
+  ## The count of the records left out of the predicted bias is the last
+  ## column here too; no method of this cell has a predictor column.
+  expect_identical(names(tab)[[ncol(tab)]], "n_bias_pred_dropped_folds")
+  expect_true(all(is.na(tab$n_bias_pred_dropped_folds)))
   expect_true(all(is.na(tab$declared_ref)))
   p <- tab[tab$method == "psis", ]
   m <- tab[tab$method == "mixis", ]
