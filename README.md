@@ -49,6 +49,7 @@ writes one table with bias, SD, MCSE and diagnostic correctness per
 | `REFERENCES.md` | reference per cell, canonical S, reference accuracy and drift |
 | `AUDIT.md` | per-rep aggregation, `%flag` rules, verdict rules, `diag_OK` |
 | `GLOSSARY.md` | terms, per-fold column names, audit columns, settings |
+| `DATA_SOURCES.md` | first publication or origin of the data set of each cell |
 | `MODELS_METHODS_MATRIX.md` | which methods each cell supports and the audit scores |
 
 ## Install
@@ -88,6 +89,7 @@ the repository root.
 
 The data files in `inst/extdata/` come from these sources.  The
 model-specific files are prepared versions of the original data.
+`DATA_SOURCES.md` gives the first publication of each data set.
 
 | files | source |
 |---|---|
