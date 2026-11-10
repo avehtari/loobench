@@ -38,6 +38,12 @@ Resolution: \code{SLURM_JOB_END_TIME} from the environment (epoch
 seconds, exported by SLURM >= 23.02); else one \verb{squeue -h -j <id> -o \%e} call with a \code{timeout}; else \code{NA_real_}, which is not cached,
 so the next task tries again. A finite value is cached in
 \code{globalenv()} under \code{.lb_daemon_end_time}.
+
+The cache is in \code{globalenv()} and not in a package environment: the
+task bootstrap calls \code{devtools::load_all()} on every task
+(\code{\link[=daemon_setup_expr]{daemon_setup_expr()}}), and each call builds a new namespace, so a
+package environment would hold the value for one task only. The
+global environment of the daemon stays for the whole process.
 }
 \examples{
 daemon_end_time(job_id = "", cache = FALSE)   # NA outside SLURM

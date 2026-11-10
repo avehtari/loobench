@@ -331,7 +331,7 @@ parse_sweep_args <- function(argv,
 
   if (given("--site") && given("--site-file"))
     stop("run_sweep.R: give --site or --site-file, not both")
-  env_site_set <- nzchar(Sys.getenv("LOOBENCH_SITE"))
+  env_site_set <- nzchar(lb_config()$site_env)
   env_file <- if (is.null(site_file_default) || is.na(site_file_default)) ""
               else as.character(site_file_default)
   use_env <- !given("--site") && !given("--site-file") && !test
@@ -499,13 +499,16 @@ lb_config_label <- function(config) {
 ## jobs that run local daemons (`exec/sweep_test.sbatch`,
 ## and `sweep_job_script()` jobs) run inside a job and pass `--site local`.
 ##
+## The job id comes from `slurm_job_id()` (R/cluster.R): that file is
+## the one place that reads the SLURM environment.
+##
 ## @param site the resolved site.
 ## @param source where it came from: "flag", "env", "argument" (chosen),
 ##   "test", "default" (not chosen); NULL for a hand-built argument list.
 ## @return NULL when the sweep may continue, else the message.
 #' @noRd
 .lb_login_node_site_msg <- function(site, source,
-                                    in_job = nzchar(Sys.getenv("SLURM_JOB_ID")),
+                                    in_job = nzchar(slurm_job_id()),
                                     has_sbatch = nzchar(Sys.which("sbatch"))) {
   if (!identical(site, "local") || is.null(source) ||
       !source %in% c("default", "test") || isTRUE(in_job) || !isTRUE(has_sbatch))

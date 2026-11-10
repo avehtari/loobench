@@ -35,13 +35,14 @@
   trimws(sub("^CMDSTAN_VERSION\\s*:?=\\s*", "", ln[[1L]]))
 }
 
-## The CmdStan path to check: the argument, else `CMDSTAN`, else the
-## path that cmdstanr has set (NA when none).
+## The CmdStan path to check: the argument, else `lb_config()$cmdstan`
+## (the `CMDSTAN` of the environment), else the path that cmdstanr has
+## set (NA when none).
 #' @noRd
 .lb_doc_cmdstan_path <- function(cmdstan) {
   if (!is.null(cmdstan)) return(path.expand(cmdstan))
-  env <- Sys.getenv("CMDSTAN", "")
-  if (nzchar(env)) return(path.expand(env))
+  env <- lb_config()$cmdstan
+  if (nzchar(env)) return(env)
   tryCatch(suppressMessages(cmdstanr::cmdstan_path()), error = function(e) NA_character_)
 }
 
@@ -154,7 +155,7 @@ lb_doctor <- function(root = lb_config()$refs_root, cmdstan = NULL) {
     add(if (inherits(s, "error"))
           .lb_doc_row("site", "fail", sprintf("LOOBENCH_SITE_FILE: %s", conditionMessage(s)),
                       "correct the site file, or unset LOOBENCH_SITE_FILE")
-        else if (nzchar(Sys.getenv("LOOBENCH_SITE")))
+        else if (nzchar(cfg$site_env))
           .lb_doc_row("site", "fail", "LOOBENCH_SITE and LOOBENCH_SITE_FILE are both set",
                       "unset one of them")
         else .lb_doc_row("site", "ok", sprintf("%s (LOOBENCH_SITE_FILE %s)", s$name,

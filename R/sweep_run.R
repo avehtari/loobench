@@ -91,7 +91,9 @@
 
   ## ── Results root and the sweep manifest ───────────────────────────
   ## A dry run writes into a temporary root through the same code path
-  ## (a dry run must not skip the write).
+  ## (a dry run must not skip the write). It reads the real root: the
+  ## resume checks, the task list and the mixed-column-set check then
+  ## report the work that is left and stop where the launch would stop.
   root_eff <- if (args$dry_run) file.path(tempdir(), "lb_dry_run") else args$root
   if (args$dry_run) lb_log("dry run: writing the sweep manifest into %s", root_eff)
 
@@ -165,15 +167,21 @@
   }
 
   dirs <- list()
+  ## `dirs` is where this launch writes; `read_dirs` is what it reads.
+  ## The two differ in a dry run only.
+  read_dirs <- list()
   for (cl in plan$cells) {
     d <- resume_dir_for(cl$spec, cl$S, args$tag, root = root_eff)
+    read_dirs[[cl$id]] <- resume_dir_for(cl$spec, cl$S, args$tag,
+                                         root = args$root)
     dir.create(d, recursive = TRUE, showWarnings = FALSE)
     ## The records of the methods whose output already is in the
     ## directory stay in the manifest, so a later launch still finds
     ## the tail rule and the user methods behind those columns
     ## (`lb_sweep_carry_records()`).
     write_sweep_manifest(d, lb_sweep_carry_records(
-                              d, lb_sweep_manifest_entry(args, plan, cl,
+                              read_dirs[[cl$id]],
+                              lb_sweep_manifest_entry(args, plan, cl,
                                                          rep_ids)),
                          git_sha, dev_deps = dev_src)
     dirs[[cl$id]] <- d
@@ -225,7 +233,7 @@
   task_frames <- lapply(plan$cells, function(cl)
     build_tasks(cells = cl$id, methods = cl$methods, rep_ids = rep_ids,
                 batch_size = if (is.na(args$batch_size)) NULL else args$batch_size,
-                root = root_eff, S = cl$S, tag = args$tag,
+                root = args$root, S = cl$S, tag = args$tag,
                 runtime = runtime_common, resume = TRUE))
   tasks <- do.call(rbind, unname(task_frames))
   if (nrow(tasks)) tasks$task_id <- seq_len(nrow(tasks))
@@ -242,8 +250,8 @@
   ## done per-rep files of another column set (`lb_mixed_schema_msg()`).
   mixed <- unlist(lapply(plan$cells, function(cl) {
     n_todo <- if (nrow(tasks)) length(unique(tasks$rep_id[tasks$cell == cl$spec$id])) else 0L
-    lb_mixed_schema_msg(cl$id, dirs[[cl$id]],
-                        tryCatch(schema_for(cl$methods), error = function(e) NULL),
+    lb_mixed_schema_msg(cl$id, read_dirs[[cl$id]],
+                        .lb_sw_task_columns(cl$methods, cl$id)$columns,
                         cl$n_folds, n_todo)
   }))
   if (length(mixed)) {
@@ -380,7 +388,10 @@
       lb_log("assemble %s: fold count unknown, skipped", cl$id)
       next
     }
-    cols <- tryCatch(schema_for(cl$methods), error = function(e) NULL)
+    ## A method set that does not resolve here gives no columns, and
+    ## `assemble_per_rep()` then applies its "every fold has the same
+    ## column set" rule (`.lb_sw_task_columns()` logs the set once).
+    cols <- .lb_sw_task_columns(cl$methods, cl$id)$columns
     for (r in rep_ids) {
       if (!task_done(d, cl$spec, r, nf)) next
       ok <- tryCatch({
@@ -415,10 +426,16 @@
     ## the `elpd_*` columns of the methods (`.lb_per_rep_ok()`, the
     ## master's own test). With an unknown fold count only the file's
     ## existence can be checked.
-    cols_s <- tryCatch(schema_for(cl$methods), error = function(e) NULL)
+    ## A method set that does not resolve here gives no columns. No rep
+    ## of the cell then counts as done: the files on disk cannot be
+    ## compared with the methods of this sweep
+    ## (`.lb_sw_task_columns()`).
+    sc <- .lb_sw_task_columns(cl$methods, cl$id)
     have <- vapply(rep_ids, function(r) {
       p <- per_rep_path(d, cl$spec, r)
-      if (is.na(cl$n_folds)) file.exists(p) else .lb_per_rep_ok(p, cl$n_folds, cols_s)
+      if (!sc$ok) FALSE
+      else if (is.na(cl$n_folds)) file.exists(p)
+      else .lb_per_rep_ok(p, cl$n_folds, sc$columns)
     }, logical(1))
     done <- sum(have)
     n_done_total <- n_done_total + done

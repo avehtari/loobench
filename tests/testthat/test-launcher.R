@@ -13,13 +13,20 @@ LAUNCHER <- normalizePath(testthat::test_path("..", "..", "exec", "run_sweep_lau
 
 ## Run the launcher with `sweep_args`; return its exit status, its output
 ## and the command line that the tmux session would run.
-launch_with_stubs <- function(sweep_args, site = NA, site_file = NA) {
+launch_with_stubs <- function(sweep_args, site = NA, site_file = NA,
+                              manifest = NULL) {
   d <- withr::local_tempdir()
   bin <- file.path(d, "bin")
   dir.create(bin)
   pkg <- file.path(d, "pkg")
   dir.create(file.path(pkg, "exec"), recursive = TRUE)
   file.create(file.path(pkg, "exec", "run_sweep.R"))
+  ## `manifest`: the lines of `inst/manifest/sweeps.csv` of the package
+  ## tree, for a `--manifest-row` launch.
+  if (!is.null(manifest)) {
+    dir.create(file.path(pkg, "inst", "manifest"), recursive = TRUE)
+    writeLines(manifest, file.path(pkg, "inst", "manifest", "sweeps.csv"))
+  }
   writeLines(c("#!/bin/sh",
                "case \"$1\" in",
                "  has-session) [ -f \"$STUB_DIR/started\" ] ;;",
@@ -98,6 +105,21 @@ test_that("the launcher passes --methods-file to run_sweep.R unchanged", {
   ## `printf %q` escapes the comma of a list value; run_sweep.R reads
   ## `psis\,is_raw` as the two ids.
   expect_true(grepl("--methods psis\\,is_raw", r$inner, fixed = TRUE))
+})
+
+test_that("a --manifest-row launch reads the manifest of the package tree", {
+  skip_launcher()
+  ## The duplicate-master guard needs the cell of the row. It reads
+  ## `$LOOBENCH_DIR/inst/manifest/sweeps.csv`, so a launch from another
+  ## working directory finds the file.
+  r <- launch_with_stubs(c("--manifest-row", "2", "--site", "cluster"),
+                         manifest = c('"cell","methods","S","reps"',
+                                      '"sleep","psis",4000,100',
+                                      '"roaches","psis",4000,100'))
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(any(grepl("cells from manifest row 2: roaches", r$out,
+                        fixed = TRUE)))
+  expect_true(grepl("--manifest-row 2 --site cluster", r$inner, fixed = TRUE))
 })
 
 test_that("the launcher passes LOOBENCH_SITE_FILE as an absolute --site-file", {

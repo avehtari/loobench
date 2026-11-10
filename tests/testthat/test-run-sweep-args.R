@@ -885,6 +885,36 @@ test_that("a dry run of the sweep body returns a result and writes only the mani
   expect_true(any(grepl("nothing was dispatched", out, fixed = TRUE)))
 })
 
+test_that("a dry run counts the reps on disk and writes nothing in the real root", {
+  root <- withr::local_tempdir()
+  a <- parse_args(c("--models", "sleep", "--methods", "psis", "--S", "400",
+                    "--reps", "2", "--allow-reduced-reps", "--site", "local",
+                    "--root", root, "--dry-run"))
+  p <- plan_of(a)
+  cl <- p$cells$sleep
+  d <- resume_dir_for(cl$spec, cl$S, a$tag, root = root)
+  dir.create(d, recursive = TRUE)
+  write_sweep_manifest(d, lb_sweep_manifest_entry(a, p, cl, 1:2))
+  ## One finished rep with the full schema of the methods.
+  cols <- schema_for("psis")
+  nf <- as.integer(cl$n_folds)
+  done <- as.data.frame(stats::setNames(rep(list(rep(0, nf)), length(cols)),
+                                        cols))
+  done$fold <- seq_len(nf)
+  saveRDS(done, per_rep_path(d, cl$spec, 1L))
+  before <- sort(list.files(d))
+
+  out <- capture.output(res <- lb_sweep_env$.lb_run_sweep_args(a, pkg_dir = "."))
+  expect_identical(res$status, "dry run")
+  ## The dry run plans against the real root: rep 1 is done, so one task
+  ## of the two planned is left.
+  expect_true(any(grepl("tasks to run: 1 (planned 2", out, fixed = TRUE)),
+              info = paste(out, collapse = "\n"))
+  ## It writes only into its temporary root.
+  expect_identical(sort(list.files(d)), before)
+  expect_true(startsWith(res$cells$dir, file.path(tempdir(), "lb_dry_run")))
+})
+
 ## ── 16. a launch that would mix two column sets ───────────────────────
 
 test_that("a launch that adds reps next to done files of another column set stops", {

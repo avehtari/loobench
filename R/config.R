@@ -53,7 +53,17 @@ lb_config <- function() {
     refs_root          = Sys.getenv("REFS_ROOT", "refs_loobench"),
     cluster_dir         = path.expand(Sys.getenv("CLUSTER_DIR", "~/src/loobench")),
     site               = Sys.getenv("LOOBENCH_SITE", "local"),
+    ## The value of `LOOBENCH_SITE` as it is: `""` when the variable is
+    ## not set. `site` applies the default, so it cannot say whether the
+    ## variable is set, and two callers need that
+    ## (`parse_sweep_args()`, `lb_doctor()`).
+    site_env           = Sys.getenv("LOOBENCH_SITE", ""),
     site_file          = path.expand(Sys.getenv("LOOBENCH_SITE_FILE", "")),
+    ## The account name that `squeue -u` and `scancel -u` take, and the
+    ## CmdStan path of the environment (`lb_doctor()`); `""` when
+    ## neither is set.
+    user               = Sys.getenv("USER", ""),
+    cmdstan            = path.expand(Sys.getenv("CMDSTAN", "")),
     posterior_dir      = path.expand(Sys.getenv("POSTERIOR_DIR", "~/src/posterior")),
     ## `iwmm` (topipa/iwmm) runs the expectation-only moment matching of
     ## `brute_mm` (`R/est_bridge.R`). It is not on CRAN, so the

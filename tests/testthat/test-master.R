@@ -551,6 +551,51 @@ test_that("a requeue re-sends every fold when the checkpoints are of another met
   expect_equal(.lb_pending_folds(task), 1:5)
 })
 
+test_that(".lb_sw_task_columns reports an unknown method set once", {
+  known <- .lb_sw_task_columns("psis")
+  expect_true(known$ok)
+  expect_identical(known$columns, schema_for("psis"))
+  out1 <- capture.output(bad <- .lb_sw_task_columns("lb_once_method",
+                                                    "sleep rep 1"))
+  expect_false(bad$ok)
+  expect_null(bad$columns)
+  expect_true(any(grepl("lb_once_method", out1)))
+  ## The same set again prints nothing: a sweep asks this per rep and
+  ## per poll tick.
+  out2 <- capture.output(bad2 <- .lb_sw_task_columns("lb_once_method"))
+  expect_false(bad2$ok)
+  expect_length(out2, 0L)
+})
+
+test_that("work of a method set that does not resolve is not done", {
+  ## The schema of a task comes from the registry. When an id of the
+  ## task is not registered in this process, the columns are unknown, so
+  ## the row count alone must not make the work done: a per-rep file of
+  ## another method set would count as this task's result.
+  d <- new_tempdir()
+  spec <- resolve_model("sleep")
+  out_dir <- resume_dir_for(spec, 400, root = d)
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+  saveRDS(data.frame(fold = 1:3, elpd_psis = 0),
+          per_rep_path(out_dir, spec, 1L))
+  for (f in 1:3) {
+    p <- fold_ckpt_path(out_dir, spec, 1L, f)
+    dir.create(dirname(p), recursive = TRUE, showWarnings = FALSE)
+    saveRDS(data.frame(fold = f, elpd_psis = 0), p)
+  }
+  task <- list(cell = "sleep", rep_id = 1L, fold_set = 1:3, out_dir = out_dir,
+               n_folds = 3L, methods = "lb_absent_method")
+  out <- capture.output(done <- .lb_task_done(task))
+  expect_false(done)
+  expect_true(any(grepl("lb_absent_method", out)),
+              info = paste(out, collapse = "\n"))
+  ## Every fold of the task is pending, so the worker recomputes them.
+  expect_equal(.lb_pending_folds(task), 1:3)
+  ## The same task with its real method set is done.
+  task$methods <- "psis"
+  expect_true(.lb_task_done(task))
+})
+
 ## ── Controls file, manifest, SLURM helpers ────────────────────────────
 
 test_that("master_controls_path is one file per launch", {
@@ -624,6 +669,57 @@ test_that("an unsupported or broken controls edit is ignored", {
   expect_null(.lb_read_controls(file.path(d, "absent.R")))
 })
 
+test_that("a bad value in the controls file is rejected and the value in use kept", {
+  ## The controls file is edited by hand while the sweep runs. A value
+  ## that the master cannot use must not stop the master.
+  st <- .lb_master_state(50L, NULL, list(time = "12:00:00", mem = "32G",
+                                         cpus = 4L),
+                         "cluster", "lbtest")
+  reject <- function(vals, key) {
+    out <- capture.output(rebuilt <- .lb_apply_control_vals(st, vals))
+    expect_false(rebuilt)
+    expect_true(any(grepl(sprintf("CONTROL REJECTED: %s", key), out)),
+                info = paste(out, collapse = "\n"))
+  }
+  reject(list(N_WORKERS = NA_integer_), "N_WORKERS")
+  expect_equal(st$N_WORKERS, 50L)
+  reject(list(N_WORKERS = 0L), "N_WORKERS")
+  reject(list(N_WORKERS = -4L), "N_WORKERS")
+  reject(list(N_WORKERS = c(2L, 3L)), "N_WORKERS")
+  reject(list(N_WORKERS = 2.5), "N_WORKERS")
+  reject(list(N_WORKERS = "many"), "N_WORKERS")
+  expect_equal(st$N_WORKERS, 50L)
+  ## A rejected value that stays in the file is logged one time. It is
+  ## logged again after a usable value replaced it.
+  out <- capture.output(.lb_apply_control_vals(st, list(N_WORKERS = "many")))
+  expect_false(any(grepl("CONTROL REJECTED", out)))
+  out <- capture.output(.lb_apply_control_vals(st, list(N_WORKERS = 50L)))
+  reject(list(N_WORKERS = "many"), "N_WORKERS")
+  ## A walltime that does not parse: the value in use and its
+  ## milliseconds stay, and the cluster config is not rebuilt.
+  reject(list(SBATCH_TIME = "abc"), "SBATCH_TIME")
+  expect_equal(st$SBATCH_TIME, "12:00:00")
+  expect_equal(st$SBATCH_TIME_MS, 43200000L)
+  reject(list(SBATCH_TIME = NA_character_), "SBATCH_TIME")
+  expect_equal(st$SBATCH_TIME, "12:00:00")
+  reject(list(SBATCH_MEM = c("32G", "16G")), "SBATCH_MEM")
+  expect_equal(st$SBATCH_MEM, "32G")
+  reject(list(MARGIN_FACTOR = -1), "MARGIN_FACTOR")
+  reject(list(MARGIN_FACTOR = NA_real_), "MARGIN_FACTOR")
+  expect_equal(st$MARGIN_FACTOR, 1.3)
+  ## A good value of the same edit still applies.
+  out <- capture.output(.lb_apply_control_vals(
+    st, list(N_WORKERS = NA_integer_, MAX_ATTEMPTS = 3L)))
+  expect_equal(st$MAX_ATTEMPTS, 3L)
+  expect_equal(st$N_WORKERS, 50L)
+  ## REQUEUE_MAX_TRIES = 0 means no requeue inside the attempt, so zero
+  ## is a value and not an error.
+  out <- capture.output(.lb_apply_control_vals(st,
+                                               list(REQUEUE_MAX_TRIES = 0L)))
+  expect_equal(st$REQUEUE_MAX_TRIES, 0L)
+  expect_false(any(grepl("CONTROL REJECTED", out)))
+})
+
 test_that("count_slurm_jobs is NA, not 0, when squeue is absent or fails", {
   ## A failed squeue read as 0 would launch a full deficit per tick and
   ## grow the pool far above its target.
@@ -665,6 +761,26 @@ test_that("count_slurm_jobs is NA, not 0, when squeue is absent or fails", {
                                       squeue_cmd = "lb-no-such-squeue",
                                       scancel_cmd = "lb-no-such-scancel"), 0L)
   expect_equal(scancel_excess_pending("lbtest", 0L), 0L)
+})
+
+test_that("scancel_excess_pending counts the ids that scancel accepted", {
+  d <- new_tempdir()
+  squeue <- file.path(d, "squeue_two.sh")
+  writeLines(c("#!/bin/sh", "printf '11\\n12\\n'"), squeue)
+  ok <- file.path(d, "scancel_ok.sh")
+  writeLines(c("#!/bin/sh", "exit 0"), ok)
+  bad <- file.path(d, "scancel_fail.sh")
+  writeLines(c("#!/bin/sh", "exit 1"), bad)
+  Sys.chmod(c(squeue, ok, bad), "0755")
+  expect_equal(scancel_excess_pending("lbtest", 2L, squeue_cmd = squeue,
+                                      scancel_cmd = ok), 2L)
+  ## A scancel that fails cancelled nothing, so the count is 0 and the
+  ## failure is logged.
+  out <- capture.output(n <- scancel_excess_pending("lbtest", 2L,
+                                                    squeue_cmd = squeue,
+                                                    scancel_cmd = bad))
+  expect_equal(n, 0L)
+  expect_true(any(grepl("scancel", out)), info = paste(out, collapse = "\n"))
 })
 
 test_that("the launch gate opens on fold-level progress before any task finishes", {
@@ -1146,6 +1262,19 @@ test_that("runtime$remove_ckpts = FALSE assembles without pruning", {
   expect_false(file.exists(per_rep_path(d2, spec, 1L)))
 })
 
+test_that("a cell that the registry does not know is logged once", {
+  d <- new_tempdir()
+  spec <- resolve_model("sleep")
+  tasks <- fake_task_frame(d, rep_ids = c(1L, 2L))
+  tasks$cell <- "lb_absent_cell"
+  for (r in 1:2) for (f in 1:3) write_schema_ckpt(d, spec, r, f)
+  st <- .lb_master_state(2L, NULL, list(), "local", "j")
+  index <- .lb_assembly_index(tasks)
+  out <- capture.output(expect_equal(.lb_assemble_ready(st, index), 0L))
+  ## One line for the cell, not one per rep.
+  expect_length(grep("lb_absent_cell", out), 1L)
+})
+
 test_that("a launch with nothing left to dispatch still prunes", {
   ## The resume case: the previous master stopped after the last
   ## checkpoint was written and before the rep was assembled. Its
@@ -1212,6 +1341,24 @@ test_that("the heartbeat names the master and carries the counts", {
   expect_true(.lb_write_heartbeat(st, list(state = "finished")))
   st$OUT_DIRS <- character(0)
   expect_false(.lb_write_heartbeat(st))
+})
+
+test_that("a heartbeat that cannot be written is logged once", {
+  d <- new_tempdir()
+  st <- .lb_master_state(4L, NULL, list(), "cluster", "lbhb3")
+  st$OUT_DIRS <- d
+  st$master_start_time <- proc.time()[["elapsed"]]
+  Sys.chmod(d, "0500")
+  withr::defer(Sys.chmod(d, "0700"))
+  skip_if(file.access(d, 2L) == 0L, "the directory stays writable")
+  ## The write fails and the master continues; the directory keeps no
+  ## temporary file.
+  out1 <- capture.output(expect_true(.lb_write_heartbeat(st)))
+  out2 <- capture.output(expect_true(.lb_write_heartbeat(st)))
+  expect_true(any(grepl("heartbeat", out1)),
+              info = paste(out1, collapse = "\n"))
+  expect_length(grep("heartbeat", out2), 0L)
+  expect_length(list.files(d, all.files = TRUE, no.. = TRUE), 0L)
 })
 
 test_that("the master writes the heartbeat from inside the poll loop", {

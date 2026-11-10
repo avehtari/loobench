@@ -253,9 +253,9 @@ if [ -z "$WANT_CELLS" ]; then
   while [ $# -gt 0 ]; do
     case "$1" in --manifest-row) MROW="$2"; shift 2 ;; *) shift ;; esac
   done
-  if [ -n "$MROW" ] && [ -f inst/manifest/sweeps.csv ]; then
+  if [ -n "$MROW" ] && [ -f "$LOOBENCH_DIR/inst/manifest/sweeps.csv" ]; then
     WANT_CELLS=$(awk -F',' -v k="$MROW" 'NR==k+1 {gsub(/"/,"",$1); print $1}' \
-                   inst/manifest/sweeps.csv)
+                   "$LOOBENCH_DIR/inst/manifest/sweeps.csv")
     WANT_CELLS=$(norm_cells "$WANT_CELLS")
     [ -n "$WANT_CELLS" ] && echo "cells from manifest row $MROW: $WANT_CELLS"
   fi

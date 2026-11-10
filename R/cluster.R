@@ -286,6 +286,12 @@ slurm_job_id <- function() {
 #' so the next task tries again. A finite value is cached in
 #' `globalenv()` under `.lb_daemon_end_time`.
 #'
+#' The cache is in `globalenv()` and not in a package environment: the
+#' task bootstrap calls `devtools::load_all()` on every task
+#' ([daemon_setup_expr()]), and each call builds a new namespace, so a
+#' package environment would hold the value for one task only. The
+#' global environment of the daemon stays for the whole process.
+#'
 #' @param job_id SLURM job id as a string; `""` or `NULL` skips the
 #'   `squeue` branch.
 #' @param squeue_cmd `squeue` executable; a test double in the tests.

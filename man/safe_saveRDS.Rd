@@ -32,18 +32,20 @@ intent explicit at the call site.}
 The resolved path written, invisibly.
 }
 \description{
-The write has three guards:
+The write has three guards, in this order:
 }
 \details{
 \enumerate{
-\item a pre-existing symlink at \code{path} is removed, and the write is
-refused if the destination is still a symlink afterwards;
 \item the destination is resolved through its parent (so a symlinked
 \emph{directory} is caught too) and refused if it is inside a
-protected tree;
+protected tree or if it exists with \code{overwrite = FALSE}. A
+refused write changes nothing at the destination;
+\item a pre-existing symlink at \code{path} is removed, and the write is
+refused if the destination is still a symlink afterwards;
 \item the object is written to a temporary file in the destination
 directory and renamed into place, so readers never see a partial
-file and a failed write leaves the previous version intact.
+file and a failed write leaves the previous version intact. A
+write that fails removes the temporary file.
 }
 }
 \examples{

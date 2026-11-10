@@ -11,16 +11,18 @@
 
 #' Write an `.rds`, refusing to follow a symlink or touch a protected tree
 #'
-#' The write has three guards:
+#' The write has three guards, in this order:
 #'
-#' 1. a pre-existing symlink at `path` is removed, and the write is
-#'    refused if the destination is still a symlink afterwards;
-#' 2. the destination is resolved through its parent (so a symlinked
+#' 1. the destination is resolved through its parent (so a symlinked
 #'    *directory* is caught too) and refused if it is inside a
-#'    protected tree;
+#'    protected tree or if it exists with `overwrite = FALSE`. A
+#'    refused write changes nothing at the destination;
+#' 2. a pre-existing symlink at `path` is removed, and the write is
+#'    refused if the destination is still a symlink afterwards;
 #' 3. the object is written to a temporary file in the destination
 #'    directory and renamed into place, so readers never see a partial
-#'    file and a failed write leaves the previous version intact.
+#'    file and a failed write leaves the previous version intact. A
+#'    write that fails removes the temporary file.
 #'
 #' @param object object to write.
 #' @param path destination path. Its directory is created if needed.
@@ -41,16 +43,7 @@
 safe_saveRDS <- function(object, path, overwrite = TRUE,
                          protect = lb_protected_roots(),
                          allow_protected = FALSE) {
-  ## 1. Remove a pre-existing symlink so that the write creates a real
-  ##    file, and verify the removal.
-  link <- suppressWarnings(Sys.readlink(path))
-  if (!is.na(link) && nzchar(link)) {
-    unlink(path)
-    link2 <- suppressWarnings(Sys.readlink(path))
-    if (!is.na(link2) && nzchar(link2))
-      stop(sprintf("safe_saveRDS: destination is still a symlink after unlink: %s", path))
-  }
-  ## 2. Find the real destination of the write. Resolve the parent (the
+  ## 1. Find the real destination of the write. Resolve the parent (the
   ##    file may not exist yet) and re-attach the basename.
   parent <- dirname(path)
   if (!dir.exists(parent)) dir.create(parent, recursive = TRUE, showWarnings = FALSE)
@@ -68,15 +61,28 @@ safe_saveRDS <- function(object, path, overwrite = TRUE,
   }
   if (!isTRUE(overwrite) && file.exists(final))
     stop(sprintf("safe_saveRDS: %s exists and overwrite = FALSE", final))
+  ## 2. Remove a pre-existing symlink so that the write creates a real
+  ##    file, and verify the removal. It runs after the two refusals
+  ##    above: a refused write must leave the symlink in place.
+  link <- suppressWarnings(Sys.readlink(path))
+  if (!is.na(link) && nzchar(link)) {
+    unlink(path)
+    link2 <- suppressWarnings(Sys.readlink(path))
+    if (!is.na(link2) && nzchar(link2))
+      stop(sprintf("safe_saveRDS: destination is still a symlink after unlink: %s", path))
+  }
   ## 3. Write to a temporary file in the same directory, then rename.
   ##    On one filesystem the rename is atomic, so a killed daemon cannot
-  ##    leave a truncated .rds for the assembler to read.
+  ##    leave a truncated .rds for the assembler to read. A write that
+  ##    fails part way removes the temporary file, so a failed write
+  ##    leaves no file behind.
   tmp <- tempfile(pattern = paste0(basename(final), "."), tmpdir = real_parent)
+  written <- FALSE
+  on.exit(if (!written) unlink(tmp), add = TRUE)
   saveRDS(object, tmp)
-  if (!file.rename(tmp, final)) {
-    unlink(tmp)
+  if (!file.rename(tmp, final))
     stop(sprintf("safe_saveRDS: could not rename %s -> %s", tmp, final))
-  }
+  written <- TRUE
   invisible(final)
 }
 
@@ -190,9 +196,11 @@ ij_sidecar_path <- function(dir, spec, rep_id) {
 #' @return The path of the copied top-level file.
 #' @export
 copy_stan_with_includes <- function(src, dest_dir) {
+  if (!file.exists(src))
+    stop(sprintf("copy_stan_with_includes: %s does not exist", src))
   dir.create(dest_dir, showWarnings = FALSE, recursive = TRUE)
   dest <- file.path(dest_dir, basename(src))
-  file.copy(src, dest, overwrite = TRUE)
+  .lb_sw_copy_file(src, dest)
   src_dir <- dirname(src)
   seen <- character(0)
   queue <- src
@@ -209,9 +217,24 @@ copy_stan_with_includes <- function(src, dest_dir) {
       from <- file.path(src_dir, i)
       if (!file.exists(from))
         stop(sprintf("%s #includes %s, absent from %s", basename(f), i, src_dir))
-      file.copy(from, file.path(dest_dir, i), overwrite = TRUE)
+      .lb_sw_copy_file(from, file.path(dest_dir, i))
       queue <- c(queue, from)
     }
   }
   dest
+}
+
+## Copy one file and stop when the copy fails. The destination directory
+## is created first: an `#include sub/x.stanfunctions` needs
+## `<dest_dir>/sub`, and `file.copy()` reports a missing directory with a
+## warning and `FALSE`, which the compiler then reports as a syntax
+## error in the include.
+#' @noRd
+.lb_sw_copy_file <- function(from, to) {
+  d <- dirname(to)
+  if (!dir.exists(d)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  ok <- isTRUE(suppressWarnings(file.copy(from, to, overwrite = TRUE)))
+  if (!ok)
+    stop(sprintf("copy_stan_with_includes: could not copy %s to %s", from, to))
+  invisible(to)
 }

@@ -71,6 +71,58 @@
   sprintf("%02d:%02d:%02d", s %/% 3600, (s %% 3600) %/% 60, s %% 60)
 }
 
+## ── One line per condition ────────────────────────────────────────────
+
+## The keys that `.lb_sw_log_once()` has already logged. A sweep repeats
+## a condition on every rep and on every poll tick, so a line per
+## occurrence would fill the log. One line per key and process is
+## enough to diagnose it.
+.lb_sw_logged <- new.env(parent = emptyenv())
+
+## Log `msg` the first time `key` occurs in this process. The message is
+## passed as a value, never as a format string: it can contain a `%`.
+#' @noRd
+.lb_sw_log_once <- function(key, msg) {
+  if (!is.null(get0(key, envir = .lb_sw_logged, inherits = FALSE)))
+    return(invisible(FALSE))
+  assign(key, TRUE, envir = .lb_sw_logged)
+  lb_log("%s", msg)
+  invisible(TRUE)
+}
+
+## The per-fold column set of a task's methods, with `ok`: is it known?
+##
+## [schema_for()] resolves the ids in the registry of this process, so it
+## fails for an id that this process does not know: a user method whose
+## registration has ended, or a task frame that another process built.
+## `columns = NULL` means "no column check" for every reader of a
+## per-rep file, so a failed schema must not turn into `NULL`: a
+## per-rep file of another method set with the right row count would
+## then count as this task's result. The done checks read `ok` and
+## count the work as not done, so the worker recomputes it and writes
+## the columns of this sweep. The message is logged once per method set.
+#' @noRd
+.lb_sw_task_columns <- function(methods, ctx = "") {
+  ids <- as.character(methods %||% character(0))
+  cols <- tryCatch(schema_for(ids), error = function(e) {
+    .lb_sw_log_once(
+      paste0("schema:", paste(ids, collapse = ",")),
+      sprintf(paste0("schema: the method set {%s}%s does not resolve here ",
+                     "(%s); its work counts as not done"),
+              paste(ids, collapse = ","),
+              if (nzchar(ctx)) sprintf(" of %s", ctx) else "",
+              conditionMessage(e)))
+    NULL
+  })
+  list(ok = !is.null(cols), columns = cols)
+}
+
+## "<cell> rep <n>", the context of a log line about one task.
+#' @noRd
+.lb_sw_task_ctx <- function(task)
+  sprintf("%s rep %s", as.character(task$cell %||% "?"),
+          format(task$rep_id %||% NA))
+
 ## ── Task construction ─────────────────────────────────────────────────
 
 ## Folds per task. Three rules, in this order:
@@ -169,8 +221,8 @@
   paths <- .lb_ckpt_paths(task)
   have <- file.exists(paths)
   if (!any(have)) return(folds)
-  cols <- tryCatch(schema_for(task$methods), error = function(e) NULL)
-  if (!.lb_ckpts_ok(paths[have][1L], cols)) return(folds)
+  sc <- .lb_sw_task_columns(task$methods, .lb_sw_task_ctx(task))
+  if (!sc$ok || !.lb_ckpts_ok(paths[have][1L], sc$columns)) return(folds)
   folds[!have]
 }
 
@@ -193,6 +245,10 @@
 #' checkpoint for a fold whose estimator failed, so a file
 #' on disk is a result, not a recorded failure.
 #'
+#' A task whose method set does not resolve in this process is not
+#' complete: without the columns, the files on disk cannot be compared
+#' with this task's method set (`.lb_sw_task_columns()`).
+#'
 #' @param task One task, as [.lb_task_at()] returns it.
 #' @return `TRUE` or `FALSE`.
 #' @noRd
@@ -200,8 +256,12 @@
   spec <- resolve_model(task$cell)
   ## A per-rep file counts only with the task's row count and the
   ## `elpd_*` columns of its methods (`.lb_per_rep_ok()`); a short file
-  ## or one of another method set is recomputed, not skipped.
-  cols <- tryCatch(schema_for(task$methods), error = function(e) NULL)
+  ## or one of another method set is recomputed, not skipped. A method
+  ## set that does not resolve here gives no columns, and the task is
+  ## not done (`.lb_sw_task_columns()`).
+  sc <- .lb_sw_task_columns(task$methods, .lb_sw_task_ctx(task))
+  if (!sc$ok) return(FALSE)
+  cols <- sc$columns
   if (.lb_per_rep_ok(per_rep_path(task$out_dir, spec, task$rep_id),
                      task$n_folds, cols))
     return(TRUE)
@@ -279,9 +339,12 @@
          ## sweep with more methods is subset rather than refused
          ## (assemble_per_rep `columns`). A method id the registry does
          ## not know is not a reason to skip the assembly: use "all folds
-         ## equal" instead.
-         columns = tryCatch(schema_for(tasks$methods[[i]]),
-                            error = function(e) NULL),
+         ## equal" instead, and log the method set once
+         ## (`.lb_sw_task_columns()`).
+         columns = .lb_sw_task_columns(
+           tasks$methods[[i]],
+           sprintf("%s rep %s", tasks$cell[[i]],
+                   format(tasks$rep_id[[i]])))$columns,
          rows = rows)
   })
 }
@@ -305,6 +368,12 @@
     spec <- tryCatch(resolve_model(it$cell), error = function(e) NULL)
     if (is.null(spec)) {
       assign(it$key, "unknown cell", envir = st$assembled)
+      ## One line per cell: a sweep of 100 reps would print 100 of them.
+      .lb_sw_log_once(
+        paste0("unknown_cell:", it$cell),
+        sprintf(paste0("assemble %s: the registry of this process does not ",
+                       "know this cell; its reps are not assembled"),
+                it$cell))
       next
     }
     if (!file.exists(per_rep_path(it$out_dir, spec, it$rep_id)) &&
@@ -371,11 +440,20 @@
                   character(1), USE.NAMES = FALSE)
   for (d in dirs) {
     if (!dir.exists(d)) next
+    tmp <- tempfile(pattern = paste0(.LB_HEARTBEAT_FILE, "."), tmpdir = d)
+    ## The heartbeat is never fatal: a sweep continues without it. A
+    ## write that fails is logged once per sweep directory, so the
+    ## operator can see why the watcher reports a stopped master, and
+    ## the log of a two-week sweep keeps one line per directory.
     tryCatch({
-      tmp <- tempfile(pattern = paste0(.LB_HEARTBEAT_FILE, "."), tmpdir = d)
-      writeLines(lines, tmp)
+      suppressWarnings(writeLines(lines, tmp))
       if (!file.rename(tmp, file.path(d, .LB_HEARTBEAT_FILE))) unlink(tmp)
-    }, error = function(e) NULL)
+    }, error = function(e) {
+      unlink(tmp)
+      .lb_sw_log_once(paste0("heartbeat:", d),
+                      sprintf("heartbeat: cannot write in %s: %s", d,
+                              conditionMessage(e)))
+    })
   }
   invisible(TRUE)
 }
@@ -566,12 +644,14 @@ write_sweep_manifest <- function(dir, args = list(), git_sha = NULL,
          dev_deps = as.list(dev_deps %||% .lb_dev_dep_sources())),
     args)
   tmp <- tempfile(pattern = "_sweep_manifest.", tmpdir = real_dir)
+  ## A write that fails leaves no temporary file in the sweep directory.
+  written <- FALSE
+  on.exit(if (!written) unlink(tmp), add = TRUE)
   jsonlite::write_json(payload, tmp, auto_unbox = TRUE, pretty = TRUE,
                        null = "null", na = "null")
-  if (!file.rename(tmp, path)) {
-    unlink(tmp)
+  if (!file.rename(tmp, path))
     stop(sprintf("write_sweep_manifest: could not rename into %s", path))
-  }
+  written <- TRUE
   invisible(path)
 }
 
@@ -649,9 +729,35 @@ write_sweep_manifest <- function(dir, args = list(), git_sha = NULL,
   vals[intersect(names(vals), .LB_CONTROLS_KEYS)]
 }
 
+## Why a control value is not usable, as one message; NULL when it is.
+## A character key takes one non-empty string.
+#' @noRd
+.lb_sw_bad_chr <- function(v) {
+  if (!is.character(v) || length(v) != 1L) return("expected one string")
+  if (is.na(v) || !nzchar(v)) return("expected a non-empty string")
+  NULL
+}
+
+## The same for an integer key: one finite whole number, `min_val` or
+## more.
+#' @noRd
+.lb_sw_bad_int <- function(v, min_val) {
+  if (!is.numeric(v) || length(v) != 1L) return("expected one number")
+  if (!is.finite(v)) return("expected a finite number")
+  if (!isTRUE(v == trunc(v))) return("expected a whole number")
+  if (v < min_val) return(sprintf("expected %d or more", as.integer(min_val)))
+  NULL
+}
+
 ## Apply controls to the state env. Returns TRUE when an SBATCH_* key
 ## changed, i.e. when the cluster configuration was rebuilt for the next
 ## launch_remote().
+##
+## The file is edited by hand while the sweep runs, so every value is
+## checked before it is used. A value that the master cannot run with is
+## logged as "CONTROL REJECTED" and the value in use stays; the function
+## signals no error, because it runs inside the poll loop and an error
+## there would stop the sweep.
 ##
 ## The name is not `.lb_apply_controls`: `R/adapter_integrated.R` owns that name
 ## for "merge the integration controls into a standata list". Both are
@@ -664,28 +770,77 @@ write_sweep_manifest <- function(dir, args = list(), git_sha = NULL,
 .lb_apply_control_vals <- function(st, vals) {
   if (is.null(vals) || !length(vals)) return(invisible(FALSE))
   rebuild <- FALSE
+  ## The function runs at each respawn check. A rejected value is logged
+  ## once and not again while the file keeps the same value.
+  if (is.null(st$CONTROL_REJECTED)) st$CONTROL_REJECTED <- list()
+  reject <- function(var, v, msg) {
+    key <- paste(format(v), collapse = " ")
+    if (identical(st$CONTROL_REJECTED[[var]], key)) return(invisible(FALSE))
+    st$CONTROL_REJECTED[[var]] <- key
+    lb_log("%s", msg)
+    invisible(TRUE)
+  }
   for (var in c("SBATCH_TIME", "SBATCH_MEM")) {
     v <- vals[[var]]
-    if (is.null(v) || !is.character(v) || identical(v, st[[var]])) next
+    if (is.null(v)) next
+    bad <- .lb_sw_bad_chr(v)
+    ## `.lb_walltime_ms()` stops on a value that is not "HH:MM:SS". It
+    ## runs before the state changes, so a rejected walltime leaves
+    ## SBATCH_TIME and SBATCH_TIME_MS as they are.
+    ms <- NA_integer_
+    if (is.null(bad) && identical(var, "SBATCH_TIME")) {
+      ms <- tryCatch(.lb_walltime_ms(v), error = function(e) NA_integer_)
+      if (!is.finite(ms)) bad <- "expected the walltime format HH:MM:SS"
+    }
+    if (!is.null(bad)) {
+      reject(var, v, sprintf("CONTROL REJECTED: %s: %s; keeping %s", var, bad,
+                             paste(format(st[[var]]), collapse = " ")))
+      next
+    }
+    st$CONTROL_REJECTED[[var]] <- NULL
+    if (identical(v, st[[var]])) next
     lb_log("CONTROL CHANGE: %s: %s -> %s", var, st[[var]], v)
     st[[var]] <- v
-    if (identical(var, "SBATCH_TIME")) st$SBATCH_TIME_MS <- .lb_walltime_ms(v)
+    if (identical(var, "SBATCH_TIME")) st$SBATCH_TIME_MS <- as.integer(ms)
     rebuild <- TRUE
   }
-  for (var in c("SBATCH_CPUS", "N_WORKERS", "MAX_ATTEMPTS",
-                "RESPAWN_INTERVAL_SEC", "REQUEUE_MAX_TRIES",
-                "LAUNCH_CHUNK")) {
+  ## The smallest value of each integer key. Zero is a value for
+  ## REQUEUE_MAX_TRIES only: with it an attempt sends no task again, and
+  ## the outer attempt stays the retry. Zero in any other key would stop
+  ## the master (no daemon, no attempt, no launch), and a
+  ## RESPAWN_INTERVAL_SEC of zero would call `squeue` on every poll tick.
+  min_int <- c(SBATCH_CPUS = 1L, N_WORKERS = 1L, MAX_ATTEMPTS = 1L,
+               RESPAWN_INTERVAL_SEC = 1L, REQUEUE_MAX_TRIES = 0L,
+               LAUNCH_CHUNK = 1L)
+  for (var in names(min_int)) {
     v <- vals[[var]]
-    if (is.null(v) || !is.numeric(v) || as.integer(v) == st[[var]]) next
+    if (is.null(v)) next
+    bad <- .lb_sw_bad_int(v, min_int[[var]])
+    if (!is.null(bad)) {
+      reject(var, v, sprintf("CONTROL REJECTED: %s: %s; keeping %d", var, bad,
+                             st[[var]]))
+      next
+    }
+    st$CONTROL_REJECTED[[var]] <- NULL
+    if (as.integer(v) == st[[var]]) next
     lb_log("CONTROL CHANGE: %s: %d -> %d", var, st[[var]], as.integer(v))
     st[[var]] <- as.integer(v)
     if (identical(var, "SBATCH_CPUS")) rebuild <- TRUE
   }
   v <- vals[["MARGIN_FACTOR"]]
-  if (!is.null(v) && is.numeric(v) && abs(v - st$MARGIN_FACTOR) > 1e-9) {
-    lb_log("CONTROL CHANGE: MARGIN_FACTOR: %.3f -> %.3f", st$MARGIN_FACTOR,
-           as.numeric(v))
-    st$MARGIN_FACTOR <- as.numeric(v)
+  if (!is.null(v)) {
+    bad <- if (!is.numeric(v) || length(v) != 1L) "expected one number"
+           else if (!is.finite(v)) "expected a finite number"
+           else if (v <= 0) "expected a positive number"
+    if (!is.null(bad))
+      reject("MARGIN_FACTOR", v,
+             sprintf("CONTROL REJECTED: MARGIN_FACTOR: %s; keeping %.3f", bad,
+                     st$MARGIN_FACTOR))
+    else if (abs(v - st$MARGIN_FACTOR) > 1e-9) {
+      lb_log("CONTROL CHANGE: MARGIN_FACTOR: %.3f -> %.3f", st$MARGIN_FACTOR,
+             as.numeric(v))
+      st$MARGIN_FACTOR <- as.numeric(v)
+    }
   }
   if (rebuild && !is.null(st$config)) {
     st$config <- cluster_config_for(st$RUNTIME$site_def %||% st$SITE,
@@ -724,7 +879,7 @@ count_slurm_jobs <- function(job_name, squeue_cmd = "squeue", timeout = 60) {
   out <- tryCatch(
     suppressWarnings(
       system2(squeue_cmd,
-              args = c("-u", Sys.getenv("USER"), "-n", job_name,
+              args = c("-u", lb_config()$user, "-n", job_name,
                        "--noheader", "--format=%i"),
               stdout = TRUE, stderr = FALSE, timeout = timeout)),
     error = function(e) NULL)
@@ -745,7 +900,13 @@ count_slurm_jobs <- function(job_name, squeue_cmd = "squeue", timeout = 60) {
 #' and waits `CANCEL_INTERVAL_SEC` between calls (`runtime$cancel_batch`,
 #' `runtime$cancel_interval_sec`).
 #'
-#' @return The number of job ids passed to `scancel`.
+#' The exit status of `scancel` decides the return value: a call that
+#' failed cancelled nothing, so the count is 0 and the failure is
+#' logged. The caller reports the count, and a count that is always 0
+#' says that the pool cannot be shrunk on this site.
+#'
+#' @return The number of job ids that `scancel` accepted; 0 when the
+#'   call failed.
 #' @noRd
 scancel_excess_pending <- function(job_name, n_cancel, squeue_cmd = "squeue",
                                    scancel_cmd = "scancel") {
@@ -754,7 +915,7 @@ scancel_excess_pending <- function(job_name, n_cancel, squeue_cmd = "squeue",
   ids <- tryCatch(
     suppressWarnings(
       system2(squeue_cmd,
-              args = c("-u", Sys.getenv("USER"), "-n", job_name,
+              args = c("-u", lb_config()$user, "-n", job_name,
                        "-t", "PENDING", "--noheader", "--format=%i"),
               stdout = TRUE, stderr = FALSE)),
     error = function(e) character(0),
@@ -762,10 +923,18 @@ scancel_excess_pending <- function(job_name, n_cancel, squeue_cmd = "squeue",
   ids <- ids[nzchar(ids)]
   if (!length(ids)) return(0L)
   to_cancel <- ids[seq_len(min(length(ids), n_cancel))]
-  tryCatch(
-    system2(scancel_cmd, args = c("--state=PENDING", to_cancel),
-            stdout = FALSE, stderr = FALSE),
-    error = function(e) NULL)
+  status <- tryCatch(
+    suppressWarnings(
+      system2(scancel_cmd, args = c("--state=PENDING", to_cancel),
+              stdout = FALSE, stderr = FALSE)),
+    error = function(e) conditionMessage(e))
+  code <- suppressWarnings(as.integer(status))
+  if (length(code) != 1L || is.na(code) || code != 0L) {
+    lb_log("scancel FAILED (%s, %d id(s)): %s; the pool was not shrunk",
+           scancel_cmd, length(to_cancel),
+           paste(format(status), collapse = " "))
+    return(0L)
+  }
   length(to_cancel)
 }
 

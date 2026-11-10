@@ -32,6 +32,39 @@ test_that("safe_saveRDS refuses to write through a symlink", {
   expect_identical(readRDS(target), "canonical")
 })
 
+test_that("a refused write keeps the symlink at the destination", {
+  dir <- new_tempdir()
+  protected <- file.path(dir, "refs")
+  dir.create(protected)
+  target <- file.path(dir, "canonical.rds")
+  saveRDS("canonical", target)
+  link <- file.path(protected, "link.rds")
+  skip_if_not(file.symlink(target, link), "filesystem does not support symlinks")
+  ## The protected-tree refusal comes before the removal of the link, so
+  ## a refused write changes nothing.
+  expect_error(safe_saveRDS("new", link, protect = protected), "protected tree")
+  expect_identical(Sys.readlink(link), target)
+  expect_identical(readRDS(target), "canonical")
+  ## The same order for the overwrite refusal.
+  link2 <- file.path(dir, "second_link.rds")
+  skip_if_not(file.symlink(target, link2), "filesystem does not support symlinks")
+  expect_error(safe_saveRDS("new", link2, overwrite = FALSE), "overwrite = FALSE")
+  expect_identical(Sys.readlink(link2), target)
+  expect_identical(readRDS(target), "canonical")
+})
+
+test_that("a failed write leaves no temporary file", {
+  dir <- new_tempdir()
+  ## A list of 40000 levels exhausts the C stack of the serializer, so
+  ## the write fails after the temporary file is open.
+  deep <- 1
+  for (i in seq_len(40000)) deep <- list(deep)
+  res <- tryCatch(safe_saveRDS(deep, file.path(dir, "obj.rds")),
+                  error = function(e) e)
+  skip_if(!inherits(res, "error"), "the deep list was serialized")
+  expect_length(list.files(dir, all.files = TRUE, no.. = TRUE), 0L)
+})
+
 test_that("safe_saveRDS refuses a protected tree", {
   dir <- new_tempdir()
   protected <- file.path(dir, "refs")
@@ -84,6 +117,29 @@ test_that("copy_stan_with_includes follows includes transitively", {
   expect_identical(basename(dest), "top.stan")
   expect_setequal(list.files(dest_dir),
                   c("top.stan", "helper.stanfunctions", "deep.stanfunctions"))
+})
+
+test_that("copy_stan_with_includes copies an include of a subdirectory", {
+  src_dir <- new_tempdir()
+  dest_dir <- new_tempdir()
+  dir.create(file.path(src_dir, "sub"))
+  writeLines(c("#include sub/helper.stanfunctions", "model {}"),
+             file.path(src_dir, "top.stan"))
+  writeLines("real f(real x) { return x; }",
+             file.path(src_dir, "sub", "helper.stanfunctions"))
+
+  dest <- copy_stan_with_includes(file.path(src_dir, "top.stan"), dest_dir)
+  expect_identical(basename(dest), "top.stan")
+  expect_true(file.exists(file.path(dest_dir, "sub", "helper.stanfunctions")))
+})
+
+test_that("copy_stan_with_includes stops when the top-level file is absent", {
+  src_dir <- new_tempdir()
+  dest_dir <- new_tempdir()
+  expect_error(copy_stan_with_includes(file.path(src_dir, "absent.stan"),
+                                       dest_dir),
+               "absent.stan")
+  expect_length(list.files(dest_dir), 0L)
 })
 
 test_that("copy_stan_with_includes names a missing include", {
