@@ -70,6 +70,24 @@ test_that(".lb_dev_dep_sources reports the git HEAD and a dirty tree", {
   expect_identical(.lb_dev_dep_sources(cfg)[["iwmm"]], "feedface0123")
 })
 
+test_that("the resume checks use the one rep-output pattern", {
+  ## One pattern for every resume check (`lb_dev_dep_conflict()`,
+  ## `lb_mm_tail_conflict()`, `lb_user_method_conflict()`,
+  ## `lb_sampler_conflict()`). The IJ sidecar is not rep output: a
+  ## directory that holds it alone holds no result.
+  hit <- function(x) grepl(LB_REP_OUTPUT_PATTERN, x)
+  expect_true(hit("sleep_rep001.rds"))
+  expect_true(hit("sleep_rep0001.rds"))
+  expect_true(hit("sleep_rep001_folds"))
+  expect_false(hit("sleep_rep001_ij.rds"))
+  expect_false(hit("_sweep_manifest.json"))
+  ## Every check reads the constant and holds no copy of it.
+  src <- unlist(lapply(c("config.R", "sweep_cli.R", "sweep_sampler.R"),
+                       function(f) readLines(testthat::test_path("..", "..", "R", f),
+                                             warn = FALSE)))
+  expect_length(grep("_rep\\[0-9\\]\\+\\(", src, value = TRUE), 1L)
+})
+
 test_that("lb_config reads the daemon log directory", {
   withr::local_envvar(LOOBENCH_DAEMON_LOG_DIR = "")
   expect_identical(lb_config()$daemon_log_dir, "")

@@ -118,7 +118,8 @@ sweep_job_script <- function(site, sweep_args, workers, mem, time,
   pre <- sub("^[[:space:]]+", "", strsplit(pre, "\n", fixed = TRUE)[[1L]])
   pre <- pre[nzchar(pre)]
   call <- c(shQuote(sweep_args), "--site", "local", "--workers", workers,
-            if (nzchar(cmdstan)) c("--cmdstan", shQuote(cmdstan)))
+            if (nzchar(cmdstan) && !("--cmdstan" %in% sweep_args))
+              c("--cmdstan", shQuote(cmdstan)))
   body <- c(
     sprintf("cd %s", shQuote(pkg_dir)),
     "echo \"host  : $(hostname)\"",

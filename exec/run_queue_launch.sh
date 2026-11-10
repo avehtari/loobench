@@ -18,7 +18,9 @@
 #
 # One queue at a time: the session name is fixed (`lbqueue`) and the
 # launcher refuses when it exists. Two queues would read one state file
-# and double-submit every row.
+# and double-submit every row. The launcher therefore always gives
+# run_queue.R the state path as `--state <path>`: the process guard and
+# `stop` find a running queue by those two words in its argument list.
 #
 # `stop` kills the queue only. It does not stop the running masters and
 # their SLURM daemons, for two reasons:
@@ -70,6 +72,9 @@ queue_pids_mine() {
   local pid args
   for pid in $(queue_pids); do
     args=$(ps -o args= -p "$pid" 2>/dev/null)
+    # Both forms of the flag: this launcher writes `--state <path>`, and
+    # a queue started by hand can write `--state=<path>`.
+    args=${args//--state=/--state }
     case " $args " in
       *" --state $STATE_DIR/state.csv "*|*" --state $STATE "*) echo "$pid" ;;
     esac
@@ -159,7 +164,24 @@ if [ $# -ge 1 ]; then
   [ "$1" = "--" ] || die "queue arguments must follow '--'"
   shift
 fi
-QUEUE_ARGS=("$@")
+# `--state=<path>` and `--state <path>` are one argument in two forms.
+# The path check below, the process guard and `stop` read the second
+# form, so the `=` form is rewritten here.
+QUEUE_ARGS=()
+for a in "$@"; do
+  case "$a" in
+    --state=*) QUEUE_ARGS+=(--state "${a#--state=}") ;;
+    *)         QUEUE_ARGS+=("$a") ;;
+  esac
+done
+# The R process always receives the state path. `queue_pids_mine` and
+# `stop --confirm` find a running queue by these two words in its
+# argument list. Without them the second-queue guard passes, two queues
+# read one state file, and every row is submitted twice.
+case " ${QUEUE_ARGS[*]-} " in
+  *" --state "*) ;;
+  *) QUEUE_ARGS+=(--state "$STATE_DIR/state.csv") ;;
+esac
 
 command -v tmux >/dev/null 2>&1 || die "tmux is not on the PATH"
 [ -d "$LOOBENCH_DIR" ] || die "LOOBENCH_DIR does not exist: $LOOBENCH_DIR"
@@ -188,11 +210,8 @@ if [ -n "${OTHERS// /}" ]; then
   echo "note: other run_queue.R process(es) run on a different state file (pid $OTHERS); their worker caps add up."
 fi
 case " ${QUEUE_ARGS[*]} " in
-  *" --state "*)
-    case " ${QUEUE_ARGS[*]} " in
-      *" --state $STATE_DIR/state.csv "*) ;;
-      *) die "the --state argument must be $STATE_DIR/state.csv (LOOBENCH_QUEUE_DIR=$STATE_DIR); the guard compares that path" ;;
-    esac ;;
+  *" --state $STATE_DIR/state.csv "*|*" --state $STATE "*) ;;
+  *) die "the --state argument must be $STATE_DIR/state.csv or $STATE (LOOBENCH_QUEUE_DIR=$STATE_DIR); the guard compares that path" ;;
 esac
 
 # ── launch ────────────────────────────────────────────────────────────
@@ -244,7 +263,7 @@ tmux has-session -t "=$SESSION" 2>/dev/null \
   || die "the tmux session stopped at once; read $LOOBENCH_DIR/$LOG"
 
 echo "launched run_queue.R in tmux session '$SESSION'"
-echo "  args    : ${QUEUE_ARGS[*]:-(defaults)}"
+echo "  args    : ${QUEUE_ARGS[*]}"
 echo "  attach  : ssh login.cluster.example -t 'tmux attach -t $SESSION'"
 echo "  log     : $LOOBENCH_DIR/$LOG"
 echo "  state   : $STATE"

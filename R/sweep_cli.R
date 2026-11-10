@@ -61,27 +61,62 @@ LB_SWEEP_USAGE <- paste(
   out
 }
 
-.lb_flag_value <- function(argv, flag) {
+## The value of one flag. No value of a flag of this package starts with
+## `--`, so a word that does means that the value is missing: `--time
+## --test` took the switch as the walltime and turned it on as well.
+##
+## `who` names the script in the message. `exec/run_queue.R` reads its
+## own flags with this function.
+.lb_flag_value <- function(argv, flag, who = "run_sweep.R") {
   i <- match(flag, argv)
   if (is.na(i)) return(NULL)
   if (i == length(argv))
-    stop(sprintf("run_sweep.R: %s needs a value", flag))
-  argv[[i + 1L]]
+    stop(sprintf("%s: %s needs a value", who, flag))
+  v <- argv[[i + 1L]]
+  if (grepl("^--", v))
+    stop(sprintf("%s: %s needs a value, got the flag %s", who, flag, v))
+  v
+}
+
+## Refuse a flag that the command line holds twice. The first value won,
+## so `--methods psis --methods mixis` ran `psis` alone.
+.lb_check_repeated_flags <- function(argv, who = "run_sweep.R") {
+  flags <- grep("^--", as.character(argv), value = TRUE)
+  dup <- unique(flags[duplicated(flags)])
+  if (!length(dup)) return(invisible(argv))
+  hint <- if ("--config" %in% dup)
+            paste0("\ngive --config once, as one comma list: ",
+                   "--config m.key1=1,m.key2=2")
+          else ""
+  stop(sprintf("%s: flag(s) given more than once: %s%s", who,
+               paste(dup, collapse = ", "), hint))
 }
 
 ## Method and cell lists arrive as `a,b` from a shell and as `a+b` from
 ## `sbatch --export` (which splits its own value on commas; see the
-## Makefile's `+` convention) and as `a;b` from sweeps.csv.
+## Makefile's `+` convention) and as `a;b` from sweeps.csv. A repeated
+## id is kept once, in the order of the first use: `--models sleep,sleep`
+## is one cell.
 .lb_split_ids <- function(x) {
   if (is.null(x) || !nzchar(x)) return(character(0))
   out <- strsplit(x, "[,+[:space:];]+")[[1L]]
-  out[nzchar(out)]
+  unique(out[nzchar(out)])
 }
 
-.lb_int <- function(x, flag) {
-  v <- suppressWarnings(as.integer(x))
-  if (length(v) != 1L || is.na(v))
-    stop(sprintf("run_sweep.R: %s must be an integer, got '%s'", flag, x))
+## A whole-number flag value. Digits only, so `--reps 1.5` and
+## `--reps -5` stop here instead of becoming 1 and -5. `min` is the
+## lowest value the flag takes; `NA` means no lower bound.
+.lb_int <- function(x, flag, who = "run_sweep.R", min = NA_integer_) {
+  s <- trimws(paste(as.character(x), collapse = " "))
+  if (!grepl("^[0-9]+$", s))
+    stop(sprintf("%s: %s must be an integer of digits only, got '%s'", who,
+                 flag, s))
+  v <- suppressWarnings(as.integer(s))
+  if (is.na(v))
+    stop(sprintf("%s: %s is above the largest integer, got '%s'", who, flag, s))
+  if (!is.na(min) && v < min)
+    stop(sprintf("%s: %s must be at least %d, got %d", who, flag,
+                 as.integer(min), v))
   v
 }
 
@@ -202,6 +237,7 @@ parse_sweep_args <- function(argv,
                  paste(c(LB_SWEEP_VALUE_FLAGS, LB_SWEEP_SWITCHES),
                        collapse = " "),
                  LB_SWEEP_USAGE))
+  .lb_check_repeated_flags(argv, "run_sweep.R")
   ## A word that is neither a flag nor the value of a value flag is an
   ## error. If it were ignored, `--methods a b` would run `a` only.
   is_value <- c(FALSE, utils::head(argv, -1L) %in% LB_SWEEP_VALUE_FLAGS)
@@ -353,7 +389,10 @@ parse_sweep_args <- function(argv,
     stop(sprintf("run_sweep.R: --site must be one of %s, got '%s'; for another SLURM cluster use --site-file",
                  paste(.lb_sweep_sites(), collapse = "|"), site))
 
-  opt_int <- function(f) if (given(f)) .lb_int(val(f), f) else NA_integer_
+  ## `min`: the pool size, the fold batch and the CPU count of a daemon
+  ## are counts of one or more. A value below one stops with a message.
+  opt_int <- function(f, min = NA_integer_)
+    if (given(f)) .lb_int(val(f), f, min = min) else NA_integer_
   opt_chr <- function(f) if (given(f)) val(f) else NA_character_
 
   ## ── tag: explicit > manifest row > none ───────────────────────────
@@ -369,9 +408,10 @@ parse_sweep_args <- function(argv,
        S = S, reps = reps, reps_from = reps_from,
        tag = tag,
        root = if (given("--root")) val("--root") else root_default,
-       workers = opt_int("--workers"), batch_size = opt_int("--batch-size"),
+       workers = opt_int("--workers", min = 1L),
+       batch_size = opt_int("--batch-size", min = 1L),
        time = opt_chr("--time"), mem = opt_chr("--mem"),
-       cpus = opt_int("--cpus"), job_name = opt_chr("--job-name"),
+       cpus = opt_int("--cpus", min = 1L), job_name = opt_chr("--job-name"),
        site = site, site_source = site_source, site_file = site_file,
        controls_file = opt_chr("--controls-file"),
        cmdstan = opt_chr("--cmdstan"),
@@ -458,6 +498,23 @@ lb_parse_config <- function(s, registry = .lb_method_set()) {
 ## must stop the launch before any task runs.
 .LB_CONFIG_ENUM <- list(tail_reff = LB_MM_TAIL_REFF)
 
+## The retry counts that the proposal-seed layout bounds, and the
+## methods that read them as such. `mlbridge_marg` takes one proposal
+## seed per try (`.lb_es_proposal_seed()`, R/fit.R), and the layout has
+## [LB_PROPOSAL_MAX_TRY] slots per stream. A count above that stops
+## inside the task, after every fit of the fold. The other `marg`
+## methods read the same keys as a marginal-fit retry count, which has
+## no such bound.
+.LB_CONFIG_TRY_KEYS    <- c("n_try_full", "n_try_fold")
+.LB_CONFIG_TRY_METHODS <- "mlbridge_marg"
+
+## Is `v` one whole number in `1:hi`?
+.lb_whole_in <- function(v, hi) {
+  n <- suppressWarnings(as.integer(v))
+  length(v) == 1L && !is.na(n) && n >= 1L && n <= hi &&
+    isTRUE(all.equal(as.numeric(n), suppressWarnings(as.numeric(v))))
+}
+
 ## Check the values of a config patch and return it. The patch is a
 ## named list of named lists (`lb_parse_config()` output, or the
 ## `config` argument of `run_sweep()`). `who` names the source in the
@@ -466,6 +523,14 @@ lb_check_config <- function(config, who = "config") {
   for (id in names(config %||% list())) {
     keys <- config[[id]]
     for (key in names(keys %||% list())) {
+      if (id %in% .LB_CONFIG_TRY_METHODS && key %in% .LB_CONFIG_TRY_KEYS &&
+          !.lb_whole_in(keys[[key]], LB_PROPOSAL_MAX_TRY))
+        stop(sprintf(paste0("%s: method '%s' key '%s' takes one whole number ",
+                            "in 1:%d (the proposal seed layout has %d slots ",
+                            "per stream), not %s"), who, id, key,
+                     LB_PROPOSAL_MAX_TRY, LB_PROPOSAL_MAX_TRY,
+                     paste(utils::head(format(keys[[key]]), 3L), collapse = ", ")),
+             call. = FALSE)
       ok <- .LB_CONFIG_ENUM[[key]]
       if (is.null(ok)) next
       v <- keys[[key]]
@@ -818,7 +883,7 @@ lb_mm_tail_conflict <- function(dir, cell, methods, config = NULL) {
   none <- list(error = NULL)
   ids <- .lb_tail_reff_ids(methods)
   if (!length(ids) || !dir.exists(dir)) return(none)
-  if (!length(list.files(dir, pattern = "_rep[0-9]+(\\.rds|_folds)$"))) return(none)
+  if (!length(list.files(dir, pattern = LB_REP_OUTPUT_PATTERN))) return(none)
   have <- .lb_arm_columns(dir)
   ids <- Filter(function(id) sprintf("elpd_%s", id) %in% have, ids)
   if (!length(ids)) return(none)
@@ -1012,7 +1077,7 @@ lb_user_method_conflict <- function(dir, cell, methods, user_methods) {
   none <- list(error = NULL, info = NULL)
   recs <- lb_sweep_user_methods(user_methods, methods)
   if (is.null(recs) || !dir.exists(dir)) return(none)
-  if (!length(list.files(dir, pattern = "_rep[0-9]+(\\.rds|_folds)$"))) return(none)
+  if (!length(list.files(dir, pattern = LB_REP_OUTPUT_PATTERN))) return(none)
   mf <- file.path(dir, "_sweep_manifest.json")
   old <- if (file.exists(mf))
            tryCatch(jsonlite::read_json(mf, simplifyVector = TRUE),
@@ -1174,7 +1239,10 @@ lb_job_name <- function(cells) {
   ## takes precedence over an explicit `--batch-size`.
   runtime <- list(batch_size = if (is.na(args$batch_size)) NULL else args$batch_size,
                   config = lb_ij_config(args$config, args$ij_mcse))
-  cells <- lapply(args$models, function(id) {
+  ## Each cell returns its plan and its own warning; the collection is
+  ## below. A warning written into `warn` from inside the call would
+  ## depend on the order in which `lapply()` evaluates the cells.
+  built <- lapply(args$models, function(id) {
     spec    <- resolve_model(id)
     methods <- resolve_methods(args$methods, spec)
     if (!length(methods))
@@ -1185,23 +1253,25 @@ lb_job_name <- function(cells) {
     entries <- .lb_method_set()[methods]
     slow    <- any(vapply(entries, function(e) identical(e$cost, "slow"), logical(1)))
     nf <- as.integer(fold_count(spec))
-    if (is.na(nf))
-      warn <<- c(warn, sprintf("%s: fold count unknown (cell data absent); planning 1 task per rep",
-                               id))
     bs <- .lb_plan_batch_size(spec, methods, nf,
                               if (is.na(args$batch_size)) NULL else args$batch_size,
                               runtime)
     n_batches <- if (args$test) 1L
                  else if (is.na(nf)) 1L
                  else length(partition_folds(nf, bs))
-    list(id = id, spec = spec, methods = methods, S = S, n_folds = nf,
-         batch_size = as.integer(bs), n_batches = as.integer(n_batches),
-         cost = if (slow) "slow" else "fast",
-         week_long = isTRUE(spec$week_long),
-         tasks = as.integer(n_batches) * as.integer(args$reps),
-         resources = spec$resources)
+    list(cell = list(id = id, spec = spec, methods = methods, S = S, n_folds = nf,
+                     batch_size = as.integer(bs), n_batches = as.integer(n_batches),
+                     cost = if (slow) "slow" else "fast",
+                     week_long = isTRUE(spec$week_long),
+                     tasks = as.integer(n_batches) * as.integer(args$reps),
+                     resources = spec$resources),
+         warn = if (is.na(nf))
+                  sprintf("%s: fold count unknown (cell data absent); planning 1 task per rep",
+                          id))
   })
+  cells <- lapply(built, `[[`, "cell")
   names(cells) <- args$models
+  warn <- c(warn, unlist(lapply(built, `[[`, "warn"), use.names = FALSE))
 
   n_tasks <- sum(vapply(cells, function(c) c$tasks, integer(1)))
   time <- if (!is.na(args$time)) args$time

@@ -110,7 +110,7 @@ lb_sampler_label <- function(patch) {
 #' @noRd
 lb_sampler_conflict <- function(dir, cell, S, sampler) {
   if (!dir.exists(dir)) return(NULL)
-  out <- list.files(dir, pattern = "_rep[0-9]+(\\.rds|_folds)$")
+  out <- list.files(dir, pattern = LB_REP_OUTPUT_PATTERN)
   if (!length(out)) return(NULL)
   mf <- file.path(dir, "_sweep_manifest.json")
   old <- if (file.exists(mf))

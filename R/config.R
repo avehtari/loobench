@@ -176,6 +176,13 @@ lb_load_dev_deps <- function(quiet = TRUE) {
                      use.names = FALSE)))
 }
 
+## Output of one rep in a sweep directory: the per-rep file
+## `<cell>_rep<NNN>.rds` or the checkpoint directory
+## `<cell>_rep<NNN>_folds`. The resume checks of a launch use it to see
+## whether a directory already holds output. The IJ sidecar
+## `<cell>_rep<NNN>_ij.rds` is not output of this kind.
+LB_REP_OUTPUT_PATTERN <- "_rep[0-9]+(\\.rds|_folds)$"
+
 ## A launch into a directory that already holds output, compared with
 ## the commits of the checkouts that the cell's methods call. Returns
 ## `list(error, warning)`, each NULL or one message:
@@ -192,7 +199,7 @@ lb_dev_dep_conflict <- function(dir, cell, methods, current) {
   none <- list(error = NULL, warning = NULL)
   deps <- .lb_methods_dev_deps(methods)
   if (!length(deps) || !dir.exists(dir)) return(none)
-  if (!length(list.files(dir, pattern = "_rep[0-9]+(\\.rds|_folds)$"))) return(none)
+  if (!length(list.files(dir, pattern = LB_REP_OUTPUT_PATTERN))) return(none)
   mf <- file.path(dir, "_sweep_manifest.json")
   old <- if (file.exists(mf))
            tryCatch(jsonlite::read_json(mf, simplifyVector = TRUE),

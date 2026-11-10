@@ -112,6 +112,35 @@ test_that("--rows reads ranges, single rows and a mixture", {
   expect_error(Q$queue_parse_rows("a:b"), "--rows cannot read")
 })
 
+test_that("a cap, an interval or a try count below its floor is refused", {
+  ## These values go straight into the loop: `--poll-sec 0` polls
+  ## without a pause, `--max-masters 0` launches nothing and keeps
+  ## polling, and a negative claim cap refuses every row.
+  for (f in c("--max-masters", "--worker-cap", "--poll-sec", "--max-tries"))
+    expect_error(Q$queue_parse_args(c(f, "0")), "at least 1")
+  expect_error(Q$queue_parse_args(c("--claim-cap-cpu-min", "-1")), "at least 0")
+  a <- Q$queue_parse_args(c("--max-masters", "1", "--worker-cap", "1",
+                            "--poll-sec", "1", "--max-tries", "1",
+                            "--claim-cap-cpu-min", "0"))
+  expect_equal(c(a$max_masters, a$worker_cap, a$poll_sec, a$max_tries),
+               rep(1L, 4L))
+  expect_equal(a$claim_cap_cpu_min, 0)
+})
+
+test_that("the queue refuses a repeated flag, a flag as a value and a decimal", {
+  ## The first value won, so `--rows 1:3 --rows 7` ran rows 1 to 3.
+  expect_error(Q$queue_parse_args(c("--rows", "1:3", "--rows", "7")),
+               "more than once")
+  ## `--state --dry-run` took the switch as the state path.
+  expect_error(Q$queue_parse_args(c("--state", "--dry-run")), "needs a value")
+  expect_error(Q$queue_parse_args(c("--max-masters", "2.5")),
+               "must be an integer")
+  expect_error(Q$queue_parse_args(c("--poll-sec", "-120")),
+               "must be an integer")
+  ## A row named twice is one row.
+  expect_equal(Q$queue_parse_rows("3,3,1"), c(1L, 3L))
+})
+
 ## ── 2. the schedule on the real manifest ──────────────────────────────
 
 test_that("the dry-run schedule is the whole manifest, minus the skipped rows", {
@@ -483,6 +512,23 @@ test_that("a saved state is merged into a freshly planned schedule", {
   expect_equal(m4$status[6L], "pending")
 })
 
+test_that("a row that the selection does not skip queues again after a restart", {
+  ## `--include-nondefault` makes a skipped row `pending` in the fresh
+  ## schedule. The saved `skipped` records the earlier selection, not
+  ## the history of the row, so the row must run.
+  sched <- fake_schedule(3)
+  saved <- Q$queue_state_new(sched)
+  saved$status <- c("skipped", "done", "skipped")
+  m <- Q$queue_state_merge(Q$queue_state_new(sched), saved)
+  expect_equal(m$status, c("pending", "done", "pending"))
+  expect_equal(m$tries, rep(0L, 3L))
+  ## A row that the fresh schedule still skips stays skipped.
+  sched2 <- sched
+  sched2$status[3L] <- "skipped"
+  expect_equal(Q$queue_state_merge(Q$queue_state_new(sched2), saved)$status[3L],
+               "skipped")
+})
+
 test_that("q_progress counts assembled per-rep files, not IJ sidecars", {
   ## The glob `<cell>_rep*.rds` also matches `<cell>_rep001_ij.rds`; a
   ## count based on it reports more than 100/100 for an `ij` row.
@@ -499,6 +545,18 @@ test_that("q_progress counts assembled per-rep files, not IJ sidecars", {
   dir.create(file.path(dir, sprintf("%s_rep004_folds", cell)))
   saveRDS(1, file.path(dir, sprintf("%s_rep004_folds", cell), "fold0001.rds"))
   expect_equal(Q$q_progress(root, cell, 4000L, "ij"), 3L)
+})
+
+test_that("q_progress counts a rep number of more than three digits", {
+  ## `--reps-from 1000` writes `<cell>_rep1000.rds`. A count that reads
+  ## three digits only reports such a sweep as 0 of 100 for ever.
+  d <- new_tempdir()
+  root <- file.path(d, "refs")
+  dir <- Q$queue_resume_dir(root, "sleep", 4000L, "fast")
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  for (f in c("sleep_rep001.rds", "sleep_rep1000.rds", "sleep_rep001_ij.rds"))
+    saveRDS(1, file.path(dir, f))
+  expect_equal(Q$q_progress(root, "sleep", 4000L, "fast"), 2L)
 })
 
 test_that("a merge keeps the launched resources of a row that was launched", {
@@ -607,6 +665,36 @@ test_that("a restart adopts the masters that are still running", {
   expect_equal(st2$status[1L], "running")
 })
 
+test_that("an adopted row holds the budget share, not the planned pool", {
+  ## The schedule plans 150 workers for an 800-task row. A row whose
+  ## master already runs must count as the share that a launch would
+  ## have given it. With the plan value the queue counts 150 of 120
+  ## workers in use and holds every pending row.
+  args <- Q$queue_parse_args(c("--worker-cap", "120", "--max-masters", "5",
+                               "--state", file.path(withr::local_tempdir(),
+                                                    "state.csv")))
+  sched <- fake_schedule(2)
+  state <- Q$queue_state_new(sched)
+  expect_equal(state$workers[1L], 150L)
+  out <- Q$queue_step_launch(state, sched, args, "exec", poll = 1L,
+                             alive = function(s) identical(s, sched$session[1L]),
+                             launch = function(cand, ...)
+                               if (identical(as.character(cand$session),
+                                             sched$session[1L]))
+                                 stop("must not launch an adopted row")
+                               else launch_ok(),
+                             sleep_fn = no_sleep, log_fn = quiet)
+  expect_equal(out$status[1L], "running")
+  expect_lte(out$workers[1L], args$worker_cap)
+  expect_equal(out$claim_cpu_min[1L],
+               out$workers[1L] * sched$cpus[1L] * sched$walltime_min[1L])
+  ## The second row then starts inside the caps as well.
+  run <- out[out$status %in% "running", , drop = FALSE]
+  expect_equal(nrow(run), 2L)
+  expect_lte(sum(run$workers), args$worker_cap)
+  expect_lte(sum(run$claim_cpu_min), args$claim_cap_cpu_min)
+})
+
 ## ── 7. the launch command line ────────────────────────────────────────
 
 test_that("the launcher command carries the manifest row and the tag", {
@@ -667,6 +755,28 @@ test_that("--batch-size is passed only for a row the queue sized", {
   old <- sched[, setdiff(names(sched), c("batch", "batch_arg")), drop = FALSE]
   expect_false("--batch-size" %in%
                  Q$queue_launch_cmd(old[1L, ], 40L, args, EXEC)$args)
+})
+
+test_that("the call of the launcher quotes every argument", {
+  ## `system2()` quotes the command and not the arguments, so a path
+  ## with a space in it became two arguments and the launcher read the
+  ## second half as a flag.
+  skip_if(!nzchar(Sys.which("sh")), "sh not found")
+  d <- withr::local_tempdir()
+  exec_dir <- file.path(d, "my exec")
+  dir.create(exec_dir)
+  seen <- file.path(d, "args.txt")
+  sh <- file.path(exec_dir, "run_sweep_launch.sh")
+  writeLines(c("#!/bin/sh",
+               sprintf("printf '%%s\\n' \"$@\" > %s", shQuote(seen))), sh)
+  Sys.chmod(sh, "0755")
+  args <- Q$queue_parse_args(c("--cmdstan-isc", file.path(d, "cmdstan la isc")))
+  sched <- fake_schedule(1)
+  sched$needs_isc <- TRUE
+  res <- Q$q_launch(sched[1L, ], 40L, args, exec_dir)
+  expect_true(res$ok, info = res$output)
+  expect_identical(readLines(seen),
+                   Q$queue_launch_cmd(sched[1L, ], 40L, args, exec_dir)$args)
 })
 
 test_that("a launcher refusal leaves the row pending", {
@@ -771,6 +881,43 @@ test_that("a manifest without the ij_mcse column is refused, not guessed", {
                "shipped inst/manifest/sweeps.csv", fixed = TRUE)
   expect_error(Q$queue_row_all_folds(old[1L, , drop = FALSE], "cvbridge"),
                "ij_mcse")
+})
+
+test_that("a broken all_folds lookup stops the planning", {
+  skip_if_not(file.exists(MANIFEST))
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  row <- man[!man$ij_mcse, , drop = FALSE][1L, , drop = FALSE]
+  expect_false(Q$queue_row_all_folds(row, "cvbridge"))
+  ## An error in the registry lookup is a defect, not "this row needs no
+  ## all-folds task". Read as FALSE, it splits the rep of an all_folds
+  ## row into eight tasks, and the worker refuses every one of them
+  ## after SLURM allocated the pool.
+  testthat::local_mocked_bindings(
+    .lb_needs_all_folds = function(...) stop("the lookup is broken"),
+    .package = "loobench")
+  expect_error(Q$queue_row_all_folds(row, "cvbridge"), "the lookup is broken")
+})
+
+test_that("the planner reports the warnings of a row", {
+  skip_if_not(file.exists(MANIFEST))
+  args <- Q$queue_parse_args(c("--queue", MANIFEST))
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  man$row_k <- seq_len(nrow(man))
+  row <- man[man$cell == "sleep" & man$tag == "fast" & man$S == 4000L, ,
+             drop = FALSE][1L, , drop = FALSE]
+  seen <- character(0)
+  rec <- function(fmt, ...) seen <<- c(seen, sprintf(fmt, ...))
+  pl <- Q$queue_plan_row(row, args, Q$queue_sweep_env(EXEC),
+                         fold_count = function(spec) NA_integer_, log_fn = rec)
+  ## Without a fold count the plan is one task per rep. The user must
+  ## read why, because the row then needs a walltime for a whole rep.
+  expect_equal(pl$n_tasks, pl$reps)
+  expect_true(any(grepl("fold count unknown", seen, fixed = TRUE)))
+  expect_true(any(grepl(sprintf("row %d", row$row_k), seen, fixed = TRUE)))
+  ## A row whose cell data is on this machine reports nothing.
+  seen <- character(0)
+  Q$queue_plan_row(row, args, Q$queue_sweep_env(EXEC), log_fn = rec)
+  expect_length(seen, 0L)
 })
 
 test_that("the schedule passes --ij-mcse on exactly the IJ rows", {

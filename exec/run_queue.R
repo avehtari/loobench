@@ -149,47 +149,37 @@ LB_QUEUE_USAGE <- paste(
   "exit status: 0 all rows done, 1 otherwise",
   sep = "\n")
 
+## The package defines this operator in `R/utils.R` and does not export
+## it, so a script environment cannot reach that definition.
 `%||%` <- function(a, b) if (is.null(a) || length(a) == 0L) b else a
 
 ## ── Argument parsing (pure) ───────────────────────────────────────────
+##
+## The flag helpers below are the ones of the sweep CLI
+## (`R/sweep_cli.R`), with the name of this script in their messages.
+## The main body loads the package before it parses its arguments, so
+## the queue calls those functions and keeps no copy of them: one
+## accepted flag form for both command lines.
 
-.q_normalise_argv <- function(argv) {
-  argv <- as.character(argv)
-  out <- character(0)
-  for (a in argv) {
-    if (grepl("^--[A-Za-z0-9-]+=", a))
-      out <- c(out, sub("=.*$", "", a), sub("^[^=]*=", "", a))
-    else out <- c(out, a)
-  }
-  out
-}
+.q_normalise_argv <- function(argv) loobench:::.lb_normalise_argv(argv)
 
-.q_value <- function(argv, flag) {
-  i <- match(flag, argv)
-  if (is.na(i)) return(NULL)
-  if (i == length(argv)) stop(sprintf("run_queue.R: %s needs a value", flag))
-  argv[[i + 1L]]
-}
+.q_value <- function(argv, flag)
+  loobench:::.lb_flag_value(argv, flag, who = "run_queue.R")
 
-.q_int <- function(x, flag) {
-  v <- suppressWarnings(as.integer(x))
-  if (length(v) != 1L || is.na(v))
-    stop(sprintf("run_queue.R: %s must be an integer, got '%s'", flag, x))
-  v
-}
+.q_int <- function(x, flag, min = NA_integer_)
+  loobench:::.lb_int(x, flag, who = "run_queue.R", min = min)
 
-.q_num <- function(x, flag) {
+.q_num <- function(x, flag, min = NA_real_) {
   v <- suppressWarnings(as.numeric(x))
   if (length(v) != 1L || is.na(v))
     stop(sprintf("run_queue.R: %s must be a number, got '%s'", flag, x))
+  if (!is.na(min) && v < min)
+    stop(sprintf("run_queue.R: %s must be at least %s, got %s", flag,
+                 format(min), format(v)))
   v
 }
 
-.q_split <- function(x) {
-  if (is.null(x) || !nzchar(x)) return(character(0))
-  out <- strsplit(x, "[,+[:space:];]+")[[1L]]
-  out[nzchar(out)]
-}
+.q_split <- function(x) loobench:::.lb_split_ids(x)
 
 #' Expand a `--rows` specification
 #'
@@ -235,6 +225,7 @@ queue_parse_args <- function(argv) {
                  paste(unknown, collapse = ", "),
                  paste(c(LB_QUEUE_VALUE_FLAGS, LB_QUEUE_SWITCHES),
                        collapse = " "), LB_QUEUE_USAGE))
+  loobench:::.lb_check_repeated_flags(argv, "run_queue.R")
   given <- function(f) f %in% argv
   val   <- function(f) .q_value(argv, f)
   warn  <- character(0)
@@ -263,17 +254,23 @@ queue_parse_args <- function(argv) {
                else file.path("inst", "manifest", "sweeps.csv"),
        rows = queue_parse_rows(if (given("--rows")) val("--rows") else NULL),
        tags = .q_split(if (given("--tags")) val("--tags") else NULL),
+       ## The caps, the poll interval and the try count are counts of
+       ## one or more; the claim cap is a budget and can be zero. A
+       ## value below the floor reaches the loop, where it cannot be
+       ## reported: `--max-masters 0` polls for two weeks and launches
+       ## nothing, and `--poll-sec 0` polls without a pause.
        max_masters = if (given("--max-masters"))
-         .q_int(val("--max-masters"), "--max-masters") else 5L,
+         .q_int(val("--max-masters"), "--max-masters", min = 1L) else 5L,
        worker_cap = if (given("--worker-cap"))
-         .q_int(val("--worker-cap"), "--worker-cap") else 120L,
+         .q_int(val("--worker-cap"), "--worker-cap", min = 1L) else 120L,
        claim_cap_cpu_min = if (given("--claim-cap-cpu-min"))
-         .q_num(val("--claim-cap-cpu-min"), "--claim-cap-cpu-min") else 2400000,
+         .q_num(val("--claim-cap-cpu-min"), "--claim-cap-cpu-min", min = 0)
+         else 2400000,
        stagger_sec = stagger,
        poll_sec = if (given("--poll-sec"))
-         .q_int(val("--poll-sec"), "--poll-sec") else 120L,
+         .q_int(val("--poll-sec"), "--poll-sec", min = 1L) else 120L,
        max_tries = if (given("--max-tries"))
-         .q_int(val("--max-tries"), "--max-tries") else 3L,
+         .q_int(val("--max-tries"), "--max-tries", min = 1L) else 3L,
        state = state, root = root,
        summary = file.path(dirname(state), "summary.md"),
        site = if (given("--site")) val("--site") else "cluster",
@@ -358,26 +355,17 @@ queue_session_name <- function(row_k, cell, tag, max_chars = LB_QUEUE_SESSION_MA
 
 ## ── Resources of one row (needs the package + run_sweep.R) ────────────
 
-.q_time_min <- function(x) {
-  p <- suppressWarnings(as.numeric(strsplit(as.character(x), ":", fixed = TRUE)[[1L]]))
-  if (!length(p) || any(is.na(p))) return(NA_real_)
-  switch(as.character(length(p)),
-         "3" = p[1] * 60 + p[2] + p[3] / 60,
-         "2" = p[1] * 60 + p[2],
-         "1" = p[1], NA_real_)
-}
+## "HH:MM:SS" in minutes, the walltime helper of the sweep CLI.
+.q_time_min <- function(x) loobench:::.lb_time_minutes(x)
 
 .q_longer_time <- function(a, b) if (isTRUE(.q_time_min(a) >= .q_time_min(b))) a else b
 
 #' Directory where `exec/run_sweep.R` puts this row's per-rep files
 #'
-#' The same convention as `resume_dir_for()`, spelled out here because
-#' the queue must know it without the package (the `--dry-run` path runs
-#' on the local machine).
-queue_resume_dir <- function(root, cell, S, tag) {
-  file.path(root, cell, sprintf("S%d%s", as.integer(S),
-                                if (nzchar(tag)) paste0("_", tag) else ""))
-}
+#' One convention for the master and the queue: [resume_dir_for()] of
+#' the package.
+queue_resume_dir <- function(root, cell, S, tag)
+  loobench::resume_dir_for(list(id = cell), S, tag, root)
 
 #' Locate `exec/`, from the running script or from the working directory
 lb_queue_exec_dir <- function() {
@@ -570,12 +558,15 @@ queue_row_ij_mcse <- function(row) {
 #' @param ids the resolved method ids of the row.
 #' @return `TRUE` or `FALSE`.
 queue_row_all_folds <- function(row, ids = character(0)) {
-  reg <- tryCatch({
-    fn <- utils::getFromNamespace(".lb_needs_all_folds", "loobench")
-    find <- utils::getFromNamespace(".lb_find_method", "loobench")
-    ent <- Filter(Negate(is.null), lapply(as.character(ids), find))
-    length(ent) > 0L && any(vapply(ent, fn, logical(1)))
-  }, error = function(e) FALSE)
+  ## The lookup is not guarded. The queue plans with the package
+  ## loaded, so an error here is a defect, and a `FALSE` from such an
+  ## error splits the rep of an all-folds row into eight tasks. The
+  ## worker refuses every one of them after SLURM allocated the pool,
+  ## so the queue stops at planning instead.
+  fn <- utils::getFromNamespace(".lb_needs_all_folds", "loobench")
+  find <- utils::getFromNamespace(".lb_find_method", "loobench")
+  ent <- Filter(Negate(is.null), lapply(as.character(ids), find))
+  reg <- length(ent) > 0L && any(vapply(ent, fn, logical(1)))
   isTRUE(reg) || queue_row_ij_mcse(row)
 }
 
@@ -616,9 +607,10 @@ queue_row_all_folds <- function(row, ids = character(0)) {
 #' @param args [queue_parse_args()] result.
 #' @param env [queue_sweep_env()] result.
 #' @param fold_count fold-count function, see [queue_fold_counter()].
+#' @param log_fn reporter for the warnings of the plan.
 #' @return A one-row data frame with the plan of that row.
 queue_plan_row <- function(row, args, env = queue_sweep_env(),
-                           fold_count = env$lb_fold_count) {
+                           fold_count = env$lb_fold_count, log_fn = q_log) {
   argv <- c("--manifest-row", as.character(row$row_k),
             "--tag", as.character(row$tag), "--site", args$site)
   a <- env$parse_sweep_args(argv, manifest_path = args$queue,
@@ -674,6 +666,13 @@ queue_plan_row <- function(row, args, env = queue_sweep_env(),
   task_wall_s <- if (batched) {
     if (is.finite(walls$fold_s)) as.numeric(batch) * walls$fold_s else NA_real_
   } else walls$rep_s
+
+  ## The warnings of the plan, once per row. One of them says that the
+  ## cell data is absent, so the row is planned as one task per rep; the
+  ## user must read that before a two-week launch.
+  for (w in p$warnings %||% character(0))
+    log_fn("row %d (%s): WARNING: %s", as.integer(row$row_k),
+           as.character(row$cell), w)
 
   time <- queue_row_time(p$time, task_wall_s)
   if (big_ref || needs_isc) time <- .q_longer_time(time, LB_QUEUE_MIN_TIME)
@@ -802,6 +801,13 @@ queue_state_merge <- function(state, saved) {
   ## keeps `done` (it finished before the skip rule applied to it) and
   ## becomes `skipped` in every other case.
   state$status[fresh_skip & state$status != "done"] <- "skipped"
+  ## The other direction: a row that the selection of this run does not
+  ## skip queues again. `skipped` records the selection of the run
+  ## that wrote it, not the status of the row, so a restart with
+  ## `--include-nondefault` must launch it.
+  was <- rep(NA_character_, nrow(state))
+  was[hit] <- saved$status[i[hit]]
+  state$status[!fresh_skip & !is.na(was) & was == "skipped"] <- "pending"
   ## An unreadable status is a corrupt line, not a state: re-queue it.
   state$status[!state$status %in% LB_QUEUE_STATUSES] <- "pending"
   state$tries[is.na(state$tries)] <- 0L
@@ -946,10 +952,10 @@ q_progress <- function(root, cell, S, tag) {
     d <- queue_resume_dir(root, cell, S, tag)
     ## Count assembled per-rep files only. `<cell>_rep*.rds` also matches the
     ## IJ sidecar `<cell>_rep<NNN>_ij.rds`, so the glob alone counts two
-    ## files per rep on an `ij` row. The per-rep file
-    ## ends with the three digits.
+    ## files per rep on an `ij` row. The per-rep file ends with the rep
+    ## number, which is three digits or more.
     f <- Sys.glob(file.path(d, sprintf("%s_rep*.rds", cell)))
-    sum(grepl(sprintf("^%s_rep[0-9]{3}\\.rds$", cell), basename(f)))
+    sum(grepl(sprintf("^%s_rep[0-9]{3,}\\.rds$", cell), basename(f)))
   }, error = function(e) NA_integer_)
 }
 
@@ -997,8 +1003,11 @@ queue_launch_cmd <- function(cand, workers, args, exec_dir = "exec") {
 ## `scancel` causes task failures in the master).
 q_launch <- function(cand, workers, args, exec_dir) {
   lc <- queue_launch_cmd(cand, workers, args, exec_dir)
+  ## `system2()` quotes the command and not the arguments, as
+  ## `q_tmux_alive()` shows. A CmdStan path or a results root with a
+  ## space in it would become two arguments.
   out <- tryCatch(suppressWarnings(
-    system2(lc$cmd, lc$args, stdout = TRUE, stderr = TRUE)),
+    system2(lc$cmd, shQuote(lc$args), stdout = TRUE, stderr = TRUE)),
     error = function(e) structure(conditionMessage(e), status = 127L))
   st <- as.integer(attr(out, "status") %||% 0L)
   list(ok = identical(st, 0L), status = st, output = paste(out, collapse = "\n"))
@@ -1162,8 +1171,14 @@ queue_step_launch <- function(state, schedule, args, exec_dir, poll = 1L,
     ## earlier start of the queue. Adopt it; never start a second.
     if (isTRUE(alive(cand$session))) {
       state$status[k] <- "running"
-      log_fn("row %d: session %s is already running; adopted", cand$row_k,
-             cand$session)
+      ## The row records the share of the budget that a launch would
+      ## have given it, as the launch below does. The schedule's
+      ## `workers` is the plan (150 for a 400-task row); counted against
+      ## the caps it holds every pending row.
+      state$workers[k] <- as.integer(dec$workers)
+      state$claim_cpu_min[k] <- dec$workers * cand$cpus * cand$walltime_min
+      log_fn("row %d: session %s is already running; adopted with %d worker(s)",
+             cand$row_k, cand$session, as.integer(dec$workers))
       return(state)
     }
     res <- launch(cand, dec$workers, args, exec_dir)

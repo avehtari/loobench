@@ -1036,6 +1036,99 @@ test_that("--methods-file names the file in an error, and registers nothing", {
   expect_identical(.lb_user_methods(), list())
 })
 
+## ── 18. flag forms that do not state one request ──────────────────────
+##
+## Each case below stops with a message or gives one request: a decimal
+## rep count, a flag given twice, a switch in the place of a value, a
+## repeated cell id, and `--workers 0`.
+
+test_that("an integer flag takes digits only", {
+  expect_error(parse_args(c("--models", "sleep", "--methods", "psis",
+                            "--reps", "1.5")),
+               "must be an integer")
+  expect_error(parse_args(c("--models", "sleep", "--methods", "psis",
+                            "--reps", "-5")),
+               "must be an integer")
+  expect_error(parse_args(c("--models", "sleep", "--methods", "psis",
+                            "--S", "4e3")),
+               "must be an integer")
+  ## Surrounding space is still accepted.
+  expect_equal(parse_args(c("--models", "sleep", "--methods", "psis",
+                            "--reps", " 100 "))$reps, 100L)
+})
+
+test_that("a flag given twice is an error", {
+  ## `--methods psis --methods mixis` ran psis alone.
+  expect_error(parse_args(c("--models", "sleep", "--methods", "psis",
+                            "--methods", "mixis")),
+               "more than once")
+  expect_error(parse_args(c("--models", "sleep", "--methods", "psis",
+                            "--test", "--test")),
+               "more than once")
+  ## A repeated --config names the one-list form in the message.
+  expect_error(parse_args(c("--models", "sleep", "--methods", "psis_mm",
+                            "--config", "psis_mm.tail_reff=ess",
+                            "--config", "psis_mm.k_threshold=0.5")),
+               "one comma list")
+})
+
+test_that("a value that is a flag is an error", {
+  ## `--time --test` took "--test" as the walltime and still turned the
+  ## switch on.
+  expect_error(parse_args(c("--models", "sleep", "--methods", "psis",
+                            "--time", "--test")),
+               "needs a value")
+  expect_error(parse_args(c("--models", "sleep", "--methods", "psis",
+                            "--tag", "--dry-run")),
+               "needs a value")
+  ## A value that holds a `-` is not a flag.
+  expect_equal(parse_args(c("--models", "sleep", "--methods", "psis",
+                            "--tag", "a-b"))$tag, "a-b")
+})
+
+test_that("a repeated cell or method id gives one cell", {
+  a <- parse_args(c("--models", "sleep,sleep", "--methods", "psis,psis,mixis"))
+  expect_equal(a$models, "sleep")
+  expect_equal(a$methods, c("psis", "mixis"))
+})
+
+test_that("--workers, --batch-size and --cpus must be one or more", {
+  for (f in c("--workers", "--batch-size", "--cpus"))
+    expect_error(parse_args(c("--models", "sleep", "--methods", "psis", f, "0")),
+                 "at least 1")
+  a <- parse_args(c("--models", "sleep", "--methods", "psis", "--workers", "1",
+                    "--batch-size", "2", "--cpus", "4"))
+  expect_equal(c(a$workers, a$batch_size, a$cpus), c(1L, 2L, 4L))
+})
+
+test_that("a proposal retry count outside the seed layout stops the launch", {
+  ## `mlbridge_marg` takes one proposal seed per try
+  ## (`.lb_es_proposal_seed()`), and the layout holds
+  ## LB_PROPOSAL_MAX_TRY slots per stream. A larger count stopped inside
+  ## the task, after every fit of that fold.
+  chk <- lb_sweep_env$lb_check_config
+  expect_error(chk(list(mlbridge_marg = list(n_try_full = 5L))), "1:4")
+  expect_error(chk(list(mlbridge_marg = list(n_try_fold = 0L))), "1:4")
+  expect_error(chk(list(mlbridge_marg = list(n_try_full = 2.5))), "1:4")
+  ok <- list(mlbridge_marg = list(n_try_full = 4L, n_try_fold = 1L))
+  expect_identical(chk(ok), ok)
+  ## The retry count of a method that refits instead of bridging is a
+  ## fit retry and keeps its own range.
+  other <- list(cvbridge_marg = list(n_try_fold = 6L))
+  expect_identical(chk(other), other)
+})
+
+test_that("a plan of a cell without data warns once per cell", {
+  a <- plan_args(c("--models", "sleep,roaches", "--methods", "psis",
+                   "--reps", "2"))
+  p <- plan_of(a, fold_count = function(spec) NA_integer_)
+  expect_length(p$warnings, 2L)
+  expect_match(p$warnings[[1L]], "fold count unknown", fixed = TRUE)
+  expect_match(p$warnings[[2L]], "roaches", fixed = TRUE)
+  expect_equal(unname(vapply(p$cells, function(cl) cl$tasks, integer(1))),
+               c(2L, 2L))
+})
+
 test_that("run_sweep.R --dry-run plans a user method of a methods file", {
   skip_if_not(nzchar(Sys.which("Rscript")), "Rscript not available")
   root <- testthat::test_path("..", "..")
