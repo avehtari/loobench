@@ -156,18 +156,50 @@ mixture_target <- function(spec, alpha = NULL) {
          after = mline[1L])
 }
 
-## The patched source on disk, one file per process and per source.
-## Rewritten only when the content changed, so `compile_model()`'s cache
-## key (the normalized path) stays stable across reps in one daemon.
+## A patched Stan source on disk, one file per process and per source:
+## `<tempdir()>/<subdir>/<prefix><basename(src_path)>`. The file is
+## written only when its content differs from `lines`, so
+## `compile_model()`'s cache key (the normalized path) stays stable
+## across reps in one daemon.
+##
+## `lines` is evaluated after the directory exists, so a patch function
+## that stops leaves no file.
 #' @noRd
-.lb_alpha_stan_file <- function(src_path) {
-  dir <- file.path(tempdir(), "loobench_alpha_stan")
+.lb_dup_patched_stan_file <- function(src_path, subdir, prefix, lines) {
+  dir <- file.path(tempdir(), subdir)
   dir.create(dir, showWarnings = FALSE, recursive = TRUE)
-  out <- file.path(dir, sprintf("balpha_%s", basename(src_path)))
-  lines <- .lb_alpha_stan_source(src_path)
+  out <- file.path(dir, paste0(prefix, basename(src_path)))
   old <- if (file.exists(out)) readLines(out) else NULL
   if (!identical(old, lines)) writeLines(lines, out)
   out
+}
+
+## The alpha-patched mixture program on disk
+## ([.lb_dup_patched_stan_file()]).
+#' @noRd
+.lb_alpha_stan_file <- function(src_path) {
+  .lb_dup_patched_stan_file(src_path, "loobench_alpha_stan", "balpha_",
+                            .lb_alpha_stan_source(src_path))
+}
+
+## ── Physical bound of a fold ──────────────────────────────────────────
+
+## The family bound of one fold: the product of `brute_y_max()`
+## (`R/diagnostics.R`) over the observations of the fold, which is the
+## bound of `exp(log_lik_fold(bundle, obs))` for LOO and LOGO alike.
+## Both `y_bound()` members use it ([adapter_stan()], `adapter_brms()`'s
+## [.lb_brms_y_bound()]).
+##
+## Each caller keeps what differs: how it resolves the family, the
+## response value it passes per observation (`y_at`), and the
+## residual-SD quantile of the gaussian and student bound
+## (`sigma_min_at`, `NULL` for no bound). A caller applies the cell's
+## own bound ([.lb_cell_y_max()]) before it calls this function.
+#' @noRd
+.lb_dup_fold_y_bound <- function(fam, obs, y_at, sigma_min_at) {
+  prod(vapply(obs, function(i)
+    brute_y_max(fam, y_at(i), sigma_min = sigma_min_at(i), n_g = 1L),
+    numeric(1)))
 }
 
 ## ── Base adapter ──────────────────────────────────────────────────────
@@ -299,6 +331,31 @@ adapter_base <- function(overrides = list()) {
 
   ## ── Fit sites ───────────────────────────────────────────────────
 
+  ## The last two steps of every fit site: the bundle identity and the
+  ## log-likelihood matrix.
+  ##
+  ## `meta` has one field order, because a stored bundle and the tests
+  ## compare it; `extra` appends its fields after `seed`. `b$meta$seed`
+  ## is the seed that `fit_one_target()` recorded.
+  ##
+  ## `b["log_lik"] <- list(...)` and not `b[["log_lik"]] <- ...`: the
+  ## bundle contract keeps the element, with a NULL value, when the
+  ## program has no `log_lik`, and only single-bracket assignment of a
+  ## one-element list stores a NULL.
+  ##
+  ## `extract_log_lik()` runs after `meta`, because the brms R
+  ## log-likelihood path resolves the cell and the family from the
+  ## bundle (with the NA cell of `fit_one_target()`, `resolve_model()`
+  ## fails).
+  .lb_dup_bundle_finish <- function(b, spec, rep_id, target, extra = NULL) {
+    b$meta <- list(cell = spec$id, rep_id = as.integer(rep_id),
+                   target = target, S = posterior::ndraws(b$draws),
+                   seed = b$meta$seed)
+    for (nm in names(extra)) b$meta[[nm]] <- extra[[nm]]
+    b["log_lik"] <- list(self$extract_log_lik(b))
+    b
+  }
+
   self$fit_full <- function(spec, rep_id, sampling,
                             data = self$load_data(spec)) {
     spec <- resolve_model(spec)
@@ -309,17 +366,7 @@ adapter_base <- function(overrides = list()) {
     b <- fit_one_target(model, sd, sampling, seed_for(spec, rep_id, "full"),
                         label = sprintf("%s rep%03d full", spec$id,
                                         as.integer(rep_id)))
-    ## `b[["log_lik"]] <- NULL` deletes the element; the bundle contract
-    ## keeps it, with a NULL value, when the program has no `log_lik`.
-    ## Only single-bracket assignment of a one-element list stores a NULL.
-    ## Set meta before extract_log_lik(): the brms R log-likelihood path
-    ## resolves the cell and family from the bundle (with the NA cell of
-    ## fit_one_target(), resolve_model() fails).
-    b$meta <- list(cell = spec$id, rep_id = as.integer(rep_id),
-                   target = "full", S = posterior::ndraws(b$draws),
-                   seed = b$meta$seed)
-    b["log_lik"] <- list(self$extract_log_lik(b))
-    b
+    .lb_dup_bundle_finish(b, spec, rep_id, "full")
   }
 
   self$fit_fold <- function(spec, rep_id, fold, sampling,
@@ -335,12 +382,7 @@ adapter_base <- function(overrides = list()) {
     b <- fit_one_target(model, sd, sampling, seed_for(spec, rep_id, fold),
                         label = sprintf("%s rep%03d fold%04d", spec$id,
                                         as.integer(rep_id), fold))
-    ## Single-bracket assignment keeps a NULL `log_lik` (see fit_full()).
-    b$meta <- list(cell = spec$id, rep_id = as.integer(rep_id),
-                   target = fold, S = posterior::ndraws(b$draws),
-                   seed = b$meta$seed)
-    b["log_lik"] <- list(self$extract_log_lik(b))
-    b
+    .lb_dup_bundle_finish(b, spec, rep_id, fold)
   }
 
   ## The mixture-IS proposal fit: one extra MCMC run per rep, on the
@@ -387,18 +429,13 @@ adapter_base <- function(overrides = list()) {
                         label = sprintf("%s rep%03d mix%s", spec$id,
                                         as.integer(rep_id),
                                         if (isTRUE(tgt$alpha_patch)) " balanced" else ""))
-    ## Set meta before extract_log_lik(), as in fit_full(): the brms R
-    ## log-likelihood path resolves the cell and family from the bundle.
-    ## `alpha` is the weight vector of the Stan target (NULL for the
-    ## standard mixture). The estimator checks it against the alpha of
-    ## its importance weights (`.lb_mixis_check_alpha()`).
-    b$meta <- list(cell = spec$id, rep_id = as.integer(rep_id),
-                   target = "mix", S = posterior::ndraws(b$draws),
-                   seed = b$meta$seed)
-    if (isTRUE(tgt$alpha_patch))
-      b$meta$alpha <- as.numeric(tgt$standata_patch$mixis_alpha)
-    b["log_lik"] <- list(self$extract_log_lik(b))
-    b
+    ## `meta$alpha` is the weight vector of the Stan target (absent for
+    ## the standard mixture). The estimator checks it against the alpha
+    ## of its importance weights (`.lb_mixis_check_alpha()`).
+    .lb_dup_bundle_finish(
+      b, spec, rep_id, "mix",
+      extra = if (isTRUE(tgt$alpha_patch))
+                list(alpha = as.numeric(tgt$standata_patch$mixis_alpha)))
   }
 
   ## ── Log-likelihood ──────────────────────────────────────────────

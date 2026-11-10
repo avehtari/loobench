@@ -228,8 +228,9 @@ adapter_stan <- function() {
       spec <- resolve_model(bundle$meta$cell)
       fam <- spec$family
       obs <- as.integer(obs_idx)
+      y <- as.numeric(bundle$standata$y)
       ## The cell's own bound replaces the family table.
-      own <- .lb_cell_y_max(spec, as.numeric(bundle$standata$y), obs)
+      own <- .lb_cell_y_max(spec, y, obs)
       if (!is.null(own)) return(own)
       sigma_min <- if (fam %in% c("gaussian", "student")) tryCatch({
         d <- .lb_plain_draws(bundle$draws)
@@ -237,11 +238,14 @@ adapter_stan <- function() {
         if (length(s) && all(is.finite(s)))
           unname(stats::quantile(s, probs = 0.05)) else NULL
       }, error = function(e) NULL) else NULL
-      y <- bundle$standata$y
-      prod(vapply(obs, function(i) {
-        y_i <- if (fam %in% c("poisson", "negbinomial")) as.numeric(y)[i] else 0
-        brute_y_max(fam, y_i, sigma_min = sigma_min, n_g = 1L)
-      }, numeric(1)))
+      ## One `sigma` for every observation of the fold, and the response
+      ## only for the count families; the bound of the other families
+      ## does not read it, so `0` is a finite placeholder there.
+      .lb_dup_fold_y_bound(
+        fam, obs,
+        y_at = function(i)
+          if (fam %in% c("poisson", "negbinomial")) y[i] else 0,
+        sigma_min_at = function(i) sigma_min)
     }, error = function(e) Inf)
   }
 

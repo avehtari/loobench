@@ -149,12 +149,7 @@ resolve_brms_family <- function(bi) {
                         "loobench copies the likelihood from it (brms code)"), who),
          call. = FALSE)
   ip <- ip[1L]
-  depth <- 0L
-  ie <- NA_integer_
-  for (i in seq(ip, length(code))) {
-    depth <- depth + nchar(gsub("[^{]", "", code[i])) - nchar(gsub("[^}]", "", code[i]))
-    if (depth <= 0L) { ie <- i; break }
-  }
+  ie <- .lb_dup_stan_block_end(code, ip)
   if (is.na(ie) || ie <= ip + 1L)
     stop(sprintf("%s: the `if (!prior_only)` block is empty or not closed", who),
          call. = FALSE)
@@ -190,25 +185,21 @@ resolve_brms_family <- function(bi) {
            "  }")
   gstart <- grep("^\\s*generated\\s+quantities\\s*\\{", code)
   if (!length(gstart)) return(c(lines, "generated quantities {", add, "}"))
-  depth <- 0L
-  for (i in seq(gstart[1L], length(code))) {
-    depth <- depth + nchar(gsub("[^{]", "", code[i])) - nchar(gsub("[^}]", "", code[i]))
-    if (depth <= 0L && i > gstart[1L]) return(append(lines, add, after = i - 1L))
-  }
-  stop(sprintf("%s: the generated quantities block is not closed", who), call. = FALSE)
+  ## `after_start`: the lines go above the closing line of the block, so
+  ## the block must close below the line that opens it.
+  gend <- .lb_dup_stan_block_end(code, gstart[1L], after_start = TRUE)
+  if (is.na(gend))
+    stop(sprintf("%s: the generated quantities block is not closed", who),
+         call. = FALSE)
+  append(lines, add, after = gend - 1L)
 }
 
-## The patched base program on disk, one file per process and source;
-## rewritten only when the content changed (as `.lb_alpha_stan_file()`).
+## The patched base program on disk, one file per process and source
+## ([.lb_dup_patched_stan_file()], as `.lb_alpha_stan_file()`).
 #' @noRd
 .lb_loglik_stan_file <- function(src_path) {
-  dir <- file.path(tempdir(), "loobench_loglik_stan")
-  dir.create(dir, showWarnings = FALSE, recursive = TRUE)
-  out <- file.path(dir, sprintf("bll_%s", basename(src_path)))
-  lines <- .lb_loglik_stan_source(src_path)
-  old <- if (file.exists(out)) readLines(out) else NULL
-  if (!identical(old, lines)) writeLines(lines, out)
-  out
+  .lb_dup_patched_stan_file(src_path, "loobench_loglik_stan", "bll_",
+                            .lb_loglik_stan_source(src_path))
 }
 
 ## ── Standata: full N, weights define the fold ─────────────────────────
@@ -442,6 +433,20 @@ brms_standata <- function(spec, data, train_idx = NULL) {
   invisible(TRUE)
 }
 
+## Does this cell integrate a distributional-sigma random effect? It is
+## the `has_sigma_re` argument of `.lb_check_single_grouping()`: a
+## gaussian family whose standata declares the sigma random effect
+## (`adapter_opts$sigma_re`, by default `Z_2_sigma_1`).
+##
+## `[[` and not `$`: `$` on a list matches a longer name with the same
+## start, and `adapter_opts` comes from the user entry, so
+## `opts$sigma_re` would answer with `sigma_re_par`.
+#' @noRd
+.lb_dup_has_sigma_re <- function(standata, family_name, opts = list()) {
+  identical(family_name, "gaussian") &&
+    !is.null(standata[[opts[["sigma_re"]] %||% "Z_2_sigma_1"]])
+}
+
 ## Per-observation residual SD, S x n. Homoscedastic models expose a
 ## scalar `sigma`; a distributional model (`sigma ~ (1 | subj)`) has none
 ## and the scale is
@@ -653,8 +658,7 @@ brms_log_lik_fun <- function(family_name) {
     obs <- as.integer(obs_idx %||% seq_len(as.integer(standata$N)))
     .lb_check_single_grouping(
       standata,
-      has_sigma_re = identical(family_name, "gaussian") &&
-        !is.null(standata[[opts[["sigma_re"]] %||% "Z_2_sigma_1"]]))
+      has_sigma_re = .lb_dup_has_sigma_re(standata, family_name, opts))
     mu <- .lb_brms_mu(draws, standata, obs, family_name, opts)
     dens(mu, draws, standata, obs, opts)
   }
@@ -850,9 +854,8 @@ brms_log_lik_upars <- function(bundle, obs_idx) {
       if (is.null(sv) || !length(sv) || !all(is.finite(sv))) return(NULL)
       unname(stats::quantile(sv, probs = 0.05))
     }
-    prod(vapply(obs, function(i)
-      brute_y_max(fam, y[i], sigma_min = sigma_min_at(i), n_g = 1L),
-      numeric(1)))
+    .lb_dup_fold_y_bound(fam, obs, y_at = function(i) y[i],
+                         sigma_min_at = sigma_min_at)
   }, error = function(e) Inf)
 }
 

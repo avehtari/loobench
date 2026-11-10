@@ -355,26 +355,29 @@ read_methods <- function(path) {
 .lb_read_methods_file <- function(path) {
   path <- normalizePath(path, mustWork = TRUE)
   ns <- topenv(environment())
-  ## The parent is `baseenv()`: the file sees the shared names below and
-  ## every name of the base package, and no other name of loobench. The
-  ## base package gives it file and process access.
-  env <- new.env(parent = baseenv())
-  ## Mark the environment as a methods-file environment
-  ## (`.lb_is_methods_file_env()`). The digest of an estimator of this
-  ## file covers the other objects of this environment, the helper
-  ## functions and the constants of the file (`.lb_method_md5()`). The
-  ## mark is an attribute, so the file does not see it.
-  attr(env, "lb_methods_file_env") <- TRUE
   ## `removeSource()`: the environment of the file is the environment of
   ## its estimators, and a sweep sends those functions to its daemons.
   ## A source reference of a package function carries the text of its
   ## whole file, which makes one entry about a megabyte.
-  for (nm in .LB_METHOD_FILE_SHARE)
-    assign(nm, utils::removeSource(get(nm, envir = ns)), envir = env)
-  tryCatch(sys.source(path, envir = env, keep.source = FALSE),
-           error = function(e)
-             stop(sprintf("methods file %s: %s", path, conditionMessage(e)),
-                  call. = FALSE))
+  share <- stats::setNames(
+    lapply(.LB_METHOD_FILE_SHARE,
+           function(nm) utils::removeSource(get(nm, envir = ns))),
+    .LB_METHOD_FILE_SHARE)
+  ## `.lb_dup_source_file()` (`R/registry_user.R`) makes the environment
+  ## with the parent `baseenv()`, so the file sees the shared names and
+  ## every name of the base package, and no other name of loobench.
+  ##
+  ## The attribute marks the environment as a methods-file environment
+  ## (`.lb_is_methods_file_env()`). The digest of an estimator of this
+  ## file covers the other objects of this environment, the helper
+  ## functions and the constants of the file (`.lb_method_md5()`). The
+  ## mark is an attribute, so the file does not see it.
+  env <- tryCatch(
+    .lb_dup_source_file(path, share = share,
+                        attrs = list(lb_methods_file_env = TRUE)),
+    error = function(e)
+      stop(sprintf("methods file %s: %s", path, conditionMessage(e)),
+           call. = FALSE))
   if (!exists("methods", envir = env, inherits = FALSE))
     stop(sprintf(paste0("methods file %s: the file must assign a list of ",
                         "method_entry() results to `methods`"), path),
@@ -577,12 +580,8 @@ read_methods <- function(path) {
 ## (`.lb_check_user_methods()`).
 #' @noRd
 .lb_methods_arg <- function(methods, who = "methods") {
-  items <- if (is.character(methods)) as.list(methods)
-           else if (.lb_is_method_entry(methods)) list(methods)
-           else if (is.list(methods)) methods
-           else stop(sprintf("%s: give method ids, a method_entry() or a list of them",
-                             who), call. = FALSE)
-  if (!length(items)) stop(sprintf("%s: no method given", who), call. = FALSE)
+  items <- .lb_dup_arg_items(methods, .lb_is_method_entry, who, "method",
+                             "method_entry()")
   ids <- character(0)
   entries <- list()
   for (i in seq_along(items)) {

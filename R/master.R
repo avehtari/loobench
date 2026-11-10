@@ -711,20 +711,23 @@ write_sweep_manifest <- function(dir, args = list(), git_sha = NULL,
   invisible(TRUE)
 }
 
-## Read the controls file into an isolated environment. `parent =
-## baseenv()`, never `emptyenv()`: with an empty parent even `<-` fails
-## to resolve, and the master drops every edit without a message. A parse
-## error keeps the in-memory values.
+## Read the controls file into an isolated environment
+## (`.lb_dup_source_file()`, `R/registry_user.R`: the parent is
+## `baseenv()`, never `emptyenv()`, because with an empty parent even
+## `<-` fails to resolve and the master drops every edit without a
+## message). The file gets no shared name. A parse error keeps the
+## in-memory values.
 .lb_read_controls <- function(path) {
   if (is.null(path) || !file.exists(path)) return(NULL)
-  env <- new.env(parent = baseenv())
-  ok <- tryCatch({ sys.source(path, envir = env); TRUE },
-                 error = function(e) {
-                   lb_log("controls: PARSE ERROR (keeping old values): %s",
-                          conditionMessage(e))
-                   FALSE
-                 })
-  if (!ok) return(NULL)
+  env <- tryCatch(
+    .lb_dup_source_file(path,
+                        keep_source = getOption("keep.source")),
+    error = function(e) {
+      lb_log("controls: PARSE ERROR (keeping old values): %s",
+             conditionMessage(e))
+      NULL
+    })
+  if (is.null(env)) return(NULL)
   vals <- as.list(env)
   vals[intersect(names(vals), .LB_CONTROLS_KEYS)]
 }

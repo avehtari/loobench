@@ -360,6 +360,20 @@ test_that("the distributional sigma reads the names of adapter_opts exactly", {
                          sigma_re_par = "r_2_sigma_1")), want)
 })
 
+test_that(".lb_dup_has_sigma_re names the gaussian cells with a sigma random effect", {
+  ## The `has_sigma_re` argument of `.lb_check_single_grouping()`: the
+  ## R log-likelihood path and `check_cell()` ask the same question.
+  sd <- cell_standata("pupil_sigma_group")
+  opts <- resolve_model("pupil_sigma_group")$adapter_opts
+  expect_true(.lb_dup_has_sigma_re(sd, "gaussian", opts))
+  expect_true(.lb_dup_has_sigma_re(sd, "gaussian"))
+  ## Another family with the same standata has no sigma random effect.
+  expect_false(.lb_dup_has_sigma_re(sd, "bernoulli", opts))
+  ## A cell without the declaration, and an unknown name.
+  expect_false(.lb_dup_has_sigma_re(cell_standata("sleep"), "gaussian"))
+  expect_false(.lb_dup_has_sigma_re(sd, "gaussian", list(sigma_re = "Z_9_x")))
+})
+
 test_that("a second grouping factor on mu is refused, not dropped", {
   sd <- cell_standata("pupil_sigma_group")
   ## Same standata, but claimed for a family that has no sigma RE: the

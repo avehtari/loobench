@@ -3,7 +3,10 @@
 ## This file holds every diagnostic and every MCSE of the package. An
 ## estimator module must not define one of its own. This includes
 ## `.lb_mcse_log_mean_exp()` (the loo Eq. 6 MCSE with uniform weights,
-## used by `brute`), `.lb_ij_reff()` (the `ess_basic` relative
+## used by `brute`), `.lb_dup_mcse_weighted_lme()` (the loo Eq. 6
+## formula itself, which that function and `.lb_mcse_iwmm()` of
+## `R/est_bridge.R` share; the weights are the difference),
+## `.lb_ij_reff()` (the `ess_basic` relative
 ## efficiency of an influence series, which [ij_total_mcse()] and the
 ## per-fold bridge IJ terms share) and `.lb_es_ess_chains()` (the
 ## chain-major `ess_mean` call that the MCSE and diagnostic functions
@@ -158,6 +161,51 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
   }, numeric(1))
 }
 
+#' MCSE of `log(sum_s w_s exp(log_g_s))` by loo Eq. 6
+#'
+#' The shared formula of the two log-mean-exp MCSEs of the package:
+#' the rescaling by `max(log_g)`, the weighted expectation, the `r_eff`
+#' of `log_g`, the weighted plug-in variance, and the log-normal moment
+#' match `log(1 + var_epd / e_epd^2)`.
+#'
+#' Two weight cases, which keep their own arithmetic:
+#'
+#' * `w = NULL`, uniform `w_s = 1/S` ([.lb_mcse_log_mean_exp()]):
+#'   `e_epd = mean(g)` and `var_epd = sum((g - e_epd)^2) / (S^2 r_eff)`.
+#' * `w` a normalized weight vector ([.lb_mcse_iwmm()]):
+#'   `e_epd = sum(w g)` and `var_epd = sum(w^2 (g - e_epd)^2) / r_eff`.
+#'
+#' Each caller checks its own input and normalizes its own chain count
+#' first.  This function returns `NA_real_` for a non-finite maximum, a
+#' non-positive expectation and a non-finite variance.
+#'
+#' @param log_g numeric vector of log values, chain-major.
+#' @param w `NULL` for uniform weights, else a normalized weight vector
+#'   of the same length as `log_g`.
+#' @param n_chains integer chain count, for the `r_eff` of `log_g`.
+#' @return the log-scale MCSE, or `NA_real_`.
+#' @noRd
+.lb_dup_mcse_weighted_lme <- function(log_g, w = NULL, n_chains = 1L) {
+  s_draws <- length(log_g)
+  max_g <- max(log_g)
+  if (!is.finite(max_g)) return(NA_real_)
+  ## Rescale by the maximum: the relative variance var_epd / e_epd^2 does
+  ## not change when every value is multiplied by one constant. Without
+  ## the rescaling, exp() underflows on a fold with an elpd below about
+  ## -354 (a large LOGO group), and the result is a wrong value, 0 or NA.
+  g <- exp(log_g - max_g)
+  e_epd <- if (is.null(w)) mean(g) else sum(w * g)
+  if (!is.finite(e_epd) || e_epd <= 0) return(NA_real_)
+  r_eff <- .lb_es_ess_chains(log_g, n_chains) / s_draws
+  if (!is.finite(r_eff) || r_eff <= 0) r_eff <- 1.0
+  var_epd <- if (is.null(w)) sum((g - e_epd)^2) / (s_draws^2 * r_eff)
+             else sum(w^2 * (g - e_epd)^2) / r_eff
+  if (!is.finite(var_epd) || var_epd < 0) return(NA_real_)
+  var_log <- log(1 + var_epd / e_epd^2)
+  if (!is.finite(var_log) || var_log < 0) return(NA_real_)
+  sqrt(var_log)
+}
+
 #' MCSE of `log(mean(exp(x)))` by loo Eq. 6 with uniform weights
 #'
 #' The draws already come from the target (a fold posterior), so
@@ -184,21 +232,7 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
   if (!s_draws || any(!is.finite(log_lik))) return(NA_real_)
   n_ch <- as.integer(n_chains)
   if (is.na(n_ch) || n_ch < 1L || s_draws %% n_ch != 0L) n_ch <- 1L
-  ## Rescale by the maximum: the relative variance var_epd / e_epd^2 does
-  ## not change when every likelihood value is multiplied by one
-  ## constant. Without the rescaling, exp() underflows on a fold with an
-  ## elpd below about -354 (a large LOGO group), and the result is a
-  ## wrong value, 0 or NA.
-  lik <- exp(log_lik - max(log_lik))
-  e_epd <- mean(lik)
-  if (!is.finite(e_epd) || e_epd <= 0) return(NA_real_)
-  r_eff <- .lb_es_ess_chains(log_lik, n_ch) / s_draws
-  if (!is.finite(r_eff) || r_eff <= 0) r_eff <- 1.0
-  var_epd <- sum((lik - e_epd)^2) / (s_draws^2 * r_eff)
-  if (!is.finite(var_epd) || var_epd < 0) return(NA_real_)
-  var_log <- log(1 + var_epd / e_epd^2)
-  if (!is.finite(var_log) || var_log < 0) return(NA_real_)
-  sqrt(var_log)
+  .lb_dup_mcse_weighted_lme(log_lik, w = NULL, n_chains = n_ch)
 }
 
 # ── PSIS-LOO per fold ────────────────────────────────────────────────

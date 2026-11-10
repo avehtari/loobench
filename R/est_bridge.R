@@ -773,7 +773,6 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   if (is.null(log_g) || length(log_g) != length(res$log_weights))
     return(NA_real_)
   log_w <- as.numeric(res$log_weights)
-  s_draws <- length(log_g)
   ## `r_eff = 1` is the convention of this package (see the header of
   ## `R/diagnostics.R`). On a failure the MCSE uses the raw iwmm weights,
   ## which ignores the post-MM tail, so the fall back gets a log line.
@@ -791,31 +790,23 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
                    error = function(e) NULL)
     if (!is.null(sm) && length(sm) == length(log_w)) log_w <- sm
   }
-  ## Rescale both by the maximum before exp(): the normalized weights and
-  ## the relative variance var_epd / e_epd^2 do not change when every
-  ## value is multiplied by one constant. Without the rescaling, exp()
-  ## underflows on a fold with an elpd below about -354 (a large LOGO
-  ## group), and the result is NA.
+  ## Rescale the weights by their maximum before exp(): the normalized
+  ## weights do not change when every value is multiplied by one
+  ## constant. `.lb_dup_mcse_weighted_lme()` rescales `log_g` in the
+  ## same way, which keeps exp() of a large LOGO group from underflow.
   if (anyNA(log_g) || any(log_g == Inf) || anyNA(log_w)) return(NA_real_)
   max_w <- max(log_w)
-  max_g <- max(log_g)
-  if (!is.finite(max_w) || !is.finite(max_g)) return(NA_real_)
+  if (!is.finite(max_w)) return(NA_real_)
   w <- exp(log_w - max_w)
   sum_w <- sum(w)
   if (!is.finite(sum_w) || sum_w <= 0) return(NA_real_)
   w <- w / sum_w
-  g <- exp(log_g - max_g)
-  e_epd <- sum(w * g)
-  if (!is.finite(e_epd) || e_epd <= 0) return(NA_real_)
   n_ch <- as.integer(n_chains)
   if (is.na(n_ch)) n_ch <- 1L
-  r_eff <- .lb_es_ess_chains(log_g, n_ch) / s_draws
-  if (!is.finite(r_eff) || r_eff <= 0) r_eff <- 1.0
-  var_epd <- sum(w^2 * (g - e_epd)^2) / r_eff
-  if (!is.finite(var_epd) || var_epd < 0) return(NA_real_)
-  var_log <- log(1 + var_epd / e_epd^2)
-  if (!is.finite(var_log) || var_log < 0) return(NA_real_)
-  sqrt(var_log)
+  ## The loo Eq. 6 formula itself is shared with
+  ## `.lb_mcse_log_mean_exp()` (`R/diagnostics.R`); the weights are the
+  ## difference.
+  .lb_dup_mcse_weighted_lme(log_g, w = w, n_chains = n_ch)
 }
 
 ## The iwmm call itself, on prepared inputs: expectation-only moment

@@ -107,6 +107,28 @@ read_cells <- function(path) {
   cells
 }
 
+## The first step of the `cells` and `methods` arguments of the public
+## functions: the given value as a list of items. A character vector
+## becomes a list of strings, one entry becomes a one-element list, and
+## a list stays. Any other value, and an empty list, are errors.
+##
+## `noun` ("cell" or "method") and `ctor` (the name of the constructor)
+## keep the message of each caller. The rest of the two functions
+## differs, including the two duplicate rules:
+## [.lb_cells_arg()] refuses an object given twice, and
+## `.lb_methods_arg()` (`R/registry_user_methods.R`) accepts the same
+## entry twice and keeps it once.
+#' @noRd
+.lb_dup_arg_items <- function(x, is_entry, who, noun, ctor) {
+  items <- if (is.character(x)) as.list(x)
+           else if (is_entry(x)) list(x)
+           else if (is.list(x)) x
+           else stop(sprintf("%s: give %s ids, a %s or a list of them",
+                             who, noun, ctor), call. = FALSE)
+  if (!length(items)) stop(sprintf("%s: no %s given", who, noun), call. = FALSE)
+  items
+}
+
 ## The `cells` argument of the public functions: one built-in id, a
 ## character vector of ids, one model_entry(), or a list of entries
 ## and/or ids (for example the result of `read_cells()`). Returns the ids
@@ -114,12 +136,7 @@ read_cells <- function(path) {
 ## passed as objects count as their id).
 #' @noRd
 .lb_cells_arg <- function(cells, who = "cells") {
-  items <- if (is.character(cells)) as.list(cells)
-           else if (.lb_is_entry(cells)) list(cells)
-           else if (is.list(cells)) cells
-           else stop(sprintf("%s: give cell ids, a model_entry() or a list of them", who),
-                     call. = FALSE)
-  if (!length(items)) stop(sprintf("%s: no cell given", who), call. = FALSE)
+  items <- .lb_dup_arg_items(cells, .lb_is_entry, who, "cell", "model_entry()")
   ids <- character(0)
   entries <- list()
   for (i in seq_along(items)) {
@@ -146,28 +163,61 @@ read_cells <- function(path) {
   list(ids = ids, entries = entries)
 }
 
+## Run a user R file in an isolated environment and return that
+## environment. The three loaders of a user file share it: a cells file
+## ([.lb_read_cells_file()]), a methods file
+## (`.lb_read_methods_file()`, `R/registry_user_methods.R`) and the
+## live controls file (`.lb_read_controls()`, `R/master.R`).
+##
+## The parent of the environment is `baseenv()`, never `emptyenv()`:
+## the file sees the names of `share` and every name of the base
+## package, and no other name of loobench. With an empty parent even
+## `<-` fails to resolve. The base package gives the file process and
+## file access, so a user file runs with the rights of the user.
+##
+## An error of the file reaches the caller, which gives it its own
+## message and decides whether to stop or to keep its values.
+##
+## @param path File path, as `sys.source()` takes it.
+## @param share Named list of objects to copy into the environment.
+## @param bindings Named list of functions, installed as active
+##   bindings after the copies. A binding that stops refuses a name.
+## @param attrs Named list of attributes of the environment. They are
+##   set before the file runs; the file does not see them.
+## @param keep_source `keep.source` of `sys.source()`.
+#' @noRd
+.lb_dup_source_file <- function(path, share = list(), bindings = list(),
+                                attrs = list(), keep_source = FALSE) {
+  env <- new.env(parent = baseenv())
+  for (nm in names(attrs)) attr(env, nm) <- attrs[[nm]]
+  for (nm in names(share)) assign(nm, share[[nm]], envir = env)
+  for (nm in names(bindings)) makeActiveBinding(nm, bindings[[nm]], env)
+  sys.source(path, envir = env, keep.source = keep_source)
+  env
+}
+
 ## Evaluate a cells file and return its checked cells, keyed by id.
 #' @noRd
 .lb_read_cells_file <- function(path) {
   path <- normalizePath(path, mustWork = TRUE)
   ns <- topenv(environment())
-  env <- new.env(parent = baseenv())
-  share <- c("model_entry", "ref_entry", "SAMPLING_DEFAULTS",
-             grep("^RESOURCES_", ls(ns, all.names = TRUE), value = TRUE))
-  for (nm in share) assign(nm, get(nm, envir = ns), envir = env)
+  share_names <- c("model_entry", "ref_entry", "SAMPLING_DEFAULTS",
+                   grep("^RESOURCES_", ls(ns, all.names = TRUE), value = TRUE))
+  share <- stats::setNames(lapply(share_names, get, envir = ns), share_names)
   ## A renamed constant stops with an error that gives its current name.
   old <- get(".LB_OLD_RESOURCE_NAMES", envir = ns)
-  for (nm in names(old)) local({
+  renamed <- lapply(stats::setNames(names(old), names(old)), function(nm) {
     from <- nm
     to <- old[[nm]]
-    makeActiveBinding(from, function() stop(sprintf(
+    function() stop(sprintf(
       "%s is now %s (the field `sbatch` is now `resources`)", from, to),
-      call. = FALSE), env)
+      call. = FALSE)
   })
-  tryCatch(sys.source(path, envir = env, keep.source = FALSE),
-           error = function(e)
-             stop(sprintf("cells file %s: %s", path, conditionMessage(e)),
-                  call. = FALSE))
+  env <- tryCatch(
+    .lb_dup_source_file(path, share = share, bindings = renamed),
+    error = function(e)
+      stop(sprintf("cells file %s: %s", path, conditionMessage(e)),
+           call. = FALSE))
   if (!exists("cells", envir = env, inherits = FALSE))
     stop(sprintf(paste0("cells file %s: the file must assign a list of ",
                         "model_entry() results to `cells`"), path), call. = FALSE)

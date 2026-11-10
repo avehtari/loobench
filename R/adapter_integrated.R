@@ -59,6 +59,28 @@
   sub("//.*$", "", readLines(path, warn = FALSE))
 }
 
+## The line that closes the block which opens on line `start`, by brace
+## counting from that line. `NA_integer_` when the count never returns
+## to zero, i.e. when the block is not closed.
+##
+## The count is the one brace rule of the package: `{` and `}` of the
+## lines as given. The caller removes `//` comments first; a brace in a
+## string literal or in a `/* */` block comment counts.
+##
+## `after_start = TRUE` requires a closing line below `start`, which is
+## what a caller that inserts lines inside the block needs; the default
+## accepts a block that opens and closes on one line.
+#' @noRd
+.lb_dup_stan_block_end <- function(lines, start, after_start = FALSE) {
+  depth <- 0L
+  for (i in seq(start, length(lines))) {
+    l <- lines[i]
+    depth <- depth + nchar(gsub("[^{]", "", l)) - nchar(gsub("[^}]", "", l))
+    if (depth <= 0L && (!after_start || i > start)) return(i)
+  }
+  NA_integer_
+}
+
 ## The lines of one top-level block, by brace counting. `transformed
 ## data` does not match `^\\s*data\\s*\\{`, so the anchor is enough.
 ## A block that opens and closes on one line ends on that line.
@@ -67,13 +89,9 @@
   start <- grep(sprintf("^\\s*%s\\s*\\{", block), lines)
   if (length(start) == 0L) return(character(0))
   start <- start[1L]
-  depth <- 0L
-  for (i in seq(start, length(lines))) {
-    l <- lines[i]
-    depth <- depth + nchar(gsub("[^{]", "", l)) - nchar(gsub("[^}]", "", l))
-    if (depth <= 0L) return(lines[start:i])
-  }
-  lines[start:length(lines)]
+  end <- .lb_dup_stan_block_end(lines, start)
+  if (is.na(end)) end <- length(lines)
+  lines[start:end]
 }
 
 ## Names declared in `lines`.

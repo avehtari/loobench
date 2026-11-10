@@ -162,6 +162,27 @@ test_that(".lb_mcse_log_mean_exp does not change under a constant shift", {
                  info = sprintf("shift %g", s))
 })
 
+test_that(".lb_dup_mcse_weighted_lme gives the uniform-weight value for equal weights", {
+  ## The two weight cases of the shared loo Eq. 6 formula: `w = NULL`
+  ## is the uniform case of `.lb_mcse_log_mean_exp()`, and a weight
+  ## vector of S equal values is the same estimand through the
+  ## importance-sampling arithmetic of `.lb_mcse_iwmm()`.
+  set.seed(11L)
+  ll <- as.numeric(stats::rnorm(1000, -2, 0.7))
+  w <- rep(1 / length(ll), length(ll))
+  expect_equal(.lb_dup_mcse_weighted_lme(ll, NULL, 4L),
+               .lb_mcse_log_mean_exp(ll, 4L), tolerance = 1e-15)
+  expect_equal(.lb_dup_mcse_weighted_lme(ll, w, 4L),
+               .lb_mcse_log_mean_exp(ll, 4L), tolerance = 1e-12)
+  ## A weighted call keeps the shift invariance of the uniform one.
+  expect_equal(.lb_dup_mcse_weighted_lme(ll - 600, w, 4L),
+               .lb_dup_mcse_weighted_lme(ll, w, 4L), tolerance = 1e-10)
+  ## A degenerate input is NA and not a number: every log value -Inf,
+  ## and weights that sum to zero.
+  expect_true(is.na(.lb_dup_mcse_weighted_lme(rep(-Inf, 10L), NULL, 1L)))
+  expect_true(is.na(.lb_dup_mcse_weighted_lme(ll, rep(0, length(ll)), 1L)))
+})
+
 test_that(".lb_ij_reff reproduces the pinned values", {
   set.seed(99L)
   x <- as.numeric(stats::rnorm(800))
