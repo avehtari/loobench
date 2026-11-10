@@ -63,11 +63,23 @@ queue_pids() {
   done
 }
 
+# The state file that run_queue.R writes when its command line has no
+# `--state` flag. The default is a constant of that script, relative to
+# its working directory; no environment variable changes it.
+QUEUE_STATE_DEFAULT='refs_loobench/_queue/state.csv'
+
 # The queue processes that use this state file. Two queues with two
 # state files (for example the default queue and a second queue with
 # session `lbqueue_ij`, `LOOBENCH_QUEUE_DIR=refs_loobench/_queue_ij`) can
 # run at the same time. Only a second queue on the same state file
 # double-submits.
+#
+# A process whose argument list has no `--state` word writes the default
+# state file, so it counts for this launcher only when this launcher
+# uses that default path. The argument list does not hold the working
+# directory of that process, so a queue without the flag in another
+# package tree writes another file and this guard still counts it: the
+# launch is refused and the user reads the pid.
 queue_pids_mine() {
   local pid args
   for pid in $(queue_pids); do
@@ -77,6 +89,10 @@ queue_pids_mine() {
     args=${args//--state=/--state }
     case " $args " in
       *" --state $STATE_DIR/state.csv "*|*" --state $STATE "*) echo "$pid" ;;
+      *" --state "*) ;;
+      *) if [ "$STATE_DIR/state.csv" = "$QUEUE_STATE_DEFAULT" ]; then
+           echo "$pid"
+         fi ;;
     esac
   done
 }

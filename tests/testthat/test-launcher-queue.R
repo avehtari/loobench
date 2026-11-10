@@ -2,22 +2,51 @@
 ## state file of the queue.
 ##
 ## The process guard of the launcher finds a running queue by the
-## `--state <path>` words of its argument list, and `stop --confirm`
-## reads the same list. A queue started without the flag is invisible to
-## both: a second launch then starts a second queue on one state file,
-## and every row is submitted twice. The tests run the launcher with
-## stub `tmux` and `pgrep`: the stub records the command of the tmux
-## session and starts nothing.
+## `--state <path>` words of its argument list, and `stop` reads the
+## same list. A queue whose argument list has no `--state` word uses the
+## default state file, and the guard counts it for that file. Two queues
+## on one state file submit every row twice. The tests run the launcher with
+## stub `tmux`, `pgrep`, `ps`, `kill` and `Rscript` scripts first on the
+## PATH: they record what the launcher would start or signal, and they
+## start and signal nothing.
+##
+## Limit of the stubs: `kill` is a shell builtin, so a PATH stub cannot
+## replace the `kill -TERM` of `stop --confirm`. The tests therefore run
+## `stop` without `--confirm`, which is a listing mode.
 
 QUEUE_LAUNCHER <- normalizePath(testthat::test_path("..", "..", "exec",
                                                     "run_queue_launch.sh"),
                                 mustWork = FALSE)
 
-## Run the launcher with `queue_args` after `--`; return its exit
-## status, its output and the command line that the tmux session would
-## run.
+## The state file that `exec/run_queue.R` writes when its command line
+## has no `--state` flag.
+QUEUE_STATE_DEFAULT <- "refs_loobench/_queue/state.csv"
+
+## The argument list of one stub queue process, as `ps -o args=` prints
+## it. `--state <path>` is the form the launcher writes, `--state=<path>`
+## the form of a queue started by hand, and `state = NULL` a queue whose
+## argument list has no `--state` word.
+queue_proc <- function(pid, state = NULL, eq = FALSE, comm = "R") {
+  flag <- if (is.null(state)) ""
+          else if (eq) paste0(" --state=", state)
+          else paste0(" --state ", state)
+  list(pid = as.integer(pid), comm = comm,
+       args = paste0("/usr/lib/R/bin/exec/R --no-echo --no-restore",
+                     " --file=exec/run_queue.R --args", flag,
+                     " --poll-sec 120"))
+}
+
+## Run the launcher with `mode` (a subcommand, or nothing for a launch)
+## and `queue_args` after `--`; return its exit status, its output, the
+## command line that the tmux session would run, and what the stubs
+## recorded. `procs` is a list of [queue_proc()] entries: the `pgrep`
+## stub prints their pids, and the `ps` stub answers `-o comm=` and
+## `-o args=` for each pid. The `tmux` stub starts nothing, the
+## `Rscript` stub records a call that must not happen, and the `kill`
+## stub records its arguments and signals nothing.
 queue_launch_with_stubs <- function(queue_args = character(0),
-                                    queue_dir = NA) {
+                                    queue_dir = NA, procs = list(),
+                                    mode = character(0)) {
   d <- withr::local_tempdir()
   bin <- file.path(d, "bin")
   dir.create(bin)
@@ -30,22 +59,51 @@ queue_launch_with_stubs <- function(queue_args = character(0),
                "  has-session) [ -f \"$STUB_DIR/started\" ] ;;",
                "  new-session) printf '%s\\n' \"$@\" > \"$STUB_DIR/args\"",
                "               touch \"$STUB_DIR/started\" ;;",
+               "  kill-session) rm -f \"$STUB_DIR/started\" ;;",
                "esac"),
              file.path(bin, "tmux"))
-  writeLines(c("#!/bin/sh", "exit 1"), file.path(bin, "pgrep"))
-  Sys.chmod(file.path(bin, c("tmux", "pgrep")), "0755")
+  ## Only the run_queue.R pattern has processes. The run_sweep.R pattern
+  ## counts the masters, and the stub reports none of them.
+  writeLines(c("#!/bin/sh",
+               "case \"$*\" in",
+               "  *run_queue*) cat \"$STUB_DIR/pids\" 2>/dev/null ;;",
+               "esac",
+               "exit 0"),
+             file.path(bin, "pgrep"))
+  writeLines(c("#!/bin/sh",
+               "f=\"$STUB_DIR/proc.$4\"",
+               "case \"$2\" in",
+               "  comm=) sed -n 1p \"$f\" 2>/dev/null ;;",
+               "  args=) sed -n 2p \"$f\" 2>/dev/null ;;",
+               "esac",
+               "exit 0"),
+             file.path(bin, "ps"))
+  for (nm in c("kill", "Rscript"))
+    writeLines(c("#!/bin/sh",
+                 sprintf("printf '%%s\\n' \"$@\" >> \"$STUB_DIR/%s\"", nm)),
+               file.path(bin, nm))
+  Sys.chmod(file.path(bin, c("tmux", "pgrep", "ps", "kill", "Rscript")), "0755")
+  for (p in procs)
+    writeLines(c(p$comm %||% "R", p$args),
+               file.path(d, sprintf("proc.%d", as.integer(p$pid))))
+  if (length(procs))
+    writeLines(vapply(procs, function(p) as.character(as.integer(p$pid)),
+                      character(1)),
+               file.path(d, "pids"))
   withr::local_envvar(PATH = paste(bin, Sys.getenv("PATH"), sep = ":"),
                       STUB_DIR = d, LOOBENCH_DIR = pkg,
                       LOOBENCH_SKIP_MODULES = "1",
                       LOOBENCH_QUEUE_SESSION = "lbqtest",
                       LOOBENCH_QUEUE_DIR = queue_dir)
   out <- suppressWarnings(system2(
-    "bash", c(QUEUE_LAUNCHER, if (length(queue_args)) c("--", queue_args)),
+    "bash", c(QUEUE_LAUNCHER, mode,
+              if (length(queue_args)) c("--", queue_args)),
     stdout = TRUE, stderr = TRUE))
   args_file <- file.path(d, "args")
   list(status = attr(out, "status") %||% 0L, out = out,
        inner = if (file.exists(args_file))
-                 paste(readLines(args_file), collapse = "\n") else "")
+                 paste(readLines(args_file), collapse = "\n") else "",
+       started = file.exists(file.path(d, "started")))
 }
 
 skip_queue_launcher <- function() {
@@ -109,4 +167,110 @@ test_that("the other queue arguments reach run_queue.R unchanged", {
   expect_true(grepl("--rows 1:3 --max-masters 2", r$inner, fixed = TRUE))
   expect_true(grepl("--state refs_loobench/_queue/state.csv", r$inner,
                     fixed = TRUE))
+})
+
+## ── the process guard ─────────────────────────────────────────────────
+
+test_that("a queue on the same state file refuses a launch, in both flag forms", {
+  skip_queue_launcher()
+  ## Two queues on one state.csv submit every row twice. The guard reads
+  ## the argument list of each run_queue.R process, so both forms of the
+  ## flag must match.
+  for (eq in c(FALSE, TRUE)) {
+    r <- queue_launch_with_stubs(
+      procs = list(queue_proc(4711, QUEUE_STATE_DEFAULT, eq = eq)))
+    expect_equal(r$status, 4L, info = paste(r$out, collapse = "\n"))
+    expect_true(any(grepl(sprintf("already uses %s", QUEUE_STATE_DEFAULT),
+                          r$out, fixed = TRUE)))
+    expect_true(any(grepl("(pid 4711", r$out, fixed = TRUE)))
+    ## Nothing is started: the tmux stub records no session.
+    expect_false(r$started)
+    expect_identical(r$inner, "")
+  }
+})
+
+test_that("a queue on another state file does not refuse a launch", {
+  skip_queue_launcher()
+  ## A second queue with its own state file (LOOBENCH_QUEUE_DIR) runs at
+  ## the same time. The guard refuses a second queue on one state file
+  ## and nothing else; the worker caps of the two add up, and the
+  ## launcher says so.
+  r <- queue_launch_with_stubs(
+    procs = list(queue_proc(4712, "refs_loobench/_queue_ij/state.csv")))
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(any(grepl("different state file", r$out, fixed = TRUE)))
+  expect_true(any(grepl("(pid 4712", r$out, fixed = TRUE)))
+  expect_true(r$started)
+  expect_true(grepl("--state refs_loobench/_queue/state.csv", r$inner,
+                    fixed = TRUE))
+})
+
+test_that("status lists every queue process", {
+  skip_queue_launcher()
+  st <- queue_launch_with_stubs(
+    mode = "status",
+    procs = list(queue_proc(4711, QUEUE_STATE_DEFAULT),
+                 queue_proc(4712, "refs_loobench/_queue_ij/state.csv")))
+  expect_equal(st$status, 0L, info = paste(st$out, collapse = "\n"))
+  expect_true(any(grepl("queue pid(s): 4711 4712", st$out, fixed = TRUE)))
+  expect_true(any(grepl("lbqtest (absent)", st$out, fixed = TRUE)))
+  ## `status` reads; it starts and stops nothing.
+  expect_false(st$started)
+})
+
+test_that("stop names the queue of this state file and not the other one", {
+  skip_queue_launcher()
+  ## `stop` without `--confirm` is a listing: it must show which pid it
+  ## would stop. The other queue keeps its own state file and is
+  ## reported on a separate line.
+  sp <- queue_launch_with_stubs(
+    mode = "stop",
+    procs = list(queue_proc(4711, QUEUE_STATE_DEFAULT),
+                 queue_proc(4712, "refs_loobench/_queue_ij/state.csv")))
+  expect_equal(sp$status, 0L, info = paste(sp$out, collapse = "\n"))
+  mine <- grep("queue pid(s) :", sp$out, fixed = TRUE, value = TRUE)
+  expect_length(mine, 1L)
+  expect_true(grepl("4711", mine, fixed = TRUE))
+  expect_false(grepl("4712", mine, fixed = TRUE))
+  others <- grep("all queue pids:", sp$out, fixed = TRUE, value = TRUE)
+  expect_length(others, 1L)
+  expect_true(grepl("4712", others, fixed = TRUE))
+  ## The masters are left alone, and the listing signals nothing.
+  expect_true(any(grepl("run_sweep.R process(es), untouched", sp$out,
+                        fixed = TRUE)))
+  expect_true(any(grepl("dry run", sp$out, fixed = TRUE)))
+  expect_false(sp$started)
+})
+
+test_that("a queue without the --state flag uses the default state file", {
+  skip_queue_launcher()
+  ## `exec/run_queue.R` writes refs_loobench/_queue/state.csv when its
+  ## command line has no `--state` flag, so such a process is a user of
+  ## that file.
+  r <- queue_launch_with_stubs(procs = list(queue_proc(4713)))
+  expect_equal(r$status, 4L, info = paste(r$out, collapse = "\n"))
+  expect_true(any(grepl(sprintf("already uses %s", QUEUE_STATE_DEFAULT),
+                        r$out, fixed = TRUE)))
+  expect_true(any(grepl("(pid 4713", r$out, fixed = TRUE)))
+  expect_false(r$started)
+  expect_identical(r$inner, "")
+
+  ## A launch on another state file is a different queue: the process
+  ## without the flag does not refuse it.
+  r2 <- queue_launch_with_stubs(queue_dir = "refs_loobench/_queue_ij",
+                                procs = list(queue_proc(4713)))
+  expect_equal(r2$status, 0L, info = paste(r2$out, collapse = "\n"))
+  expect_true(grepl("--state refs_loobench/_queue_ij/state.csv", r2$inner,
+                    fixed = TRUE))
+  expect_true(any(grepl("different state file", r2$out, fixed = TRUE)))
+  expect_true(any(grepl("(pid 4713", r2$out, fixed = TRUE)))
+})
+
+test_that("the launcher and the queue script name one default state file", {
+  sh <- readLines(testthat::test_path("..", "..", "exec", "run_queue_launch.sh"))
+  r <- readLines(testthat::test_path("..", "..", "exec", "run_queue.R"))
+  expect_true(any(grepl("QUEUE_STATE_DEFAULT='refs_loobench/_queue/state.csv'",
+                        sh, fixed = TRUE)))
+  expect_true(any(grepl('file.path("refs_loobench", "_queue", "state.csv")',
+                        r, fixed = TRUE)))
 })

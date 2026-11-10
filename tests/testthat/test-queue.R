@@ -376,6 +376,56 @@ test_that("no row of the queue plans a task longer than its walltime", {
   expect_equal(nrow(long[!is.na(long$batch_arg), ]), 0L)
 })
 
+## ── 2d. one splitter for the methods string ───────────────────────────
+
+test_that("the mix factor reads every separator of the methods string", {
+  ## The manifest writes `;`, a shell list arrives as `a,b` and an
+  ## `sbatch --export` list as `a+b`. One splitter reads all of them, so
+  ## the readers of the string agree with `--methods`.
+  forms <- c("cvbridge;cvbridge_mmall;brute", "cvbridge,cvbridge_mmall,brute",
+             "cvbridge+cvbridge_mmall+brute", "cvbridge cvbridge_mmall brute",
+             "cvbridge, cvbridge_mmall brute")
+  f <- vapply(forms, Q$queue_row_mix_factor, numeric(1), USE.NAMES = FALSE)
+  expect_equal(f, rep(2.5, length(forms)))
+  ## Two heavy methods, one heavy method, and a row that runs no refit
+  ## method.
+  expect_equal(Q$queue_row_mix_factor("cvbridge,brute"), 2)
+  expect_equal(Q$queue_row_mix_factor("psis+psis_mm+brute"), 1.5)
+  expect_equal(Q$queue_row_mix_factor("psis;psis_mm"), 1)
+  expect_equal(Q$queue_row_mix_factor(""), 1)
+  ## A repeated id is one method, as `--methods` reads it.
+  expect_equal(Q$queue_row_mix_factor("brute;brute"), 1.5)
+  expect_equal(Q$queue_row_mix_factor("brute,brute,cvbridge"), 2)
+})
+
+test_that("the ISC decision reads every separator of the methods string", {
+  row <- function(m) data.frame(methods = m, stringsAsFactors = FALSE)
+  for (sep in c(";", ",", "+", " ")) {
+    m <- paste("psis", "psis_int_la", Q$LB_QUEUE_ISC_METHOD, sep = sep)
+    expect_true(Q$queue_row_needs_isc(row(m)))
+    expect_equal(Q$queue_row_mix_factor(m), 1)
+  }
+  ## The resolved method list of the row is the second source.
+  expect_true(Q$queue_row_needs_isc(row("psis"), Q$LB_QUEUE_ISC_METHOD))
+  expect_false(Q$queue_row_needs_isc(row("psis;psis_int_la"), "psis"))
+  expect_false(Q$queue_row_needs_isc(row("")))
+})
+
+test_that("the ISC decision of every manifest row has one reading", {
+  skip_if_not(file.exists(MANIFEST))
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  ## The schedule plans each row from its manifest string, so the two
+  ## readings of that string are the same reading.
+  s <- schedule_once()
+  str_isc <- vapply(seq_len(nrow(s)), function(i)
+    Q$queue_row_needs_isc(s[i, , drop = FALSE]), logical(1))
+  expect_identical(str_isc, s$needs_isc)
+  ## Every manifest row names method ids. A selection keyword would get
+  ## mix factor 1 and no ISC walltime floor, because the queue reads the
+  ## string and not the resolved list.
+  expect_false(any(man$methods %in% c("headline", "reference")))
+})
+
 ## ── 3. session names ──────────────────────────────────────────────────
 
 test_that("session names are unique, short and tmux-safe", {
@@ -636,6 +686,75 @@ test_that("the finish step reads tmux and the EXIT line", {
   cat("EXIT=1\n", file = state$log[1L], append = TRUE)
   expect_equal(Q$q_log_exit(state$log[1L]), 1L)
   expect_true(is.na(Q$q_log_exit(file.path(logdir, "absent.log"))))
+})
+
+## ── 6b. the EXIT line is read from the end of the log ─────────────────
+
+test_that("q_log_exit reads the EXIT line from the end of a long log", {
+  d <- withr::local_tempdir()
+  ## A short log: the whole file is inside the tail window, so the
+  ## result is the one of a full read.
+  short <- file.path(d, "short.log")
+  writeLines(c("== run_sweep", "some output", "EXIT=0"), short)
+  expect_equal(Q$q_log_exit(short), 0L)
+  ## The last EXIT line is the one of the newest attempt.
+  cat("EXIT=2\n", file = short, append = TRUE)
+  expect_equal(Q$q_log_exit(short), 2L)
+
+  ## A log above the tail window. A master log grows with the CmdStan
+  ## progress output and the queue reads it at every poll, so only the
+  ## end is read. The launcher appends `EXIT=<rc>` as the last line, so
+  ## the end holds it.
+  long <- file.path(d, "long.log")
+  filler <- strrep("Iteration: 1000 / 2000 [ 50%]  (Sampling)\r", 2000L)
+  writeLines(c("== run_sweep", filler, "EXIT=1"), long)
+  expect_gt(file.info(long)$size, Q$LB_QUEUE_LOG_TAIL_BYTES)
+  expect_equal(Q$q_log_exit(long), 1L)
+
+  ## An EXIT line further back than the tail window is not read. The
+  ## launcher writes that line last, so such a log is truncated or
+  ## edited by hand. `queue_on_finish()` reads the NA as a broken
+  ## master and gives the row one more launch.
+  early <- file.path(d, "early.log")
+  writeLines(c("EXIT=0", filler), early)
+  expect_true(is.na(Q$q_log_exit(early)))
+
+  ## An absent file and an empty file are both "no EXIT line".
+  expect_true(is.na(Q$q_log_exit(file.path(d, "absent.log"))))
+  empty <- file.path(d, "empty.log")
+  file.create(empty)
+  expect_equal(file.info(empty)$size, 0)
+  expect_true(is.na(Q$q_log_exit(empty)))
+})
+
+test_that("q_log_exit cuts the tail at a byte count and drops a partial line", {
+  d <- withr::local_tempdir()
+  p <- file.path(d, "sweep.log")
+  writeLines(c(strrep("a", 30L), strrep("b", 30L), "EXIT=4"), p)
+  ## The window holds the last line and a part of the line before it.
+  expect_equal(Q$q_log_exit(p, tail_bytes = 20L), 4L)
+  ## A window that starts inside the EXIT line reads no EXIT line: the
+  ## first line of such a window is a part of a line and is dropped.
+  expect_true(is.na(Q$q_log_exit(p, tail_bytes = 4L)))
+  ## A window that does not reach the EXIT line reads nothing.
+  writeLines(c("EXIT=4", strrep("c", 200L)), p)
+  expect_true(is.na(Q$q_log_exit(p, tail_bytes = 20L)))
+})
+
+test_that("q_log_exit reads a log with carriage returns, NUL bytes and invalid UTF-8", {
+  d <- withr::local_tempdir()
+  ## `tee` keeps the carriage returns of the CmdStan progress output, so
+  ## the EXIT line can follow a `\r`.
+  cr <- file.path(d, "cr.log")
+  writeBin(charToRaw("progress 50%\rprogress 100%\rEXIT=3\n"), cr)
+  expect_equal(Q$q_log_exit(cr), 3L)
+  ## A truncated write leaves NUL bytes, and the cut of the window can
+  ## divide a multibyte character. Both are bytes that no EXIT line
+  ## holds, and neither may stop the read.
+  raw <- file.path(d, "raw.log")
+  writeBin(c(charToRaw("output"), as.raw(c(0L, 0L, 255L, 254L)),
+             charToRaw("\nEXIT=2\n")), raw)
+  expect_equal(Q$q_log_exit(raw), 2L)
 })
 
 test_that("a restart adopts the masters that are still running", {

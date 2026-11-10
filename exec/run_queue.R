@@ -97,6 +97,10 @@ LB_QUEUE_MIN_STAGGER <- 90L
 LB_QUEUE_FAIL_RETRIES <- 1L
 ## Session names go into tmux, into `--job-name` and into `squeue`.
 LB_QUEUE_SESSION_MAX <- 30L
+## Bytes of the log that `q_log_exit()` reads. The `EXIT=` line is the
+## last line of the log, and a master log of many megabytes is read at
+## every poll.
+LB_QUEUE_LOG_TAIL_BYTES <- 65536L
 ## The one method whose Stan program needs the patched CmdStan.
 LB_QUEUE_ISC_METHOD <- "psis_int_la_isc"
 ## The walltime floor of `queue_plan_row()`. It applies to a reference
@@ -438,12 +442,16 @@ queue_cost_reps <- function(row, reps = NA_integer_) {
 #' refit-only model. The factors below are that measurement, rounded
 #' down, so the wall time of a sized task is near the target.
 #'
-#' @param methods the row's `;`-separated method list.
+#' The string is read with [.q_split()], the splitter of the sweep CLI,
+#' so the separators of `--methods` are the separators here. A repeated
+#' id is one method. The value is the manifest string and not the
+#' resolved method list, so a selection keyword counts no heavy method.
+#'
+#' @param methods the row's `methods` string.
 #' @return A numeric multiplier (1 when the row runs no refit method).
 #' @keywords internal
 queue_row_mix_factor <- function(methods) {
-  ids <- strsplit(as.character(methods %||% ""), "[;,+[:space:]]+")[[1L]]
-  ids <- ids[nzchar(ids)]
+  ids <- .q_split(as.character(methods %||% ""))
   heavy <- c("cvbridge", "cvbridge_mmall", "brute", "brute_mm")
   n <- sum(ids %in% heavy)
   if (n == 0L) return(1)
@@ -570,6 +578,24 @@ queue_row_all_folds <- function(row, ids = character(0)) {
   isTRUE(reg) || queue_row_ij_mcse(row)
 }
 
+#' Does this row need the patched CmdStan and the 24 h walltime floor?
+#'
+#' [LB_QUEUE_ISC_METHOD] has a Stan program that only the patched
+#' CmdStan compiles, and one of its reps is ~67 worker-h.
+#'
+#' Two sources: the resolved method ids of the row, and the row's
+#' `methods` string. The string is read with [.q_split()], the splitter
+#' of the sweep CLI, so one separator set applies to `--methods`, to
+#' [queue_row_mix_factor()] and here.
+#'
+#' @param row one manifest row.
+#' @param ids the resolved method ids of the row.
+#' @return `TRUE` or `FALSE`.
+queue_row_needs_isc <- function(row, ids = character(0)) {
+  LB_QUEUE_ISC_METHOD %in% as.character(ids) ||
+    LB_QUEUE_ISC_METHOD %in% .q_split(as.character(row$methods %||% ""))
+}
+
 #' Plan one manifest row: tasks, batch size, pool size, walltime, claim
 #'
 #' Delegates to `.lb_plan_sweep_args()` and applies the three queue-side
@@ -619,8 +645,7 @@ queue_plan_row <- function(row, args, env = queue_sweep_env(),
   cl <- p$cells[[1L]]
   nf <- as.integer(cl$n_folds)
   ids <- as.character(cl$methods)
-  needs_isc <- LB_QUEUE_ISC_METHOD %in% ids ||
-    LB_QUEUE_ISC_METHOD %in% strsplit(as.character(row$methods), ";")[[1L]]
+  needs_isc <- queue_row_needs_isc(row, ids)
   big_ref <- identical(as.character(row$role), "reference") &&
     as.integer(row$S) >= 16000L
 
@@ -931,17 +956,43 @@ q_tmux_alive <- function(session) {
 }
 
 ## The launcher appends `EXIT=<rc>` as the last line of the log. `tee`
-## keeps the carriage returns of CmdStan's progress output, so strip
-## them before matching, and take the last match: a resumed row appends
-## to the same log.
-q_log_exit <- function(path) {
+## keeps the carriage returns of CmdStan's progress output, so both line
+## endings are separators, and the last match is the one of the newest
+## attempt: a resumed row appends to the same log.
+##
+## Only the last `tail_bytes` bytes are read. The log of a master grows
+## with the CmdStan output, and the queue reads the log of every running
+## row at each poll. The EXIT line is the last line of the log, so it is
+## in that window. A log that is shorter gives the result of a full
+## read. A resumed attempt that wrote more than `tail_bytes` and has no
+## EXIT line gives NA: the EXIT line of an earlier attempt is outside
+## the window, and it is not the result of the newest attempt.
+q_log_exit <- function(path, tail_bytes = LB_QUEUE_LOG_TAIL_BYTES) {
   tryCatch({
     if (!file.exists(path)) return(NA_integer_)
-    ln <- gsub("\r", "\n", readLines(path, warn = FALSE), fixed = TRUE)
-    ln <- unlist(strsplit(ln, "\n", fixed = TRUE))
-    m <- grep("^EXIT=[0-9]+$", trimws(ln), value = TRUE)
+    size <- suppressWarnings(as.numeric(file.info(path)$size))
+    if (length(size) != 1L || !is.finite(size) || size <= 0)
+      return(NA_integer_)
+    n <- min(size, as.numeric(tail_bytes))
+    from <- size - n
+    con <- file(path, open = "rb")
+    on.exit(close(con), add = TRUE)
+    if (from > 0) seek(con, where = from, origin = "start")
+    buf <- readBin(con, what = "raw", n = as.integer(n))
+    ## The window can start inside a multibyte character, and a
+    ## truncated write leaves NUL bytes. `rawToChar` stops at a NUL, so
+    ## drop the NUL bytes, and compare bytes: the pattern is ASCII and
+    ## the rest of the line can be any byte.
+    buf <- buf[buf != as.raw(0L)]
+    if (!length(buf)) return(NA_integer_)
+    ln <- unlist(strsplit(rawToChar(buf), "[\r\n]", useBytes = TRUE))
+    ## The first line of a window that starts inside the file is a part
+    ## of a line.
+    if (from > 0 && length(ln)) ln <- ln[-1L]
+    m <- grep("^[[:blank:]]*EXIT=[0-9]+[[:blank:]]*$", ln, value = TRUE,
+              useBytes = TRUE)
     if (!length(m)) return(NA_integer_)
-    as.integer(sub("^EXIT=", "", trimws(m[[length(m)]])))
+    as.integer(gsub("[^0-9]", "", m[[length(m)]], useBytes = TRUE))
   }, error = function(e) NA_integer_)
 }
 
