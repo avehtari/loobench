@@ -204,7 +204,7 @@ test_that("the report marks a brute row that has no predicted bias", {
   md <- audit_report_md(tab)
   expect_true(any(grepl("brute[2][7]", md, fixed = TRUE)))
   flat <- paste(trimws(md), collapse = " ")
-  expect_true(grepl("y_max = Inf", flat, fixed = TRUE))
+  expect_true(grepl("p_max = Inf", flat, fixed = TRUE))
   ## With a predicted bias the row keeps marker [2] only.
   tab$tot_bias_pred[[1L]] <- -0.5
   md2 <- audit_report_md(tab)

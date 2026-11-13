@@ -33,15 +33,15 @@ rg_diag_ll <- function() {
 test_that("truncgpd_mcse gives the stored truncGPD block", {
   ll <- rg_diag_ll()
   cases <- list(
-    list(y_max = Inf, y_max_alt = NULL),
-    list(y_max = 1, y_max_alt = NULL),
-    list(y_max = 1, y_max_alt = 0.05),
-    list(y_max = Inf, y_max_alt = 0.5),
-    list(y_max = 1e-3, y_max_alt = NULL))
+    list(p_max = Inf, p_max_alt = NULL),
+    list(p_max = 1, p_max_alt = NULL),
+    list(p_max = 1, p_max_alt = 0.05),
+    list(p_max = Inf, p_max_alt = 0.5),
+    list(p_max = 1e-3, p_max_alt = NULL))
   for (i in seq_len(ncol(ll))) {
     for (j in seq_along(cases)) {
       cs <- cases[[j]]
-      out <- truncgpd_mcse(ll[, i], y_max = cs$y_max, y_max_alt = cs$y_max_alt)
+      out <- truncgpd_mcse(ll[, i], p_max = cs$p_max, p_max_alt = cs$p_max_alt)
       expect_regression(out, REG_MODULE,
                         sprintf("truncgpd_fold%d_case%d", i, j))
     }
@@ -50,10 +50,10 @@ test_that("truncgpd_mcse gives the stored truncGPD block", {
 
 test_that("truncgpd_mcse gives the stored block on the PSIS ratios", {
   ## The PSIS-LOO caller fits the truncGPD to the raw importance
-  ## log-ratios, `-log_lik`, with `y_max = Inf`.
+  ## log-ratios, `-log_lik`, with `p_max = Inf`.
   ll <- rg_diag_ll()
   for (i in seq_len(ncol(ll))) {
-    out <- truncgpd_mcse(-ll[, i], y_max = Inf, y_max_alt = NULL)
+    out <- truncgpd_mcse(-ll[, i], p_max = Inf, p_max_alt = NULL)
     expect_regression(out, REG_MODULE, sprintf("truncgpd_ratio_fold%d", i))
   }
 })

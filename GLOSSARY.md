@@ -172,7 +172,7 @@ the group effects.
 
 | column | meaning | method(s) |
 |---|---|---|
-| `bias_jensen_truncgpd_psis` | Jensen bias predictor, truncGPD on the raw ratios, `y_max = Inf`, scaled by `1 / r_eff`. | `psis` |
+| `bias_jensen_truncgpd_psis` | Jensen bias predictor, truncGPD on the raw ratios, `p_max = Inf`, scaled by `1 / r_eff`. | `psis` |
 | `elpd_psis` | PSIS-LOO elpd (LOO cell) or PSIS-LOGO elpd (LOGO cell) of the fold. | `psis` |
 | `k_psis` | Pareto k̂ of the PSIS ratios. | `psis` |
 | `mcse_psis` | Per-fold MCSE (loo Eq. 6, `r_eff`-corrected). | `psis` |
@@ -184,7 +184,7 @@ the group effects.
 
 | column | meaning | method(s) |
 |---|---|---|
-| `bias_jensen_truncgpd_psis_mm` | Jensen term `+ mcse_tg² / (2 r_eff)` of the truncGPD fit of the post-MM integrand, `y_max = Inf`; NA where MM did not run. Not a bias predictor; the audit does not read it. | `psis_mm` |
+| `bias_jensen_truncgpd_psis_mm` | Jensen term `+ mcse_tg² / (2 r_eff)` of the truncGPD fit of the post-MM integrand, `p_max = Inf`; NA where MM did not run. Not a bias predictor; the audit does not read it. | `psis_mm` |
 | `elpd_psis_mm` | Post-MM elpd where MM ran (`k_psis > 0.7`), else the PSIS elpd. | `psis_mm` |
 | `k_F_psis_mm` | Post-MM Pareto k̂ of the integrand `w_s p(y \| θ_s)` (functional side). | `psis_mm` |
 | `k_psis_mm` | `max(k_w, k_F)` where MM ran, else `k_psis`. | `psis_mm` |
@@ -204,7 +204,7 @@ fired.  The audit scores them as the derived audit row `brute_mmraw`.
 |---|---|---|
 | `bias_jensen_truncgpd_brute` | Jensen bias predictor, truncGPD at the physical bound of the likelihood. | `brute` |
 | `bias_jensen_truncgpd_brute_hybrid` | Same GPD fit at the hybrid bound `min(physical, max_s exp(ll_full_s))`. The audit bias predictor and a rule-B input. | `brute` |
-| `bias_jensen_truncgpd_brute_mmraw` | Jensen bias predictor of the post-MM summand, `y_max = Inf`; NA where MM did not run. | `brute_mm` (row `brute_mmraw`) |
+| `bias_jensen_truncgpd_brute_mmraw` | Jensen bias predictor of the post-MM summand, `p_max = Inf`; NA where MM did not run. | `brute_mm` (row `brute_mmraw`) |
 | `elpd_brute` | `log mean_s exp(ll_s)` on the fold refit's held-out log-likelihood. | `brute` |
 | `elpd_brute_mm` | Post-MM (`iwmm`) value where rule B fired and the post-MM check passed, else `elpd_brute`. | `brute_mm` |
 | `elpd_brute_mmraw` | Post-MM value where rule B fired, else the plain value. | `brute_mm` (row `brute_mmraw`) |
@@ -309,7 +309,7 @@ then the integrated score per mode, with the `int` program) and
 
 | column | meaning | method(s) |
 |---|---|---|
-| `bias_jensen_truncgpd_<id>` | Jensen bias predictor at the physical bound. For `brute_marg`: `y_max = Inf`, and the audit bias predictor. | `<id>` |
+| `bias_jensen_truncgpd_<id>` | Jensen bias predictor at the physical bound. For `brute_marg`: `p_max = Inf`, and the audit bias predictor. | `<id>` |
 | `bias_jensen_truncgpd_<id>_hybrid` | Jensen bias predictor at the hybrid bound; the audit bias predictor for `brute_int_<m>`. `NA` for `brute_marg` (no bound). | `<id>` |
 | `elpd_<id>` | `log mean_s M_g(θ_s)` over the refit draws, with `M_g` the integrated group likelihood. | `<id>` |
 | `k_<id>` | Pareto k̂ of the raw per-draw integrated likelihood. | `<id>` |

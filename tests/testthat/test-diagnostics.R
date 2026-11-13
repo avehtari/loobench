@@ -98,7 +98,7 @@ test_that("truncgpd_mcse guards degenerate input", {
   expect_true(all(is.na(unlist(out))))
   expect_true(is.na(truncgpd_mcse(c(rnorm(99), NA))$mcse_truncgpd))
   ## the hybrid fields stay NA when no second bound is supplied
-  out2 <- truncgpd_mcse(fixtures$ll[, 1], y_max = 1)
+  out2 <- truncgpd_mcse(fixtures$ll[, 1], p_max = 1)
   expect_true(is.na(out2$mcse_truncgpd_hybrid))
   expect_true(is.na(out2$tau_eff_hybrid))
   expect_false(is.na(out2$mcse_truncgpd))
@@ -111,11 +111,11 @@ test_that("truncgpd_mcse gives an all-NA row with fewer than five exceedances", 
   expect_true(all(is.na(unlist(truncgpd_mcse(rep(0, 100))))))
   set.seed(99L)
   far <- 2800 * as.numeric(stats::rnorm(4000L))
-  expect_true(all(is.na(unlist(truncgpd_mcse(far, y_max = Inf)))))
+  expect_true(all(is.na(unlist(truncgpd_mcse(far, p_max = Inf)))))
   ## A fit that raises is caught, and the row is the same all-NA row.
   testthat::local_mocked_bindings(
     gpdfit = function(...) stop("gpdfit failed"), .package = "loo")
-  expect_true(all(is.na(unlist(truncgpd_mcse(fixtures$ll_long, y_max = 1)))))
+  expect_true(all(is.na(unlist(truncgpd_mcse(fixtures$ll_long, p_max = 1)))))
 })
 
 test_that("truncgpd_mcse keeps its values at a moderate k", {
@@ -125,8 +125,8 @@ test_that("truncgpd_mcse keeps its values at a moderate k", {
   ## representable the result is the same number.
   set.seed(777L)
   ll <- as.numeric(stats::rnorm(2000L, -1.5, 1.0))
-  phys <- truncgpd_mcse(ll, y_max = 1)
-  hyb <- truncgpd_mcse(ll, y_max = Inf, y_max_alt = 0.25)
+  phys <- truncgpd_mcse(ll, p_max = 1)
+  hyb <- truncgpd_mcse(ll, p_max = Inf, p_max_alt = 0.25)
   expect_equal(phys$k_truncgpd, 0.46038313660700997, tolerance = 1e-10)
   expect_equal(phys$mcse_truncgpd, 0.018767940506896369, tolerance = 1e-10)
   expect_equal(phys$bias_jensen_higher_truncgpd, -0.00017609862350774898,
@@ -136,14 +136,14 @@ test_that("truncgpd_mcse keeps its values at a moderate k", {
 })
 
 test_that("truncgpd_mcse is finite at a large k with no physical bound", {
-  ## With `y_max = Inf` the truncation point is the finite-sample cap
+  ## With `p_max = Inf` the truncation point is the finite-sample cap
   ## `tau_eff = S^k`. At `S = 4000` and `k` above about 43, `S^(2k)` is
   ## above the largest double, and above about `k = 85.6` so is `S^k`.
   ## `mcse_log` is a ratio of one degree in the summand, so it stays
   ## moderate and must be finite.
   set.seed(99L)
   z <- as.numeric(stats::rnorm(4000L))
-  out <- lapply(c(207, 345), function(s) truncgpd_mcse(s * z, y_max = Inf))
+  out <- lapply(c(207, 345), function(s) truncgpd_mcse(s * z, p_max = Inf))
   ks <- vapply(out, function(d) as.numeric(d$k_truncgpd), numeric(1))
   expect_gt(ks[[1L]], 60)
   expect_gt(ks[[2L]], 100)
@@ -178,7 +178,7 @@ test_that("truncgpd_mcse is finite at a large k with no physical bound", {
                  info = sprintf("k = %g", ks[[i]]))
   ## The same form holds where both the plain and the log-scale moments
   ## are representable, and the values increase with k.
-  mod <- truncgpd_mcse(140 * z, y_max = Inf)
+  mod <- truncgpd_mcse(140 * z, p_max = Inf)
   expect_gt(mod$k_truncgpd, 40)
   expect_equal(mod$mcse_truncgpd, cap_mcse(mod$k_truncgpd), tolerance = 1e-3)
   expect_lt(mod$mcse_truncgpd, out[[1L]]$mcse_truncgpd)

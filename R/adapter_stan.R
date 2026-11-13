@@ -230,7 +230,7 @@ adapter_stan <- function() {
       obs <- as.integer(obs_idx)
       y <- as.numeric(bundle$standata$y)
       ## The cell's own bound replaces the family table.
-      own <- .lb_cell_y_max(spec, y, obs)
+      own <- .lb_cell_p_max(spec, y, obs)
       if (!is.null(own)) return(own)
       sigma_min <- if (fam %in% c("gaussian", "student")) tryCatch({
         d <- .lb_plain_draws(bundle$draws)

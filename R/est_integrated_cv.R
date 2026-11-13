@@ -87,8 +87,8 @@
   obs <- .lb_fold_obs(ad, spec, fold, memo)
   bd <- .lb_bf_bounds(ad, spec, refit, obs, full, fold, memo, who)
   .lb_bf_int_columns(.lb_bf_vector_stats(ll, .lb_n_chains(sampling, refit),
-                                         y_max = bd$y_max,
-                                         y_max_full = bd$y_max_full), id)
+                                         p_max = bd$p_max,
+                                         p_max_full = bd$p_max_full), id)
 }
 
 #' @noRd
@@ -119,7 +119,7 @@ est_brute_int_la <- function(ad, spec, full, fold, config, rep_id,
 ##
 ## No bound. The adapter's `y_bound()` reads the conditional model and
 ## not the marginal fit. The full-data bound needs the full marginal fit,
-## which this method does not make. So the physical pair has `y_max =
+## which this method does not make. So the physical pair has `p_max =
 ## Inf` (the `S^k` cap) and the `_hybrid` pair is NA. The audit bias
 ## predictor of this method is the physical column.
 #' @noRd

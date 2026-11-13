@@ -64,7 +64,7 @@ generated quantity, or \code{NULL}.}
 over the observations of one fold.}
 \item{\code{y_bound(bundle, obs_idx)}}{the physical upper bound of the
 held-out likelihood \code{exp(log_lik_fold(bundle, obs_idx))} under the
-bundle's draws: \code{brute_y_max()} per observation, multiplied
+bundle's draws: \code{brute_p_max()} per observation, multiplied
 over a LOGO group. \code{Inf} in the base (no bound known).}
 \item{\code{unconstrain(bundle, draws = NULL)}}{\verb{S x D} unconstrained
 draws.}

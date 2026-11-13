@@ -385,9 +385,9 @@ trunc_gpd_tau_eff <- function(k, sigma, t_physical, S) {
                 src = if (no_phys) src_base else "S^k (tau_phys not usable)"))
   if (tau_phys <= tau_sk)
     return(list(tau_eff = tau_phys, log_tau = log_tau_phys,
-                src = "physical (y_max informative)"))
+                src = "physical (p_max informative)"))
   list(tau_eff = tau_sk, log_tau = log_tau_sk,
-       src = "S^k (y_max too loose)")
+       src = "S^k (p_max too loose)")
 }
 
 #' Mean and variance of a GPD truncated to `[0, T]`, in units of
@@ -603,17 +603,17 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #'
 #' * The GPD fit must run on the raw summand.  Do not pass a
 #'   Pareto-smoothed sample.
-#' * `y_max` is the physical upper bound of `exp(log_lik)`, which is
+#' * `p_max` is the physical upper bound of `exp(log_lik)`, which is
 #'   family-specific (1 for the bounded discrete families,
 #'   `dpois(y_i, y_i)` for poisson and negbinomial, `Inf` or the
 #'   `sigma_min` soft bound for gaussian and student).  When the caller
 #'   also has the leverage-aware hybrid bound
-#'   `min(y_max, max_s exp(log_lik_s^full))`, it passes it as
-#'   `y_max_alt` and gets a parallel `_hybrid` set from the same GPD fit.
+#'   `min(p_max, max_s exp(log_lik_s^full))`, it passes it as
+#'   `p_max_alt` and gets a parallel `_hybrid` set from the same GPD fit.
 #'
 #' # Large k
 #'
-#' With `y_max = Inf` the truncation point is the finite-sample cap
+#' With `p_max = Inf` the truncation point is the finite-sample cap
 #' `tau_eff = S^k`, and `tau_eff^2` is above the largest double at about
 #' `k = 43` for `S = 4000`.  The tail moments are therefore computed on
 #' the log scale, in units of `c = (sigma / k) tau_eff`
@@ -628,9 +628,9 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #'
 #' @param log_lik numeric S-vector of raw per-draw log-likelihood values.
 #'   Fewer than 50 finite values give an all-NA result.
-#' @param y_max physical upper bound on `exp(log_lik)`; `Inf` for
+#' @param p_max physical upper bound on `exp(log_lik)`; `Inf` for
 #'   unbounded support.
-#' @param y_max_alt optional second bound (the hybrid); `NULL` or
+#' @param p_max_alt optional second bound (the hybrid); `NULL` or
 #'   non-finite leaves every `_hybrid` field `NA`.
 #' @return list of 17 fields.  The estimator module adds its own `_<id>`
 #'   suffix to each name (`mcse_truncgpd_brute` and so on).  Fields: `mcse_truncgpd`,
@@ -640,9 +640,9 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #'   `skew_corr_truncgpd` / `kurt_corr_truncgpd` (`_hybrid`).
 #' @examples
 #' set.seed(1)
-#' truncgpd_mcse(rnorm(4000, -2, 1), y_max = 1)$mcse_truncgpd
+#' truncgpd_mcse(rnorm(4000, -2, 1), p_max = 1)$mcse_truncgpd
 #' @export
-truncgpd_mcse <- function(log_lik, y_max = Inf, y_max_alt = NULL) {
+truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL) {
   na_row <- list(
     mcse_truncgpd = NA_real_,
     bias_jensen_truncgpd = NA_real_,
@@ -680,8 +680,8 @@ truncgpd_mcse <- function(log_lik, y_max = Inf, y_max_alt = NULL) {
     return(na_row)
   ## Both bounds share the GPD fit; only `t_physical` differs.  The S^k
   ## cap is applied per bound inside `trunc_gpd_mean_var()`.
-  y_max_norm <- y_max / scale
-  t_physical <- y_max_norm - u_thr
+  p_max_norm <- p_max / scale
+  t_physical <- p_max_norm - u_thr
   x_bulk <- x_sorted[1:(s_draws - m)]
   mu_bulk <- mean(x_bulk)
   v_bulk <- stats::var(x_bulk)
@@ -745,9 +745,9 @@ truncgpd_mcse <- function(log_lik, y_max = Inf, y_max_alt = NULL) {
   mv_phys_raw <- trunc_gpd_raw_moments(fit$k, fit$sigma, t_physical, S = s_draws)
   h_phys <- combine_to_higher_jensen(mv_phys_raw)
   ## ---- Hybrid bound branch (optional, shares the GPD fit) ----
-  use_alt <- !is.null(y_max_alt) && is.finite(y_max_alt) && y_max_alt > 0
+  use_alt <- !is.null(p_max_alt) && is.finite(p_max_alt) && p_max_alt > 0
   if (use_alt) {
-    t_alt <- y_max_alt / scale - u_thr
+    t_alt <- p_max_alt / scale - u_thr
     mv_alt <- trunc_gpd_mean_var(fit$k, fit$sigma, t_alt, S = s_draws)
     m_alt <- combine_to_mcse(mv_alt)
     mv_alt_raw <- trunc_gpd_raw_moments(fit$k, fit$sigma, t_alt, S = s_draws)
@@ -779,7 +779,7 @@ truncgpd_mcse <- function(log_lik, y_max = Inf, y_max_alt = NULL) {
 
 # ── Bounds of the brute-force summand ─────────────────────────────────
 ##
-## With `y_max = Inf`, `tau_eff` is always the `S^k` cap. The brute-force
+## With `p_max = Inf`, `tau_eff` is always the `S^k` cap. The brute-force
 ## predictors use the hybrid bound instead: the smallest of the
 ## physical/soft bound, the full-data bound and the finite-sample bound
 ## `S^k`.
@@ -798,7 +798,7 @@ truncgpd_mcse <- function(log_lik, y_max = Inf, y_max_alt = NULL) {
 ## `dt(0, nu) <= 1 / sqrt(2 pi)` for every `nu > 0`. A LOGO caller passes
 ## `n_g = 1` per observation and multiplies.
 #' @noRd
-brute_y_max <- function(family_name, y_i, sigma_min = NULL, n_g = 1L) {
+brute_p_max <- function(family_name, y_i, sigma_min = NULL, n_g = 1L) {
   if (is.null(family_name) || !is.finite(y_i)) return(Inf)
   gaussian_soft <- function() {
     if (is.null(sigma_min) || !is.finite(sigma_min) || sigma_min <= 0)
@@ -819,28 +819,28 @@ brute_y_max <- function(family_name, y_i, sigma_min = NULL, n_g = 1L) {
          Inf)
 }
 
-## The bound of a cell with the field `y_max = function(y)`: the product
-## of `y_max(y_i)` over the held-out observations. NULL when the cell has
-## no such field (the family table of `brute_y_max()` then applies).
-## `y_max(y_i)` is the largest value of p(y_i | theta) over theta.
+## The bound of a cell with the field `p_max = function(y)`: the product
+## of `p_max(y_i)` over the held-out observations. NULL when the cell has
+## no such field (the family table of `brute_p_max()` then applies).
+## `p_max(y_i)` is the largest value of p(y_i | theta) over theta.
 #' @noRd
-.lb_cell_y_max <- function(spec, y, obs) {
-  f <- spec$y_max
+.lb_cell_p_max <- function(spec, y, obs) {
+  f <- spec$p_max
   if (!is.function(f)) return(NULL)
   b <- vapply(as.integer(obs), function(i) as.numeric(f(y[i]))[1L], numeric(1))
   if (any(!is.finite(b) | b <= 0)) return(Inf)
   prod(b)
 }
 
-## The hybrid bound: `min(y_max, y_max_full)` when the full-data bound is
-## finite and positive, else NA. `y_max_full` is `max_s exp(log_lik_full[s, i])`
+## The hybrid bound: `min(p_max, p_max_full)` when the full-data bound is
+## finite and positive, else NA. `p_max_full` is `max_s exp(log_lik_full[s, i])`
 ## at the full-data draws (LOGO: the joint group density). NA leaves every
 ## `_hybrid` output of [truncgpd_mcse()] NA.
 #' @noRd
-.lb_hybrid_bound <- function(y_max, y_max_full) {
-  y_max_full <- suppressWarnings(as.numeric(y_max_full))
-  if (length(y_max_full) == 1L && is.finite(y_max_full) && y_max_full > 0)
-    min(as.numeric(y_max), y_max_full)
+.lb_hybrid_bound <- function(p_max, p_max_full) {
+  p_max_full <- suppressWarnings(as.numeric(p_max_full))
+  if (length(p_max_full) == 1L && is.finite(p_max_full) && p_max_full > 0)
+    min(as.numeric(p_max), p_max_full)
   else NA_real_
 }
 
@@ -851,7 +851,7 @@ brute_y_max <- function(family_name, y_i, sigma_min = NULL, n_g = 1L) {
 ## Used for `psis` and `psis_int_*`:
 ##
 ## * the truncGPD pair of [truncgpd_mcse()] on the raw log ratios
-##   `-log_lik`, with `y_max = Inf` and no hybrid bound;
+##   `-log_lik`, with `p_max = Inf` and no hybrid bound;
 ## * its own per-fold `r_eff = ESS_mean(exp(ll - max ll)) / S`,
 ##   chain-reshaped when `S` divides by `n_chains`, clamped to
 ##   `[1e-3, 1]`, and 1 when the ESS fails. It is not the `r_eff` of
@@ -871,7 +871,7 @@ psis_truncgpd_bias <- function(log_lik, n_chains = 1L) {
   ess <- .lb_es_ess_chains(lik, n_ch)
   r_eff <- if (is.finite(ess) && ess > 0) ess / s_draws else 1.0
   r_eff <- max(min(r_eff, 1.0), 1e-3)
-  d <- tryCatch(truncgpd_mcse(-ll, y_max = Inf), error = function(e) NULL)
+  d <- tryCatch(truncgpd_mcse(-ll, p_max = Inf), error = function(e) NULL)
   if (is.null(d)) return(NA_real_)
   b <- as.numeric(d$bias_jensen_truncgpd)
   if (is.finite(b)) b <- b / r_eff

@@ -54,7 +54,7 @@ test_that("brute_marg reads the fold's column of the marginal fold fit", {
   expect_equal(out$elpd_brute_marg,
                matrixStats::logSumExp(m[, 5]) - log(200))
   expect_identical(names(out), method_columns("brute_marg"))
-  ## No bound: the physical pair has `y_max = Inf` and is the audit
+  ## No bound: the physical pair has `p_max = Inf` and is the audit
   ## predictor (negative, a downward Jensen bias); the hybrid pair is NA.
   st <- .lb_bf_vector_stats(m[, 5], 4L)
   expect_equal(out$bias_jensen_truncgpd_brute_marg, st$bias_truncgpd)

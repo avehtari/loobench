@@ -92,7 +92,7 @@
 ##   (m = an, la, qu)
 ##   brute_marg      `bias_jensen_truncgpd_brute_marg`: the
 ##                          estimator has no bound, so its hybrid column
-##                          is NA and the physical one has `y_max = Inf`
+##                          is NA and the physical one has `p_max = Inf`
 ##   brute_mmraw         the post-MM column where MM ran, the
 ##                          `brute` hybrid column elsewhere
 ##   brute_mm            the post-MM column where `mm_brute_mm_applied`,
@@ -111,7 +111,7 @@
 ##                          `bias_jensen_<id>`
 ##
 ## A frame without the column gives NULL, i.e. `bias_pred = NA`. The
-## `y_max = Inf` brute-force column `bias_jensen_truncgpd_brute`
+## `p_max = Inf` brute-force column `bias_jensen_truncgpd_brute`
 ## is a different predictor and is not a fallback.
 #' @noRd
 .lb_method_bias_pred <- function(df, method) {
@@ -280,7 +280,7 @@
 ##
 ## The bias input is the hybrid predictor column when the frame has a
 ## finite value there. A per-rep file without that column has only the
-## `y_max = Inf` column, and its sweep used that column for the
+## `p_max = Inf` column, and its sweep used that column for the
 ## trigger. `keep` is the records where at least one input is finite,
 ## and `any_input` states whether the frame can be judged at all.
 #' @noRd
@@ -680,7 +680,7 @@ compose_hybrids <- function(df, spec = NULL) {
 }
 
 ## The `marg` method has no bound, so its bias column is the physical one
-## (`y_max = Inf`); see `.lb_method_bias_pred()`.
+## (`p_max = Inf`); see `.lb_method_bias_pred()`.
 #' @noRd
 .lb_au_flag_bf_int_a <- function(df, id) {
   kt <- sprintf("k_truncgpd_%s", id)
@@ -1538,7 +1538,7 @@ verdict <- function(scores) {
 ##   1. the truncGPD Pareto-k and the hybrid bias predictor, when both
 ##      have a finite value;
 ##   2. for per-rep files without those two columns, the
-##      raw likelihood Pareto-k and the `y_max = Inf` bias column, when
+##      raw likelihood Pareto-k and the `p_max = Inf` bias column, when
 ##      the bias has a finite value.
 ## NULL when neither pair applies. The `brute` %flag
 ## (`.lb_flag_fired()`) and the per-cell dangerous-fold count

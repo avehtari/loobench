@@ -591,7 +591,7 @@ upper bound.
 |---|---|
 | `brute` | `bias_jensen_truncgpd_brute_hybrid` |
 | `brute_int_<m>`, `<m>` = `an`, `la`, `qu` | `bias_jensen_truncgpd_brute_int_<m>_hybrid` |
-| `brute_marg` | `bias_jensen_truncgpd_brute_marg` (`y_max = Inf`) |
+| `brute_marg` | `bias_jensen_truncgpd_brute_marg` (`p_max = Inf`) |
 | `brute_mm` | `bias_jensen_truncgpd_brute_mmraw` where `mm_brute_mm_applied`, else as `brute` |
 | `brute_mmraw` | `bias_jensen_truncgpd_brute_mmraw` where finite, else as `brute` |
 | `psis`, `psis_marg` | `bias_jensen_truncgpd_<id>` |
@@ -621,7 +621,7 @@ upper bound.
   column first and the `_hybrid` column second (the table above).  An
   arm whose per-rep files hold no finite value in the columns that the
   method reads gives `tot_bias_pred = NA` for the row.  The
-  physical column `bias_jensen_truncgpd_brute` (`y_max = Inf`) is a
+  physical column `bias_jensen_truncgpd_brute` (`p_max = Inf`) is a
   different predictor, and the audit does not read it in its place.
   The report marks such a row (§6).
 
@@ -775,7 +775,7 @@ Definitions:
   The estimator keeps the MM value only when MM also passes its
   post-MM check.  Thus the trigger rate can be higher than the rate of
   `mm_brute_mm_applied`.  A per-rep file without `b_hyb` uses
-  `bias_jensen_truncgpd_brute` (`y_max = Inf`).  A per-rep file with
+  `bias_jensen_truncgpd_brute` (`p_max = Inf`).  A per-rep file with
   no finite value in either rule-B input uses `mm_brute_mm_applied`.
 - The elpd, MCSE and bias predictor of `brute_mm` read
   `mm_brute_mm_applied` (§2.4, §2.6).  `brute_mmraw` is the same MM
@@ -869,7 +869,7 @@ on.
 
 - A per-rep file without these two columns (§1.5) uses
   `k_brute > 0.7` and `abs(bias_jensen_truncgpd_brute) > 1`, as the
-  flag does.  That bias column has `y_max = Inf`, so this pair fires on
+  flag does.  That bias column has `p_max = Inf`, so this pair fires on
   more folds than the first pair.
 - The audit takes the largest count over the arms of the cell at the
   method S.
@@ -1164,7 +1164,7 @@ registry order.  A cell block has:
 | `[4]` | rows with `mcse_source = rss` | `mcse` is the per-fold RSS (§2.4) |
 | `[5]` | rows with `n_mcse_dropped_reps` > 0 | the RSS left out folds with a non-finite MCSE (§2.4) |
 | `[6]` | rows with `n_bias_pred_dropped_folds` > 0 | `bias_pred` is a sum over the folds with a finite predictor, with the count of the records left out (§2.6) |
-| `[7]` | `brute`, `brute_mm`, `brute_mmraw`, `brute_int_<m>` rows with `bias_pred` = `-` | the row has no predicted bias; the `y_max = Inf` column is not read in its place (§2.6) |
+| `[7]` | `brute`, `brute_mm`, `brute_mmraw`, `brute_int_<m>` rows with `bias_pred` = `-` | the row has no predicted bias; the `p_max = Inf` column is not read in its place (§2.6) |
 
 A reading order for one cell:
 

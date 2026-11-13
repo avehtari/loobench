@@ -354,7 +354,7 @@ Post-MM diagnostics (§10.1):
   summand has no upper bound.
   `bias_jensen_truncgpd_psis_mm` holds the Jensen term of the
   truncated-GPD fit of that summand at the paired draws
-  (`y_max = Inf`).  It has values on the folds where MM ran and NA
+  (`p_max = Inf`).  It has values on the folds where MM ran and NA
   elsewhere.  It uses the sign convention of §10.4:
   `+ mcse_tg² / (2 r_eff)` with `r_eff = ESS_mean(w_s p(y | θ_s)) / S`.
   The same fit gives the truncated-GPD `k_F`.  The column is not a
@@ -896,7 +896,7 @@ Mode `la`.  Config: `mode = "la"`.  Columns as above with
   model, not the marginal fit.  The full-data bound needs the full
   marginal fit, and this method does not make that fit.
 - Bias predictor: `bias_jensen_truncgpd_brute_marg`, the physical
-  column with `y_max = Inf`.  At k̂ > 1 it depends on S (§10.3).
+  column with `p_max = Inf`.  At k̂ > 1 it depends on S (§10.3).
 - Flag: the rule of `brute` (§7.1) with this bias column:
   `k_truncgpd_brute_marg > 0.7` AND
   `|bias_jensen_truncgpd_brute_marg| > 1`, over the folds where both
@@ -1157,7 +1157,7 @@ generalized Pareto distribution (GPD), truncated at a finite point
    `σ`.
 3. Truncate in the standardized Pareto coordinate
    `τ = 1 + k̂ Y / σ` at `τ_eff = min(τ_phys, S^k̂)`, with
-   `τ_phys = 1 + k̂ T / σ` and `T = y_max / scale − u`.  `S^k̂` is the
+   `τ_phys = 1 + k̂ T / σ` and `T = p_max / scale − u`.  `S^k̂` is the
    finite-sample cap: the largest of S draws.  Special cases: `k̂ < 0`
    (bounded tail) uses the untruncated GPD moments; `|k̂| < 1e-3` uses
    the exponential limit.
@@ -1176,7 +1176,7 @@ The GPD fit must run on the raw summand.  Pareto smoothing replaces
 the top order statistics by their expected values and biases `k̂`
 down.
 
-**Upper bound `y_max`.**  Two bounds share one GPD fit:
+**Upper bound `p_max`.**  Two bounds share one GPD fit:
 
 - *Physical bound* (`*_truncgpd_brute`): the family-specific
   upper bound of `p(y_i | θ)`, multiplied over the fold's observations.
@@ -1188,9 +1188,9 @@ down.
   | gaussian, student | `(σ_min √(2π))^−1`; `σ_min` = 5 % quantile of the residual SD draws |
   | other | `Inf` (only the `S^k̂` cap applies) |
 
-  A cell with the field `y_max` (a function of one response value)
-  uses `prod_i y_max(y_i)` instead of the table.  A brms cell on the
-  generated-quantities log-likelihood path without `y_max` has no
+  A cell with the field `p_max` (a function of one response value)
+  uses `prod_i p_max(y_i)` instead of the table.  A brms cell on the
+  generated-quantities log-likelihood path without `p_max` has no
   physical bound (`Inf`).
 
 - *Hybrid bound* (`*_truncgpd_brute_hybrid`):
@@ -1211,7 +1211,7 @@ about 1.  The dangerous-fold rule of §7.1 and rule B still flag such
 folds.
 
 **Post-MM summand.**  `brute_mm` applies the same fit to the
-post-MM summand `w_s p(y | θ'_s)` with no upper bound (`y_max = Inf`),
+post-MM summand `w_s p(y | θ'_s)` with no upper bound (`p_max = Inf`),
 because the weight has no bound.
 
 ### 10.3 Bias as a function of S
@@ -1249,7 +1249,7 @@ against a reference at S = 16000:
 **Property of the predictor.**  At `k̂ > 1` the truncated-GPD bias
 predictor grows with S, while the realized bias falls.  Both
 truncation points grow with S.  The `S^k̂` cap grows by definition.
-The hybrid `y_max` is a maximum over S full-fit draws, so it grows
+The hybrid `p_max` is a maximum over S full-fit draws, so it grows
 too.  For `k̂ > 0.5` the truncated-GPD variance grows with the
 truncation point, so the prediction grows.  On one measured cell,
 between S = 4000 and S = 16000, the cell-total prediction moves from
@@ -1261,7 +1261,7 @@ which the method computed it.  Do not extrapolate it to another S.
 
 `bias_jensen_truncgpd_<id>` of `psis`, `psis_int_{an,la,qu}`,
 `psis_int_la_isc` and `psis_marg` applies §10.2 to the raw importance
-ratios `r_s = exp(−ll_fold[s])`, with `y_max = Inf` (only the `S^k̂`
+ratios `r_s = exp(−ll_fold[s])`, with `p_max = Inf` (only the `S^k̂`
 cap).  The PSIS estimate is `−log mean(r)`, so its Jensen bias is
 upward:
 

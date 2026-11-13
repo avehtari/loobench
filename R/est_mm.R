@@ -181,7 +181,7 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 .lb_mm_gate <- function(lw_post, log_lik, n_chains) {
   if (is.null(lw_post) || length(lw_post) != length(log_lik))
     return(list(k_F = NA_real_, bias_tg = NA_real_))
-  tg <- tryCatch(truncgpd_mcse(lw_post + log_lik, y_max = Inf),
+  tg <- tryCatch(truncgpd_mcse(lw_post + log_lik, p_max = Inf),
                  error = function(e) NULL)
   out <- mm_gate_diagnostics(lw_before = NULL, lw_after = lw_post,
                              log_lik = log_lik, k_truncgpd = tg$k_truncgpd,

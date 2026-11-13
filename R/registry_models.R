@@ -95,8 +95,8 @@ SAMPLING_DEFAULTS <- list(chains = 4L, iter_sampling = 1000L,
 #' @param methods_supported `"all"` or a character vector of method ids.
 #' @param resources list with `mem`, `time`, `cpus`: the memory, wall
 #'   time and cores of one daemon.
-#' @param ... Not used. A renamed field (`sbatch`, `int_stan`) or an
-#'   unknown field is an error.
+#' @param ... Not used. A renamed field (`sbatch`, `int_stan`, `y_max`)
+#'   or an unknown field is an error.
 #' @param sampling overrides of [SAMPLING_DEFAULTS].
 #' @param adapter_opts cell-specific declared behavior read by the
 #'   adapters, e.g. `mixis_mode`, `weights_var`, `gh_nodes`.
@@ -105,7 +105,7 @@ SAMPLING_DEFAULTS <- list(chains = 4L, iter_sampling = 1000L,
 #' @param week_long `TRUE` when a full 100-rep sweep of the cell's
 #'   reference method costs days; the sweep launch log names such cells.
 #' @param notes free-form, one or two sentences.
-#' @param y_max optional function of one response value `y`: the largest
+#' @param p_max optional function of one response value `y`: the largest
 #'   value of `p(y | theta)` over all `theta`. It gives the physical bound
 #'   of the brute-force truncated-GPD diagnostics (multiplied over the
 #'   observations of a LOGO group) and replaces the family table for the
@@ -124,7 +124,10 @@ model_entry <- function(id, class, fold_kind, family, data, stan,
                         programs = list(), methods_supported = "all",
                         resources = RESOURCES_DEFAULT, sampling = list(),
                         adapter_opts = list(), reference = NULL,
-                        week_long = FALSE, notes = "", y_max = NULL, ...) {
+                        week_long = FALSE, notes = "", p_max = NULL, ...) {
+  if ("y_max" %in% names(list(...)))
+    stop(sprintf("model_entry(%s): the model-entry field `y_max` is named `p_max`",
+                 id))
   old_fields <- c(sbatch = "resources", int_stan = "programs")
   old <- intersect(names(list(...)), names(old_fields))
   if (length(old))
@@ -170,8 +173,8 @@ model_entry <- function(id, class, fold_kind, family, data, stan,
     stop(sprintf("model_entry(%s): reference needs a $method", id))
   if (!all(c("mem", "time", "cpus") %in% names(resources)))
     stop(sprintf("model_entry(%s): resources needs mem, time, cpus", id))
-  if (!is.null(y_max) && !is.function(y_max))
-    stop(sprintf("model_entry(%s): y_max must be a function of one response value", id))
+  if (!is.null(p_max) && !is.function(p_max))
+    stop(sprintf("model_entry(%s): p_max must be a function of one response value", id))
   ## `[[` with exact matching: `$log_lik` would also match `log_lik_upars`.
   ll_path <- adapter_opts[["log_lik", exact = TRUE]]
   if (!is.null(ll_path) && !ll_path %in% c("gq", "r"))
@@ -184,7 +187,7 @@ model_entry <- function(id, class, fold_kind, family, data, stan,
               reference = reference, week_long = week_long, notes = notes)
   ## Only a cell with a bound carries the field: the built-in entries
   ## keep their fields (and their manifest hashes) unchanged.
-  if (!is.null(y_max)) out$y_max <- y_max
+  if (!is.null(p_max)) out$p_max <- p_max
   out
 }
 

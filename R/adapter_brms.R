@@ -812,7 +812,7 @@ brms_log_lik_upars <- function(bundle, obs_idx) {
 ## ── Physical bound of the held-out likelihood ─────────────────────────
 
 ## The `y_bound()` member of [adapter_brms()]: the product over the
-## fold's observations of `brute_y_max(family, y_i, sigma_min_i)`
+## fold's observations of `brute_p_max(family, y_i, sigma_min_i)`
 ## (`R/diagnostics.R`), for LOO and LOGO folds alike.
 ##
 ## * The family is the cell data's ([.lb_bundle_family_name()]); the
@@ -841,7 +841,7 @@ brms_log_lik_upars <- function(bundle, obs_idx) {
     ## The cell's own bound replaces the family table. Without it, the
     ## generated-quantities path has no bound: its family can be outside
     ## the table, and the sigma draws of the R path need not exist there.
-    own <- .lb_cell_y_max(spec, y, obs)
+    own <- .lb_cell_p_max(spec, y, obs)
     if (!is.null(own)) return(own)
     if (.lb_bundle_gq_path(bundle)) return(Inf)
     sig_draws <- if (fam %in% c("gaussian", "student"))
@@ -878,7 +878,7 @@ brms_log_lik_upars <- function(bundle, obs_idx) {
 #'   log-likelihood at perturbed unconstrained draws that `est_psis_mm()` needs.
 #' * `y_bound(bundle, obs_idx)`: the family-aware physical bound of the
 #'   held-out likelihood for the brute-force truncGPD diagnostics
-#'   (`brute_y_max()` per observation, multiplied over a group).
+#'   (`brute_p_max()` per observation, multiplied over a group).
 #'
 #' Everything else is inherited: `load_data()`, `fit_full()`,
 #' `fit_fold()`, `fit_mixture()`, `log_lik_fold()`, `log_density()`,

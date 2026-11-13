@@ -4,16 +4,16 @@
 \alias{truncgpd_mcse}
 \title{Pareto-corrected (truncGPD) MCSE and Jensen bias of \code{log(mean(exp(x)))}}
 \usage{
-truncgpd_mcse(log_lik, y_max = Inf, y_max_alt = NULL)
+truncgpd_mcse(log_lik, p_max = Inf, p_max_alt = NULL)
 }
 \arguments{
 \item{log_lik}{numeric S-vector of raw per-draw log-likelihood values.
 Fewer than 50 finite values give an all-NA result.}
 
-\item{y_max}{physical upper bound on \code{exp(log_lik)}; \code{Inf} for
+\item{p_max}{physical upper bound on \code{exp(log_lik)}; \code{Inf} for
 unbounded support.}
 
-\item{y_max_alt}{optional second bound (the hybrid); \code{NULL} or
+\item{p_max_alt}{optional second bound (the hybrid); \code{NULL} or
 non-finite leaves every \verb{_hybrid} field \code{NA}.}
 }
 \value{
@@ -37,17 +37,17 @@ Two invariants:
 \itemize{
 \item The GPD fit must run on the raw summand.  Do not pass a
 Pareto-smoothed sample.
-\item \code{y_max} is the physical upper bound of \code{exp(log_lik)}, which is
+\item \code{p_max} is the physical upper bound of \code{exp(log_lik)}, which is
 family-specific (1 for the bounded discrete families,
 \code{dpois(y_i, y_i)} for poisson and negbinomial, \code{Inf} or the
 \code{sigma_min} soft bound for gaussian and student).  When the caller
 also has the leverage-aware hybrid bound
-\verb{min(y_max, max_s exp(log_lik_s^full))}, it passes it as
-\code{y_max_alt} and gets a parallel \verb{_hybrid} set from the same GPD fit.
+\verb{min(p_max, max_s exp(log_lik_s^full))}, it passes it as
+\code{p_max_alt} and gets a parallel \verb{_hybrid} set from the same GPD fit.
 }
 }
 \section{Large k}{
-With \code{y_max = Inf} the truncation point is the finite-sample cap
+With \code{p_max = Inf} the truncation point is the finite-sample cap
 \code{tau_eff = S^k}, and \code{tau_eff^2} is above the largest double at about
 \code{k = 43} for \code{S = 4000}.  The tail moments are therefore computed on
 the log scale, in units of \verb{c = (sigma / k) tau_eff}
@@ -63,5 +63,5 @@ about 1.
 
 \examples{
 set.seed(1)
-truncgpd_mcse(rnorm(4000, -2, 1), y_max = 1)$mcse_truncgpd
+truncgpd_mcse(rnorm(4000, -2, 1), p_max = 1)$mcse_truncgpd
 }

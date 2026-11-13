@@ -81,7 +81,7 @@
                   "abs(bias_jensen_truncgpd_brute_hybrid) > 1`. ",
                   "A per-rep file written before these columns existed ",
                   "has neither column and uses `k_brute > 0.7 & ",
-                  "abs(bias_jensen_truncgpd_brute) > 1` (`y_max = Inf`); ",
+                  "abs(bias_jensen_truncgpd_brute) > 1` (`p_max = Inf`); ",
                   "the row's `flag_rule` says which rule ran.")),
   list(
     test = function(tab) as.character(tab$method) %in% "mlbridge_marg",
@@ -141,7 +141,7 @@
                   "first), and `bias_pred` is `-` when the arm holds no ",
                   "finite value in the columns that the method reads. The ",
                   "physical column `bias_jensen_truncgpd_brute` ",
-                  "(`y_max = Inf`) is a different predictor, and the audit ",
+                  "(`p_max = Inf`) is a different predictor, and the audit ",
                   "does not read it in its place.")))
 
 ## The marker string of each row, plus the marker ids the body uses.

@@ -448,12 +448,12 @@ remove them.
 | `resources` | no | `list(mem, time, cpus)` of one daemon; default `RESOURCES_DEFAULT` |
 | `sampling` | no | overrides of `SAMPLING_DEFAULTS` (`chains = 4`, `iter_warmup = 1000`, `iter_sampling = 1000`, `adapt_delta = 0.8`, `max_treedepth = 10`) |
 | `adapter_opts` | no | `gh_nodes` for quadrature; `weights_var` when the weights vector of the Stan data has another name than `weights`; `mixis_mode` (default `"separate_stan"` with a `mixis` program); class `brms`: `log_lik = "gq"` or `"r"` (section 4) |
-| `y_max` | no | a function of one response value `y`: the largest value of `p(y \| theta)` over all `theta`; replaces the family bound below |
+| `p_max` | no | a function of one response value `y`: the largest value of `p(y \| theta)` over all `theta`; replaces the family bound below |
 | `reference` | no | `ref_entry("<method id>")` (at `S = 16000`), or `NULL` (default) |
 | `week_long` | no | `TRUE` when a full reference sweep costs days; the sweep log then names the cell |
 | `notes` | no | one or two sentences |
 
-The brute-force truncated-GPD diagnostics use an upper bound `y_max`
+The brute-force truncated-GPD diagnostics use an upper bound `p_max`
 of the predictive density of one observation, multiplied over the
 observations of a LOGO group.  For class `stan`, the `family` field
 selects it; for class `brms` on the R path, the family of the data
@@ -467,8 +467,8 @@ file:
 - any other family, and class `brms` on the generated-quantities
   path: no bound.
 
-The field `y_max` gives the bound of the cell and replaces this list,
-for example `y_max = function(y) 1` for a discrete family.  Class
+The field `p_max` gives the bound of the cell and replaces this list,
+for example `p_max = function(y) 1` for a discrete family.  Class
 `stan` reads the response from the Stan data element `y`.
 
 The `RESOURCES_*` constants:
@@ -1129,7 +1129,7 @@ the base R functions, `method_entry()` and these helpers:
 | `fold_log_lik(ad, spec, full, fold, memo)` | the per-draw log-likelihood vector of the fold (length `S`) |
 | `fold_n_chains(sampling, full)` | the chain count of the fit, for the `r_eff` corrections |
 | `psis_elpd_fold(log_lik, n_chains)` | the whole per-fold PSIS computation: `elpd`, `mcse`, `k`, `r_eff` and the `loo` object |
-| `truncgpd_mcse(log_lik, y_max)` | the Pareto-corrected (truncGPD) MCSE and the Jensen bias predictor of `log(mean(exp(x)))` |
+| `truncgpd_mcse(log_lik, p_max)` | the Pareto-corrected (truncGPD) MCSE and the Jensen bias predictor of `log(mean(exp(x)))` |
 | `ij_total_mcse(log_lik, psis_loo, n_chains)` | the covariance-aware IJ cell-total MCSE of a fold matrix |
 | `memo_get(memo, key, compute)` | one value of the per-task cache; it computes the value on the first call |
 | `fold_obs(spec, data, fold)` | the observation indices of the fold |

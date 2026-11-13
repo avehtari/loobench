@@ -21,7 +21,7 @@ model_entry(
   reference = NULL,
   week_long = FALSE,
   notes = "",
-  y_max = NULL,
+  p_max = NULL,
   ...
 )
 }
@@ -78,7 +78,7 @@ reference method costs days; the sweep launch log names such cells.}
 
 \item{notes}{free-form, one or two sentences.}
 
-\item{y_max}{optional function of one response value \code{y}: the largest
+\item{p_max}{optional function of one response value \code{y}: the largest
 value of \code{p(y | theta)} over all \code{theta}. It gives the physical bound
 of the brute-force truncated-GPD diagnostics (multiplied over the
 observations of a LOGO group) and replaces the family table for the
@@ -86,8 +86,8 @@ cell. Class \code{stan} reads the response from the data element \code{y}.
 \code{adapter_opts$log_lik} (\code{"gq"} or \code{"r"}) selects the log-likelihood
 path of a brms cell; see \code{USER_GUIDE.md}.}
 
-\item{...}{Not used. A renamed field (\code{sbatch}, \code{int_stan}) or an
-unknown field is an error.}
+\item{...}{Not used. A renamed field (\code{sbatch}, \code{int_stan}, \code{y_max})
+or an unknown field is an error.}
 }
 \value{
 A list with all of the above fields.

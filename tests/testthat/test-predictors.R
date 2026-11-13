@@ -35,7 +35,7 @@ test_that("adapter_stan()$y_bound is the per-cell likelihood upper bound", {
                       draws = posterior::as_draws_matrix(cbind(sigma = sig)))
   expect_equal(yb(b, 2L),
                1 / (unname(stats::quantile(sig, 0.05)) * sqrt(2 * pi)))
-  ## The binomial / bernoulli posteriordb cells: 1 (`.pdb_family_y_max`).
+  ## The binomial / bernoulli posteriordb cells: 1 (the family rule).
   for (id in c("Mh_data-Mh_model", "Mtbh_data-Mtbh_model",
                "Mth_data-Mth_model", "lsat_data-lsat_model"))
     expect_identical(yb(lb_pred_bundle(id, list(y = 1)), 1L), 1, info = id)

@@ -1,5 +1,5 @@
 ## test-gq-path.R --- class brms: the log-likelihood from the generated
-## quantities (any brms family), and the cell field `y_max`. Nothing
+## quantities (any brms family), and the cell field `p_max`. Nothing
 ## here compiles or fits a model.
 
 EXAMPLE <- lb_path("examples", "myproject")
@@ -80,21 +80,27 @@ test_that("check_cell: on the generated-quantities path the mixture program must
                fixed = TRUE)
 })
 
-test_that("the cell field y_max gives the bound, multiplied over a group", {
-  expect_error(model_entry("t", "stan", "loo", "poisson", "d.rds", "s.stan", y_max = 2),
-               "y_max must be a function")
+test_that("the cell field p_max gives the bound, multiplied over a group", {
+  expect_error(model_entry("t", "stan", "loo", "poisson", "d.rds", "s.stan", p_max = 2),
+               "p_max must be a function")
   expect_error(model_entry("t", "brms", "loo", "poisson", "d.rds", "s.stan",
                            adapter_opts = list(log_lik = "x")),
                "must be \"gq\" or \"r\"", fixed = TRUE)
   e <- model_entry("t", "stan", "loo", "poisson", "d.rds", "s.stan",
-                   y_max = function(y) if (y == 0) 1 else stats::dpois(y, y))
-  expect_equal(.lb_cell_y_max(e, c(0, 2, 3), c(2L, 3L)),
+                   p_max = function(y) if (y == 0) 1 else stats::dpois(y, y))
+  expect_equal(.lb_cell_p_max(e, c(0, 2, 3), c(2L, 3L)),
                stats::dpois(2, 2) * stats::dpois(3, 3))
-  expect_null(.lb_cell_y_max(model_entry("t", "stan", "loo", "poisson", "d.rds", "s.stan"),
+  expect_null(.lb_cell_p_max(model_entry("t", "stan", "loo", "poisson", "d.rds", "s.stan"),
                              1, 1L))
   bad <- model_entry("t", "stan", "loo", "poisson", "d.rds", "s.stan",
-                     y_max = function(y) NA_real_)
-  expect_identical(.lb_cell_y_max(bad, 1, 1L), Inf)
-  ## The built-in entries carry no y_max field.
-  expect_false("y_max" %in% names(resolve_model("sleep")))
+                     p_max = function(y) NA_real_)
+  expect_identical(.lb_cell_p_max(bad, 1, 1L), Inf)
+  ## The built-in entries carry no p_max field.
+  expect_false("p_max" %in% names(resolve_model("sleep")))
+})
+
+test_that("model_entry() rejects the field y_max and names p_max", {
+  expect_error(model_entry("t", "stan", "loo", "poisson", "d.rds", "s.stan",
+                           y_max = function(y) 1),
+               "the model-entry field `y_max` is named `p_max`", fixed = TRUE)
 })

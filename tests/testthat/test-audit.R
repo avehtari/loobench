@@ -774,7 +774,7 @@ test_that("brute flags on k_truncgpd and the hybrid bias when present", {
   expect_identical(.lb_dangerous_bf_folds(df),
                    as.integer(sum(.lb_flag_fired(df, "brute")$fired)))
   ## A frame without the truncGPD columns: the flag's second pair, raw
-  ## k and the `y_max = Inf` bias (folds 1 and 2).
+  ## k and the `p_max = Inf` bias (folds 1 and 2).
   old <- df[, 1:2]
   expect_identical(.lb_dangerous_bf_folds(old), 2L)
   expect_identical(.lb_dangerous_bf_folds(old),

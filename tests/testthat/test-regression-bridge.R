@@ -183,7 +183,7 @@ test_that("est_brute gives the stored rows on the sleep fixture", {
   fx <- load_fixture(path)
   spec <- resolve_model("sleep")
   ## The brms adapter's physical bound, so that the truncGPD columns get
-  ## a finite `y_max`.
+  ## a finite `p_max`.
   ad <- adapter_base(list(
     load_data = function(spec) list(data = data.frame(i = seq_len(fx$n_obs))),
     fit_fold = function(spec, rep_id, fold, sampling, data = NULL)

@@ -177,7 +177,7 @@ test_that("k_F is self-healed with the truncGPD estimate", {
   expect_true(is.na(raw))
   healed <- .lb_mm_gate(lw, f$ll[, 1L], 4L)$k_F
   expect_true(is.finite(healed))
-  expect_equal(healed, truncgpd_mcse(lw + f$ll[, 1L], y_max = Inf)$k_truncgpd,
+  expect_equal(healed, truncgpd_mcse(lw + f$ll[, 1L], p_max = Inf)$k_truncgpd,
                tolerance = 1e-12)
 })
 
@@ -374,7 +374,7 @@ test_that("k_F uses the log-lik at the draws behind the post-MM weights", {
 
 test_that("the post-MM Jensen term comes from the truncGPD fit at the paired draws", {
   t <- lb_mm_toy(seed = 1L, n = 6L, outlier = 14)
-  tg <- truncgpd_mcse(t$run$lw_post + t$ll_split, y_max = Inf)
+  tg <- truncgpd_mcse(t$run$lw_post + t$ll_split, p_max = Inf)
   ## PSIS sign convention: + mcse_tg^2 / (2 r_eff), r_eff = ESS(w lik) / S.
   ess <- mm_gate_diagnostics(NULL, t$run$lw_post, t$ll_split)$ess
   r_eff <- max(min(ess / length(t$ll_split), 1), 1e-3)

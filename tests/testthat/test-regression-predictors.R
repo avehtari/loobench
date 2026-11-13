@@ -1,5 +1,5 @@
 ## test-regression-predictors.R --- stored-value regression tests for the
-## bias predictors and bounds: `brute_y_max()`, `truncgpd_mcse()`
+## bias predictors and bounds: `brute_p_max()`, `truncgpd_mcse()`
 ## with the hybrid bound `.lb_hybrid_bound()`, `psis_truncgpd_bias()` and
 ## `mixis_jensen_bias()`.
 ##
@@ -22,7 +22,7 @@ rg_pred_loglik <- function(S = 2000L, seed = 20261007L) {
 
 # ── 1. The physical bound ──────────────────────────────────────────────
 
-test_that("brute_y_max gives the stored bound for every family", {
+test_that("brute_p_max gives the stored bound for every family", {
   fams <- list(NULL, "bernoulli", "binomial", "beta_binomial", "cumulative",
                "poisson", "negbinomial", "gaussian", "student", "categorical",
                "weibull")
@@ -30,18 +30,18 @@ test_that("brute_y_max gives the stored bound for every family", {
   sig <- list(NULL, NA_real_, -1, 0, 0.05, 0.4, 2.5)
   got <- numeric(0)
   for (fam in fams) for (y in ys) for (s in sig) for (n_g in c(1L, 3L)) {
-    v <- brute_y_max(fam, y, sigma_min = s, n_g = n_g)
+    v <- brute_p_max(fam, y, sigma_min = s, n_g = n_g)
     expect_length(v, 1L)
     got <- c(got, as.numeric(v))
   }
   expect_length(got, 924L)
-  expect_regression(got, REG_MODULE, "y_max_grid")
+  expect_regression(got, REG_MODULE, "p_max_grid")
   ## Values with a closed form.
-  expect_identical(brute_y_max("poisson", 0), 1)
-  expect_equal(brute_y_max("poisson", 4), stats::dpois(4, 4))
-  expect_equal(brute_y_max("gaussian", 1.3, sigma_min = 0.5),
+  expect_identical(brute_p_max("poisson", 0), 1)
+  expect_equal(brute_p_max("poisson", 4), stats::dpois(4, 4))
+  expect_equal(brute_p_max("gaussian", 1.3, sigma_min = 0.5),
                1 / (0.5 * sqrt(2 * pi)))
-  expect_identical(brute_y_max("gaussian", 1.3), Inf)
+  expect_identical(brute_p_max("gaussian", 1.3), Inf)
 })
 
 test_that("truncgpd_mcse with the hybrid bound gives the stored values", {
@@ -49,12 +49,12 @@ test_that("truncgpd_mcse with the hybrid bound gives the stored values", {
   fields <- c("mcse_truncgpd", "bias_jensen_truncgpd", "k_truncgpd",
               "mcse_truncgpd_hybrid", "bias_jensen_truncgpd_hybrid")
   for (i in seq_len(ncol(ll))) {
-    y_max_full <- exp(max(ll[, i]) + 0.4)
-    for (y_max in c(Inf, 1, 0.5)) {
-      alt <- .lb_hybrid_bound(y_max, y_max_full)
-      out <- truncgpd_mcse(ll[, i], y_max = y_max, y_max_alt = alt)
+    p_max_full <- exp(max(ll[, i]) + 0.4)
+    for (p_max in c(Inf, 1, 0.5)) {
+      alt <- .lb_hybrid_bound(p_max, p_max_full)
+      out <- truncgpd_mcse(ll[, i], p_max = p_max, p_max_alt = alt)
       expect_regression(lapply(out[fields], as.numeric), REG_MODULE,
-                        sprintf("hybrid_col%d_ymax%g", i, y_max))
+                        sprintf("hybrid_col%d_pmax%g", i, p_max))
     }
   }
 })

@@ -217,7 +217,7 @@ mixture_target <- function(spec, alpha = NULL) {
 
 ## ── Physical bound of a fold ──────────────────────────────────────────
 
-## The family bound of one fold: the product of `brute_y_max()`
+## The family bound of one fold: the product of `brute_p_max()`
 ## (`R/diagnostics.R`) over the observations of the fold, which is the
 ## bound of `exp(log_lik_fold(bundle, obs))` for LOO and LOGO alike.
 ## Both `y_bound()` members use it ([adapter_stan()], `adapter_brms()`'s
@@ -227,11 +227,11 @@ mixture_target <- function(spec, alpha = NULL) {
 ## response value it passes per observation (`y_at`), and the
 ## residual-SD quantile of the gaussian and student bound
 ## (`sigma_min_at`, `NULL` for no bound). A caller applies the cell's
-## own bound ([.lb_cell_y_max()]) before it calls this function.
+## own bound ([.lb_cell_p_max()]) before it calls this function.
 #' @noRd
 .lb_dup_fold_y_bound <- function(fam, obs, y_at, sigma_min_at) {
   prod(vapply(obs, function(i)
-    brute_y_max(fam, y_at(i), sigma_min = sigma_min_at(i), n_g = 1L),
+    brute_p_max(fam, y_at(i), sigma_min = sigma_min_at(i), n_g = 1L),
     numeric(1)))
 }
 
@@ -290,7 +290,7 @@ mixture_target <- function(spec, alpha = NULL) {
 #'     over the observations of one fold.}
 #'   \item{`y_bound(bundle, obs_idx)`}{the physical upper bound of the
 #'     held-out likelihood `exp(log_lik_fold(bundle, obs_idx))` under the
-#'     bundle's draws: `brute_y_max()` per observation, multiplied
+#'     bundle's draws: `brute_p_max()` per observation, multiplied
 #'     over a LOGO group. `Inf` in the base (no bound known).}
 #'   \item{`unconstrain(bundle, draws = NULL)`}{`S x D` unconstrained
 #'     draws.}
@@ -505,7 +505,7 @@ adapter_base <- function(overrides = list()) {
   }
 
   ## The physical bound of the brute-force summand (`R/diagnostics.R`
-  ## `brute_y_max()`). The base knows no family, so it returns the
+  ## `brute_p_max()`). The base knows no family, so it returns the
   ## fallback `Inf`; the truncGPD tail is then capped by `S^k` and by the
   ## full-data bound only. [adapter_brms()] and [adapter_stan()] override
   ## it with per-family bounds.
