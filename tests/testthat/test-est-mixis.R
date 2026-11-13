@@ -708,6 +708,39 @@ test_that("the alpha patch adds mixis_alpha and tilts the mixture term", {
   }
 })
 
+test_that("the alpha patch passes log(mixis_alpha) to the stable mixis_term form", {
+  ## roaches writes the likelihood and the mixture term as one
+  ## `mixis_term(log_lik, rep_vector(0.0, N))` call.
+  src <- mixture_target("roaches")$stan_file
+  orig <- readLines(src)
+  expect_true(any(grepl("mixis_term(log_lik, rep_vector(0.0, N))", orig, fixed = TRUE)))
+  patched <- .lb_alpha_stan_source(src)
+  expect_length(patched, length(orig) + 1L)
+  flag <- grep("int<lower=0,\\s*upper=1>\\s*mixis;", patched)
+  expect_identical(patched[flag[1L] + 1L],
+                   "  vector<lower=0>[N] mixis_alpha;  // per-fold MixIS weights")
+  expect_true(any(grepl("mixis_term(log_lik, log(mixis_alpha))", patched, fixed = TRUE)))
+  expect_false(any(grepl("rep_vector(0.0, N))", patched, fixed = TRUE)))
+  expect_true(all(grepl("mixis_alpha", setdiff(patched, orig), fixed = TRUE)))
+  ## The function definition itself is not touched.
+  expect_identical(grep("real mixis_term", patched, value = TRUE),
+                   grep("real mixis_term", orig, value = TRUE))
+  ## Two calls on different vectors are refused, not patched to one name.
+  tmp <- tempfile(fileext = ".stan")
+  writeLines(c("data { int N; int<lower=0,upper=1> mixis; }",
+               "model { vector[N] log_lik; vector[N] other;",
+               "  target += mixis_term(log_lik, rep_vector(0.0, N));",
+               "  target += mixis_term(other, rep_vector(0.0, N)); }"), tmp)
+  expect_error(.lb_alpha_stan_source(tmp), "different vectors")
+  ## Both forms in one program are refused; a comment does not count.
+  writeLines(c("data { int N; int<lower=0,upper=1> mixis; }",
+               "model { vector[N] log_lik;",
+               "  // not log_sum_exp(-log_lik)",
+               "  target += mixis_term(log_lik, rep_vector(0.0, N));",
+               "  target += log_sum_exp(-log_lik); }"), tmp)
+  expect_error(.lb_alpha_stan_source(tmp), "both")
+})
+
 test_that("a source without a mixture term or without the flag is refused", {
   tmp <- tempfile(fileext = ".stan")
   writeLines(c("data { int N; }", "model { target += 0; }"), tmp)

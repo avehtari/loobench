@@ -106,7 +106,10 @@ mixture_target <- function(spec, alpha = NULL) {
 }
 
 ## The alpha patch of a mixture-IS program, two edits in this order:
-##   1. `log_sum_exp(-<llvar>)` -> `log_sum_exp(log(mixis_alpha) - <llvar>)`
+##   1. `log_sum_exp(-<llvar>)` -> `log_sum_exp(log(mixis_alpha) - <llvar>)`,
+##      or, in a program with the stable form,
+##      `mixis_term(<llvar>, rep_vector(0.0, <n>))` ->
+##      `mixis_term(<llvar>, log(mixis_alpha))`
 ##   2. append `vector<lower=0>[<dim>] mixis_alpha;` after the data-block
 ##      `mixis` flag.
 ## The gsub must run first: the append shifts every line index after the
@@ -115,15 +118,30 @@ mixture_target <- function(spec, alpha = NULL) {
 ## The function reads `<llvar>` and `<dim>` from the source, so it works
 ## for `log_lik[N]` (LOO) and `log_lik_g_cond[N_1]` (LOGO). A replacement
 ## that matches nothing is an error. Otherwise the program stays
-## unpatched (e.g. when the term is spelled with a space), and the fit
+## unpatched (e.g. when the term has a factor, `log_sum_exp(-1 * v)`), and the fit
 ## samples the standard mixture under the balanced name.
 #' @noRd
 .lb_alpha_stan_source <- function(src_path) {
   lines <- readLines(src_path)
-  mt_pat <- "log_sum_exp\\(\\s*-\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*\\)"
+  ## The stable form `mixis_term(<llvar>, rep_vector(0.0, <dim>))` (a
+  ## program-defined function, see `inst/stan/roaches_brms_wm.stan`)
+  ## takes the log weights as its second argument.
+  lp_pat <- paste0("mixis_term\\(\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*,\\s*",
+                   "rep_vector\\(\\s*0(\\.0)?\\s*,\\s*[A-Za-z_][A-Za-z0-9_]*\\s*\\)\\s*\\)")
+  stable <- grep(lp_pat, lines)
+  ## A comment line can name the written form, so only code counts.
+  code <- sub("//.*$", "", lines)
+  if (length(stable) &&
+      any(grepl("log_sum_exp\\(\\s*-\\s*[A-Za-z_][A-Za-z0-9_]*\\s*\\)", code)))
+    stop(sprintf(paste0(".lb_alpha_stan_source(%s): the program has both a ",
+                        "mixis_term call and a `log_sum_exp(-<v>)` term; use one ",
+                        "mixture term"), basename(src_path)))
+  mt_pat <- if (length(stable)) lp_pat
+            else "log_sum_exp\\(\\s*-\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*\\)"
   mt <- grep(mt_pat, lines)
   if (!length(mt))
     stop(sprintf(paste0(".lb_alpha_stan_source(%s): no `log_sum_exp(-<log_lik>)` ",
+                        "or `mixis_term(<log_lik>, rep_vector(0.0, <n>))` ",
                         "mixture term; this is not a mixture-IS program"),
                  basename(src_path)))
   llvar <- regmatches(lines[mt[1L]], regexec(mt_pat, lines[mt[1L]]))[[1L]][2L]
@@ -137,11 +155,26 @@ mixture_target <- function(spec, alpha = NULL) {
   if (!length(mline))
     stop(sprintf(".lb_alpha_stan_source(%s): no data-block `mixis` flag",
                  basename(src_path)))
-  old <- sprintf("log_sum_exp(-%s)", llvar)
-  new <- sprintf("log_sum_exp(log(mixis_alpha) - %s)", llvar)
+  if (length(stable)) {
+    ## `mt` comes from the same pattern, so every line matches and
+    ## `old` appears only in the error message below.
+    vars <- unique(vapply(regmatches(lines[mt], regexec(mt_pat, lines[mt])),
+                          `[`, "", 2L))
+    if (length(vars) > 1L)
+      stop(sprintf(paste0(".lb_alpha_stan_source(%s): the mixis_term calls use ",
+                          "different vectors (%s); the program must have one ",
+                          "mixture term"),
+                   basename(src_path), paste(vars, collapse = ", ")))
+    old <- "mixis_term(<log_lik>, rep_vector(0.0, <n>))"
+    new <- "mixis_term(\\1, log(mixis_alpha))"
+  } else {
+    old <- sprintf("log_sum_exp(-%s)", llvar)
+    new <- sprintf("log_sum_exp(log(mixis_alpha) - %s)", llvar)
+  }
   hits <- 0L
   for (i in mt) {
-    patched <- gsub(old, new, lines[i], fixed = TRUE)
+    patched <- if (length(stable)) gsub(mt_pat, new, lines[i])
+               else gsub(old, new, lines[i], fixed = TRUE)
     if (!identical(patched, lines[i])) hits <- hits + 1L
     lines[i] <- patched
   }

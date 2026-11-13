@@ -13,7 +13,7 @@
 "nabiximols","mixis","inst/stan/nabiximols_brms_wm.stan",2914,"6b2cfdb752e3e60236ac7d6702b1eda179c6ba30e42839cc6e644301b9feea64"
 "voice","base+mixis","inst/stan/voice_horseshoe_w.stan",1658,"8e3689d2d407b5020033c1020eafd7ab8b1dbf0a1941d76312533f4d8e64129a"
 "roaches","base","inst/stan/roaches_brms_w.stan",2163,"8f8c855e20afc5b3417a0073d9327e3adc40bfe631eff8adfafb84b87ea51270"
-"roaches","mixis","inst/stan/roaches_brms_wm.stan",2680,"5d1e0e421bf737811f8a0999841c7059bf2f25452cb600112892ad99ce88d4dd"
+"roaches","mixis","inst/stan/roaches_brms_wm.stan",3544,"6b57a0ffc2dfc7ab116d5daae5bdd9eddc8fb29244ea8e355dca9dc395760ff8"
 "roaches_nb","base","inst/stan/roaches_nb_brms_w.stan",1579,"442fc1b7cabc65d69f8173e7add40a6213eb11a076d587b9408f717822073715"
 "roaches_nb","mixis","inst/stan/roaches_nb_brms_wm.stan",1994,"aa00a6fb5b06f20ff20dd6d70180d658b46e1abd78fbbec8acd64b1719e98bcf"
 "roaches_p","base","inst/stan/roaches_p_brms_w.stan",1476,"45e03e18fe089b2a5078ad9e8234224de419a39e16daff10c27f667c1451952f"

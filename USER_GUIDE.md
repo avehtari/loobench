@@ -314,6 +314,26 @@ no other expression.  The name of `<v>` is free.  For
 `mixis_bal`, loobench copies the program and changes this term to
 `log_sum_exp(log(mixis_alpha) - <v>)`.
 
+The target `sum(weights .* log_lik) + log_sum_exp(-<v>)` loses
+precision when one element of `<v>` is near -1e19 (for example a
+Poisson count with a linear predictor near 44).  Rounding then
+removes the other log-likelihood terms, and the mixture target has a
+false mode there.  The symptom is a `mixis` replicate that loobench
+reports as degenerate (largest `|l_common|` above 1e10, a log line
+with `DEGENERATE`).  For such a model, use the stable form:
+
+1. Copy the function `mixis_term` from `inst/stan/roaches_brms_wm.stan`
+   into the `functions` block.
+2. Write the model as
+   `if (mixis) target += sum((<w> - 1) .* log_lik) + mixis_term(<v>, rep_vector(0.0, <n>)); else target += sum(<w> .* log_lik);`,
+   where `<w>` is your weights vector and `<n>` is the size of `<v>`.
+   Write the `mixis_term(...)` call on one line.
+
+For `mixis_bal`, loobench changes the second argument to
+`log(mixis_alpha)`.  On a LOGO cell the form is correct when `<v>` is
+the group sum of the same `log_lik` that the weights multiply: then
+`sum(log_lik)` equals `sum(<v>)`.
+
 Class `stan`, and class `brms` on the generated-quantities path
 (section 4): also keep `vector[N] log_lik` in generated quantities.
 Example: `inst/examples/myproject/stan/co2ln_group_wm.stan`.
@@ -904,7 +924,7 @@ Rscript exec/build_audit.R --cells-file /path/to/myproject/cells.R --cells cars_
 | `log_lik from the generated quantities: ...` | The base program is not brms code of the supported form (section 4); the message gives the reason. |
 | `the mixture program ... declares no log_lik in its generated quantities` | On the generated-quantities path, emit `vector[N] log_lik` in the generated quantities of the mixture program. |
 | `brms J_1 is not the fold order` | Make the grouping column a character vector (section 5.2). |
-| `has no mixture term of the form log_sum_exp(-<v>)` | Write the mixture term exactly as in section 5.4. |
+| `has no mixture term of the form log_sum_exp(-<v>) or mixis_term(...)` | Write the mixture term exactly as in section 5.4. |
 | `programs$mixis is declared, but ...` | Remove `mixis_mode` from `adapter_opts`. |
 | `programs$int is declared, but integration is empty` | Set `integration` (section 5.5). |
 | `... is now ...` | Use the field or role name that the message gives (section 6). |

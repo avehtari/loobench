@@ -279,7 +279,8 @@
     ## exact form.
     tryCatch(.lb_alpha_stan_source(mix), error = function(e)
       stop(sprintf(paste0("the mixture program %s has no mixture term of the form ",
-                          "`log_sum_exp(-<v>)`, where <v> is the declared vector of the ",
+                          "`log_sum_exp(-<v>)` or `mixis_term(<v>, rep_vector(0.0, <n>))`, ",
+                          "where <v> is the declared vector of the ",
                           "fold log-likelihoods (for example `log_lik`); write the term ",
                           "exactly in this form (USER_GUIDE.md \u00a75.4). Detail: %s"),
                    basename(mix), conditionMessage(e)), call. = FALSE))

@@ -1,5 +1,24 @@
 // generated with brms 2.23.1
 functions {
+  // sum(ll) + log_sum_exp(log_alpha - ll), the likelihood plus the
+  // MixIS mixture term, without cancellation. In the written form
+  // `sum(ll) + log_sum_exp(-ll)`, one ll[j] near -1e19 rounds away the
+  // other terms (one unit in the last place is about 2e3 there); the
+  // target then has a false mode. Here the term of the largest fold j
+  // cancels exactly: ll[j] + (log_alpha[j] - ll[j]) = log_alpha[j].
+  real mixis_term(vector ll, vector log_alpha) {
+    int n = rows(ll);
+    vector[n] t = log_alpha - ll;
+    int j = 1;
+    for (i in 2:n) {
+      if (t[i] > t[j]) j = i;
+    }
+    real s = log_alpha[j] + log_sum_exp(t - t[j]);
+    for (i in 1:n) {
+      if (i != j) s += ll[i];
+    }
+    return s;
+  }
 }
 data {
   int<lower=1> N;  // total number of observations
@@ -56,9 +75,12 @@ model {
     for (n in 1:N) {
       log_lik[n] = poisson_log_lpmf(Y[n] | mu[n]);
     }
-    target += sum(weights .* log_lik);
     if (mixis) {
-      target += log_sum_exp(-log_lik);
+      // the likelihood and the mixture term in one expression
+      target += sum((weights - 1) .* log_lik)
+                + mixis_term(log_lik, rep_vector(0.0, N));
+    } else {
+      target += sum(weights .* log_lik);
     }
   }
   // priors including constants

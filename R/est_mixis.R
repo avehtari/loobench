@@ -137,10 +137,16 @@ LB_MIXIS_DEFAULTS <- list(balanced = FALSE)
   log_w <- tilted - l_common
   elpd <- log_alpha + matrixStats::logSumExp(-l_common) -
     matrixStats::colLogSumExps(log_w)
-  ## Degeneracy guard. The MixIS target
-  ## `p(theta | y) sum_j 1 / p(y_j | theta)` gives a high density to a
-  ## draw at which one observation's likelihood vanishes. A mixture fit
-  ## can sample there. Then `l_common` can reach ~1e84, and the ratio
+  ## Degeneracy guard. A mixture fit can have draws at which one
+  ## observation's likelihood vanishes. In the exact MixIS target
+  ## `p(theta | y) sum_j 1 / p(y_j | theta)` such a draw has the
+  ## density of the leave-j-out posterior, so the fit can visit it. In
+  ## the program form `sum(log_lik) + log_sum_exp(-log_lik)`, one
+  ## log-likelihood near -1e19 rounds away the other terms; the target
+  ## then has a false mode there, and a chain that reaches it stays.
+  ## The `mixis_term()` form does not have this rounding (USER_GUIDE.md
+  ## §5.4).
+  ## At such draws `l_common` can reach ~1e84, and the ratio
   ## `logSumExp(-l_common) - colLogSumExps(log_w)` cancels to exactly 0
   ## for most folds and to a value near -1e84 for the rest. Every `k` is
   ## NA, and an average over folds gives a large spurious bias.
