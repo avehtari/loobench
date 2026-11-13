@@ -84,6 +84,22 @@ resume has harvested the stored terms. See \code{.lb_ij_fold_terms()} in
 \code{R/est_bridge.R}.
 }
 
+\section{The fit-diagnostic sidecar}{
+A task that ran at least one mixture fit writes
+\verb{<out_dir>/<cell>_rep<NNN>_fitdiag.rds} (\code{\link[=fitdiag_sidecar_path]{fitdiag_sidecar_path()}}) at
+the same point. It holds, per mixture fit (\code{mix} and \code{mix_bal}), the
+largest rhat and the smallest \code{ess_bulk} and \code{ess_tail} over every
+parameter (generated quantities excluded) and \code{lp__}, the three
+statistics of \code{lp__}, the variable count, the number of excluded
+generated quantities, the number of variables without a statistic,
+and the sampler diagnostics of \code{bundle$diag}. It also holds the MCMC
+ESS and the Kish
+ESS of the common weight \code{u} of every MixIS method of the task. These
+are rep-level properties of a fit, so they are not columns of the
+per-rep frame. The write is guarded: a failure gives a log line and
+no sidecar, and the task still succeeds.
+}
+
 \section{Walltime guard}{
 Before each fold that has work to do, the expected fold wall time (the
 running mean of this task's folds, times \code{margin}, plus \code{buffer_sec})

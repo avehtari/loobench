@@ -74,11 +74,15 @@
   mixis_bal_int_an = "total", mixis_bal_int_qu = "total",
   mixis_bal_int_la = "total")
 
-## The two bridge methods keep their cell total in the IJ SIDECAR
-## `<cell>_rep<NNN>_ij.rds`, not in a column: a fold contributes an
-## influence VECTOR that must be summed per draw before squaring
-## (`R/worker.R` `.lb_ij_total_from_terms()`).
-.LB_MCSE_SIDECAR <- c("cvbridge", "cvbridge_mmall")
+## The two bridge methods and their composite keep their cell total in
+## the IJ SIDECAR `<cell>_rep<NNN>_ij.rds`, not in a column: a fold
+## contributes an influence VECTOR that must be summed per draw before
+## squaring (`R/worker.R` `.lb_ij_total_from_terms()`). A sidecar
+## without a `cvbridge_mm` record gives that row no sidecar total, and
+## a `cvbridge_mm` record whose stored component choice differs from the
+## choice of this audit gives none either
+## (`.lb_sidecar_rescue_match()`).
+.LB_MCSE_SIDECAR <- c("cvbridge", "cvbridge_mmall", "cvbridge_mm")
 
 ## The per-fold bias predictor of each method, summed per rep into
 ## `bias_pred` (`tot_bias_pred`). Sources:
@@ -971,14 +975,70 @@ compose_hybrids <- function(df, spec = NULL) {
   .lb_num_col(df, cn)
 }
 
+## Does the stored per-fold component choice of a `cvbridge_mm` sidecar
+## record match the choice this audit makes on the rep?
+##
+## The IJ arm can be another run, or a run with another `mcse_gate` /
+## `gap_wide`, than the arm whose elpd the audit scores. A borderline
+## fold then takes the other component, and the stored total belongs to
+## another estimator than the scored column. `rec$rescued` is named by
+## fold id (`.lb_ij_sidecar()`, `R/worker.R`).
+##
+## Returns `ok` and the number of folds that differ. A record without a
+## usable `rescued` entry gives `n_mismatch = NA_integer_`: it carries
+## no selection to compare, and the caller counts it apart.
+#' @noRd
+.lb_sidecar_rescue_match <- function(rec, d) {
+  stored <- rec$rescued
+  if (is.null(stored) || !length(stored) || is.null(names(stored)))
+    return(list(ok = FALSE, n_mismatch = NA_integer_))
+  got <- as.logical(stored[as.character(suppressWarnings(as.integer(d$fold)))])
+  want <- as.logical(.lb_composite_applied(d, "cvbridge_mm")$applied)
+  bad <- is.na(got) | is.na(want) | got != want
+  list(ok = !any(bad), n_mismatch = as.integer(sum(bad)))
+}
+
+## The sidecar branch of `.lb_rep_mcse()`: the rep-level total of a
+## method that keeps it in the IJ sidecar. `value` is NULL when the
+## branch does not apply. `n_mismatch` is the count the caller
+## summarizes: a number of folds, or NA when the record stored no
+## component choice.
+#' @noRd
+.lb_sidecar_total <- function(d, method, ij_rec) {
+  none <- list(value = NULL, n_mismatch = NULL)
+  if (!(method %in% .LB_MCSE_SIDECAR) || is.null(ij_rec)) return(none)
+  rec <- ij_rec$terms[[method]]
+  v <- rec$ij_total_mcse
+  if (is.null(v) || length(v) != 1L || !is.finite(v)) return(none)
+  if (identical(method, "cvbridge_mm")) {
+    m <- .lb_sidecar_rescue_match(rec, d)
+    if (!isTRUE(m$ok)) return(list(value = NULL, n_mismatch = m$n_mismatch))
+  }
+  list(value = as.numeric(v), n_mismatch = NULL)
+}
+
 ## The cell-total MCSE of one rep, and the source it came from.
+##
+## A `cvbridge_mm` sidecar total is used only when its stored per-fold
+## component choice matches the choice the audit makes on this rep;
+## otherwise the rep takes the fallback and reports
+## `n_rescue_mismatch`, the number of folds that differ, or
+## `NA_integer_` when the record stored no choice. The caller
+## summarizes both cases in one line per method.
 #' @noRd
 .lb_rep_mcse <- function(d, method, ij_rec) {
-  if (method %in% .LB_MCSE_SIDECAR && !is.null(ij_rec)) {
-    v <- ij_rec$terms[[method]]$ij_total_mcse
-    if (!is.null(v) && length(v) == 1L && is.finite(v))
-      return(list(value = as.numeric(v), source = "sidecar"))
-  }
+  side <- .lb_sidecar_total(d, method, ij_rec)
+  if (!is.null(side$value))
+    return(list(value = side$value, source = "sidecar"))
+  out <- .lb_rep_mcse_fallback(d, method)
+  if (!is.null(side$n_mismatch)) out$n_rescue_mismatch <- side$n_mismatch
+  out
+}
+
+## Everything but the sidecar: the per-rep cell-total column of the
+## method, then the per-fold RSS.
+#' @noRd
+.lb_rep_mcse_fallback <- function(d, method) {
   ## The built-in map first, then the `mcse_total` field of the entry.
   ## The lookup is by entry, so it also serves a user entry of kind
   ## `"derived"`.
@@ -1097,9 +1157,16 @@ aggregate_per_rep <- function(df, method, n_folds_expected = NULL,
                  if (length(short) > 1L)
                    sprintf(" (%d rep(s) affected)", length(short)) else ""))
 
+  cell_id <- if ("cell" %in% names(df)) as.character(.lb_first(df$cell, "?"))
+             else "?"
   ## The reps whose cell-total MCSE column holds more than one value
   ## (`.lb_rep_mcse()`); one log line follows the loop.
   mixed_reps <- integer(0)
+  ## The reps whose IJ sidecar total was refused: another component
+  ## choice (with the fold count) or no stored choice.
+  rescue_reps <- integer(0)
+  rescue_folds <- 0L
+  nochoice_reps <- integer(0)
   rows <- lapply(reps, function(r) {
     d <- df[df$rep_id == r, , drop = FALSE]
     e <- .lb_num_col(d, col)
@@ -1122,6 +1189,18 @@ aggregate_per_rep <- function(df, method, n_folds_expected = NULL,
     ok <- is.finite(e)
     mc <- .lb_rep_mcse(d, method, ij[[as.character(r)]])
     if (isTRUE(mc$mixed)) mixed_reps <<- c(mixed_reps, as.integer(r))
+    ## The IJ sidecar of this rep is not the sidecar of the scored
+    ## column: it selected another component, or it stored no choice.
+    ## The rep takes the fallback; two log lines follow the loop.
+    nm <- mc$n_rescue_mismatch
+    if (!is.null(nm)) {
+      if (is.na(nm)) {
+        nochoice_reps <<- c(nochoice_reps, as.integer(r))
+      } else if (nm > 0L) {
+        rescue_reps <<- c(rescue_reps, as.integer(r))
+        rescue_folds <<- rescue_folds + as.integer(nm)
+      }
+    }
     ## The predicted bias of the rep: the sum over its finite folds.
     ## `n_bias_pred_dropped` counts the folds that the sum leaves out,
     ## so a partial sum is visible. A rep with no finite fold has no
@@ -1147,8 +1226,17 @@ aggregate_per_rep <- function(df, method, n_folds_expected = NULL,
     lb_log(paste0("audit WARNING: %s / %s: the cell-total MCSE column holds ",
                   "more than one value inside a rep (%d rep(s), first rep ",
                   "%d); the audit takes the first finite value"),
-           if ("cell" %in% names(df)) as.character(.lb_first(df$cell, "?")) else "?",
-           method, length(mixed_reps), mixed_reps[[1L]])
+           cell_id, method, length(mixed_reps), mixed_reps[[1L]])
+  if (length(rescue_reps))
+    lb_log(paste0("audit WARNING: %s / %s: the IJ sidecar selects another ",
+                  "component than this audit (%d rep(s), %d fold(s)); those ",
+                  "reps take the fallback cell-total MCSE"),
+           cell_id, method, length(rescue_reps), rescue_folds)
+  if (length(nochoice_reps))
+    lb_log(paste0("audit WARNING: %s / %s: the IJ sidecar stores no component ",
+                  "choice (%d rep(s)); those reps take the fallback ",
+                  "cell-total MCSE"),
+           cell_id, method, length(nochoice_reps))
   attr(out, "method") <- method
   attr(out, "elpd_col") <- col
   attr(out, "n_folds_expected") <- expected

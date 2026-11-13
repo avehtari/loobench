@@ -498,6 +498,75 @@ test_that("aggregate_per_rep reads the bridge cell total from the sidecar", {
   expect_equal(agg$mcse_total, c(0.77, sqrt(4 * 0.2^2), sqrt(4 * 0.2^2)))
 })
 
+## The `cvbridge_mm` sidecar total and the guard on its stored
+## component choice. `audit_method_rep()` sets
+## `mm_cvbridge_mmall_applied = FALSE` on every fold with a finite
+## plain elpd, so the audit selects the plain component everywhere.
+cvbridge_mm_agg <- function(rescued, methods = c("cvbridge", "cvbridge_mm"),
+                            mcse = 0.77) {
+  root <- audit_toy_root()
+  spec <- resolve_model("sleep")
+  dir <- resume_dir_for(spec, 400L, root = root)
+  safe_saveRDS(audit_sidecar("sleep", 1L, 400L, mcse, methods, rescued),
+               ij_sidecar_path(dir, spec, 1L))
+  df <- compose_hybrids(load_sweep(dir), "sleep")
+  expect_identical(.lb_composite_applied(df[df$rep_id == 1L, ],
+                                         "cvbridge_mm")$applied,
+                   rep(FALSE, length(AUDIT_FOLDS)))
+  aggregate_per_rep(df, "cvbridge_mm")
+}
+
+test_that("a cvbridge_mm sidecar with the same component choice is used", {
+  agg <- cvbridge_mm_agg(rescued = FALSE)
+  expect_identical(agg$mcse_source, c("sidecar", "rss", "rss"))
+  expect_equal(agg$mcse_total[[1L]], 0.77)
+})
+
+test_that("a sidecar without a cvbridge_mm record gives the fallback", {
+  agg <- cvbridge_mm_agg(rescued = NULL, methods = "cvbridge")
+  expect_identical(agg$mcse_source, rep("rss", 3L))
+  expect_equal(agg$mcse_total[[1L]], sqrt(4 * 0.2^2))
+})
+
+test_that("a cvbridge_mm record without a stored choice gives the fallback", {
+  ## A record of a writer that stored no component choice: the total
+  ## cannot be checked against this audit, so the rep takes the
+  ## fallback and one line names the cell and the method.
+  out <- utils::capture.output(
+    agg <- cvbridge_mm_agg(rescued = NULL,
+                           methods = c("cvbridge", "cvbridge_mm")))
+  expect_identical(agg$mcse_source, rep("rss", 3L))
+  expect_equal(agg$mcse_total[[1L]], sqrt(4 * 0.2^2))
+  expect_true(any(grepl(paste0("audit WARNING: sleep / cvbridge_mm: the IJ ",
+                               "sidecar stores no component choice \\(1 rep"),
+                        out)))
+})
+
+test_that("a cvbridge_mm record with an NA total gives the fallback", {
+  agg <- cvbridge_mm_agg(rescued = FALSE, mcse = NA_real_)
+  expect_identical(agg$mcse_source, rep("rss", 3L))
+  expect_equal(agg$mcse_total[[1L]], sqrt(4 * 0.2^2))
+})
+
+test_that("a cvbridge_mm record with another component choice gives the fallback", {
+  ## The IJ arm took the rescue on fold 1; this arm takes the plain
+  ## component on every fold, so the stored total is another estimator.
+  out <- utils::capture.output(
+    agg <- cvbridge_mm_agg(rescued = c(TRUE, FALSE, FALSE, FALSE)))
+  expect_identical(agg$mcse_source, rep("rss", 3L))
+  expect_equal(agg$mcse_total[[1L]], sqrt(4 * 0.2^2))
+  ## One summary line per call, not one per rep.
+  hit <- grepl(paste0("audit WARNING: sleep / cvbridge_mm: the IJ sidecar ",
+                      "selects another component than this audit ",
+                      "\\(1 rep\\(s\\), 1 fold\\(s\\)\\)"), out)
+  expect_identical(sum(hit), 1L)
+  ## A record whose choice differs on every fold reports four folds.
+  out2 <- utils::capture.output(
+    agg2 <- cvbridge_mm_agg(rescued = TRUE))
+  expect_identical(agg2$mcse_source, rep("rss", 3L))
+  expect_true(any(grepl("\\(1 rep\\(s\\), 4 fold\\(s\\)\\)", out2)))
+})
+
 test_that("aggregate_per_rep stops on a rep with the wrong fold count", {
   root <- audit_toy_root()
   spec <- resolve_model("sleep")

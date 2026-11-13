@@ -14,6 +14,7 @@
 ##
 ##   fold checkpoint  <out_dir>/<cell>_rep<NNN>_folds/fold<NNNN>.rds  1 row
 ##   IJ sidecar       <out_dir>/<cell>_rep<NNN>_ij.rds                1 list
+##   fitdiag sidecar  <out_dir>/<cell>_rep<NNN>_fitdiag.rds           1 list
 ##   per-rep file     <out_dir>/<cell>_rep<NNN>.rds    (assemble_per_rep)
 ##
 ## A fold in which any method failed persists nothing. A persisted error
@@ -412,14 +413,231 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
   ids <- unique(unlist(lapply(harvest, names), use.names = FALSE))
   recs <- lapply(ids, function(id) {
     terms <- lapply(harvest, function(h) h[[id]])
-    c(list(method = id),
-      .lb_ij_total_from_terms(terms, n_folds, n_chains_full))
+    rec <- c(list(method = id),
+             .lb_ij_total_from_terms(terms, n_folds, n_chains_full))
+    ## A composite stores the component it took on each fold
+    ## (`rescued`, `est_cvbridge()`). The record keeps it, named by fold
+    ## id, so a reader can compare the stored selection with its own
+    ## before it uses the total. `.lb_ij_total_from_terms()` reads `L2`
+    ## and `l1ss` only, so the extra field does not reach the total. A
+    ## fold whose terms are absent gives NA.
+    if (any(vapply(terms, function(t) !is.null(t$rescued), logical(1))))
+      rec$rescued <- vapply(terms, function(t) {
+        v <- t$rescued
+        if (is.null(v) || !length(v)) NA else as.logical(v)[[1L]]
+      }, logical(1))
+    rec
   })
   names(recs) <- ids
   list(cell = spec$id, rep_id = as.integer(rep_id), S = as.integer(S),
        n_folds = as.integer(n_folds), folds = as.integer(folds),
        n_chains_full = as.integer(n_chains_full), terms = recs,
        created = Sys.time())
+}
+
+# ── The rep-level mixture fit diagnostics ──────────────────────────────
+
+## One number for a log line, or "NA".
+#' @noRd
+.lb_num_or_na <- function(x, fmt = "%.3f") {
+  v <- suppressWarnings(as.numeric(x))
+  if (length(v) != 1L || !is.finite(v)) "NA" else sprintf(fmt, v)
+}
+
+## The draws of a mixture fit, with the chains separated, and a note
+## when they are not.
+##
+## A `draws_matrix` keeps the chain count in its `nchains` attribute, so
+## the draws of `fit_bundle()` (`R/fit.R`) carry their chains and are
+## used as they are. A bundle that lost the chain information but holds
+## a fit object is reshaped: the matrix is chain-stacked (chain 1's rows
+## first), the layout `.lb_mixis_ess_cols()` also assumes, so the rows
+## reshape into `(S / n_chains) x n_chains`. Anything else keeps one
+## chain. The note is set only when the sampler ran more than one chain
+## and the reshape is not possible: rhat is then the split rhat of one
+## chain, and the two ESS values are single-chain values. A fit of one
+## chain gets no note, because one chain is what it has.
+#' @noRd
+.lb_fitdiag_draws <- function(draws, n_chains, has_fit = FALSE) {
+  ok <- function(d) list(draws = d, note = NA_character_)
+  if (posterior::nchains(draws) > 1L) return(ok(draws))
+  d <- posterior::as_draws_matrix(draws)
+  nd <- posterior::ndraws(d)
+  n_ch <- suppressWarnings(as.integer(n_chains))
+  if (length(n_ch) != 1L || is.na(n_ch) || n_ch < 1L) n_ch <- 1L
+  if (isTRUE(has_fit) && n_ch > 1L && nd %% n_ch == 0L) {
+    arr <- array(as.numeric(d), dim = c(nd %/% n_ch, n_ch, ncol(d)),
+                 dimnames = list(NULL, NULL, posterior::variables(d)))
+    return(ok(posterior::as_draws_array(arr)))
+  }
+  list(draws = d,
+       note = if (n_ch > 1L)
+                "the draws carry no chain information; single-chain statistics"
+              else NA_character_)
+}
+
+## The generated-quantity variables of a fit, from its compiled model.
+## `model$variables()` parses the Stan source, so a bundle without a
+## `CmdStanModel` gives NULL and the caller uses its own rule.
+#' @noRd
+.lb_fitdiag_gq_names <- function(model) {
+  gq <- tryCatch(names(model$variables()$generated_quantities),
+                 error = function(e) NULL)
+  if (!length(gq)) NULL else as.character(gq)
+}
+
+## The variables of a fit that the convergence summary reads.
+##
+## The generated quantities are left out. They are deterministic
+## functions of the parameters, one per observation (`log_lik`), so they
+## would dominate the variable count and report the convergence of the
+## data, not of the sampler. A transformed parameter is not a generated
+## quantity and stays. The index is stripped before the comparison, so
+## `log_lik[3]` matches the declared name `log_lik`. Without a compiled
+## model (`gq_names` is NULL) the rule is the name `log_lik`, the
+## generated quantity every cell declares.
+#' @noRd
+.lb_fitdiag_keep_vars <- function(vars, gq_names = NULL) {
+  vars <- as.character(vars)
+  base <- sub("\\[.*$", "", vars)
+  drop <- if (length(gq_names)) base %in% as.character(gq_names)
+          else base == "log_lik"
+  vars[!drop]
+}
+
+## The convergence statistics of one fit: the worst value over every
+## parameter, plus the three values of `lp__` alone.
+##
+## The generated quantities are dropped from the draws before the
+## summary ([.lb_fitdiag_keep_vars()]), so `summarise_draws()` never
+## runs over the `log_lik` columns of a large cell. `n_gq_excluded`
+## counts them.
+##
+## A constant variable gives NA for all three statistics. Such a
+## variable is left out of the extrema and counted in `n_var_na`, so a
+## reader sees how many variables carry no statistic.
+#' @noRd
+.lb_fitdiag_summary <- function(draws, n_chains, has_fit = FALSE, gq = NULL) {
+  vars <- posterior::variables(draws)
+  keep <- .lb_fitdiag_keep_vars(vars, gq)
+  n_gq <- length(vars) - length(keep)
+  if (!length(keep))
+    return(list(n_var = 0L, n_gq_excluded = as.integer(n_gq), n_var_na = 0L,
+                rhat_max = NA_real_, ess_bulk_min = NA_real_,
+                ess_tail_min = NA_real_, lp_rhat = NA_real_,
+                lp_ess_bulk = NA_real_, lp_ess_tail = NA_real_,
+                note = "every variable is a generated quantity"))
+  if (n_gq > 0L) draws <- posterior::subset_draws(draws, variable = keep)
+  dr <- .lb_fitdiag_draws(draws, n_chains, has_fit)
+  s <- posterior::summarise_draws(dr$draws, "rhat", "ess_bulk", "ess_tail")
+  col <- function(nm) suppressWarnings(as.numeric(s[[nm]]))
+  rhat <- col("rhat")
+  eb <- col("ess_bulk")
+  et <- col("ess_tail")
+  worst <- function(x, f) {
+    v <- x[is.finite(x)]
+    if (!length(v)) NA_real_ else as.numeric(f(v))
+  }
+  i_lp <- match("lp__", as.character(s$variable))
+  of_lp <- function(x) if (is.na(i_lp)) NA_real_ else as.numeric(x[i_lp])
+  list(n_var = nrow(s), n_gq_excluded = as.integer(n_gq),
+       n_var_na = sum(!is.finite(rhat) | !is.finite(eb) | !is.finite(et)),
+       rhat_max = worst(rhat, max), ess_bulk_min = worst(eb, min),
+       ess_tail_min = worst(et, min), lp_rhat = of_lp(rhat),
+       lp_ess_bulk = of_lp(eb), lp_ess_tail = of_lp(et), note = dr$note)
+}
+
+## One record per mixture fit: the statistics above and the sampler
+## diagnostics the fit recorded (`bundle$diag`, `R/fit.R`). NULL when
+## the task ran no fit of that kind. A failure gives NA fields and a
+## `note`, never an error: a diagnostic must not fail a task.
+#' @noRd
+.lb_fitdiag_record <- function(bundle, n_chains, label) {
+  if (is.null(bundle)) return(NULL)
+  d <- bundle$diag %||% list()
+  rec <- list(n_divergent = as.integer(d$n_divergent %||% NA_integer_),
+              n_max_treedepth = as.integer(d$n_max_treedepth %||% NA_integer_),
+              min_ebfmi = as.numeric(d$min_ebfmi %||% NA_real_),
+              init_kind = as.character(d$init_kind %||% NA_character_),
+              n_var = NA_integer_, n_gq_excluded = NA_integer_,
+              n_var_na = NA_integer_,
+              rhat_max = NA_real_, ess_bulk_min = NA_real_,
+              ess_tail_min = NA_real_, lp_rhat = NA_real_,
+              lp_ess_bulk = NA_real_, lp_ess_tail = NA_real_,
+              note = NA_character_)
+  if (is.null(bundle$draws)) {
+    rec$note <- "the bundle holds no draws"
+    return(rec)
+  }
+  out <- tryCatch(.lb_fitdiag_summary(bundle$draws, n_chains,
+                                      !is.null(bundle$fit),
+                                      .lb_fitdiag_gq_names(bundle$model)),
+                  error = function(e) {
+                    lb_log("[task] the %s fit summary failed (%s); reporting NA",
+                           label, conditionMessage(e))
+                    list(note = substr(conditionMessage(e), 1L, 200L))
+                  })
+  utils::modifyList(rec, out)
+}
+
+## The mixture bundles of the task, by kind. Two places hold one: the
+## memo, the documented injection point of `.lb_mixis_fit()`, and the
+## process-level rep cache (slots `mix:<cell>` and `mix_bal:<cell>`,
+## `R/adapter_integrated.R`). The slot prefix is the key, not the cell.
+#' @noRd
+.lb_mix_bundles <- function(memo) {
+  from_cache <- function(prefix) {
+    for (slot in ls(.lb_rep_fit_cache, all.names = TRUE)) {
+      if (!grepl(sprintf("^%s:", prefix), slot)) next
+      hit <- get0(slot, envir = .lb_rep_fit_cache, inherits = FALSE)
+      if (!is.null(hit$value)) return(hit$value)
+    }
+    NULL
+  }
+  pick <- function(key, prefix) {
+    b <- if (memo_has(memo, key)) memo_get(memo, key, function() NULL) else NULL
+    b %||% from_cache(prefix)
+  }
+  list(mix = pick("mixture_fit", "mix"),
+       mix_bal = pick("mixture_fit_bal", "mix_bal"))
+}
+
+## The common-u ESS of every MixIS method of the task, from the
+## `mixis_ess_u*` memo entries that `.lb_mixis_core_run()` writes
+## (`R/est_mixis.R`). The `method` column holds registry ids.
+#' @noRd
+.lb_ess_u_frame <- function(memo) {
+  empty <- data.frame(method = character(0), ess_u_mcmc = numeric(0),
+                      ess_u_kish = numeric(0), stringsAsFactors = FALSE)
+  if (is.null(memo) || !is.environment(memo)) return(empty)
+  keys <- grep("^mixis_ess_u", ls(memo, all.names = TRUE), value = TRUE)
+  if (!length(keys)) return(empty)
+  rows <- lapply(keys, function(k) {
+    r <- get(k, envir = memo, inherits = FALSE)
+    data.frame(method = as.character(r$method %||% NA_character_),
+               ess_u_mcmc = as.numeric(r$ess_u_mcmc %||% NA_real_),
+               ess_u_kish = as.numeric(r$ess_u_kish %||% NA_real_),
+               stringsAsFactors = FALSE)
+  })
+  df <- do.call(rbind, rows)
+  df <- df[order(df$method), , drop = FALSE]
+  rownames(df) <- NULL
+  df
+}
+
+## The sidecar object. `fits` holds one record per mixture fit kind, and
+## `ess_u` one row per MixIS method of the task.
+#' @noRd
+.lb_fitdiag_sidecar <- function(memo, spec, rep_id, S, sampling) {
+  mix <- .lb_mix_bundles(memo)
+  list(cell = spec$id, rep_id = as.integer(rep_id), S = as.integer(S),
+       fits = list(
+         mix = .lb_fitdiag_record(mix$mix, .lb_n_chains(sampling, mix$mix),
+                                  "mix"),
+         mix_bal = .lb_fitdiag_record(mix$mix_bal,
+                                      .lb_n_chains(sampling, mix$mix_bal),
+                                      "mix_bal")),
+       ess_u = .lb_ess_u_frame(memo), created = Sys.time())
 }
 
 ## One line for the per-method error records of `.lb_fold_rows()`: the
@@ -487,6 +705,22 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
 #' total needs every fold, and the requeued task writes it after its
 #' resume has harvested the stored terms. See `.lb_ij_fold_terms()` in
 #' `R/est_bridge.R`.
+#'
+#' # The fit-diagnostic sidecar
+#'
+#' A task that ran at least one mixture fit writes
+#' `<out_dir>/<cell>_rep<NNN>_fitdiag.rds` ([fitdiag_sidecar_path()]) at
+#' the same point. It holds, per mixture fit (`mix` and `mix_bal`), the
+#' largest rhat and the smallest `ess_bulk` and `ess_tail` over every
+#' parameter (generated quantities excluded) and `lp__`, the three
+#' statistics of `lp__`, the variable count, the number of excluded
+#' generated quantities, the number of variables without a statistic,
+#' and the sampler diagnostics of `bundle$diag`. It also holds the MCMC
+#' ESS and the Kish
+#' ESS of the common weight `u` of every MixIS method of the task. These
+#' are rep-level properties of a fit, so they are not columns of the
+#' per-rep frame. The write is guarded: a failure gives a log line and
+#' no sidecar, and the task still succeeds.
 #'
 #' # Walltime guard
 #'
@@ -700,6 +934,39 @@ run_task <- function(spec, methods, rep_id, fold_set, out_dir, sampling,
              else "NA", r$n_fold_ij, r$n_folds, r$note)
   }
 
+  ## The fit-diagnostic sidecar, written at the same point as the IJ
+  ## sidecar: a task with a failed fold writes none. It holds the
+  ## convergence statistics of the mixture fit(s) of this task and the
+  ## common-u ESS of each MixIS method. The content is rep-level, so a
+  ## rep dispatched as several tasks keeps the last write; each task of
+  ## the rep writes the fits of the same rep. The `ess_u` rows are the
+  ## methods of the writing task: a rep dispatched as several tasks with
+  ## different method sets keeps the rows of the last task alone. The
+  ## whole block is guarded: a diagnostic must not fail a task.
+  tryCatch({
+    fd <- .lb_fitdiag_sidecar(memo, spec, rep_id, S, sampling)
+    if (!is.null(fd$fits$mix) || !is.null(fd$fits$mix_bal)) {
+      safe_saveRDS(fd, fitdiag_sidecar_path(out_dir, spec, rep_id))
+      for (kind in names(fd$fits)) {
+        r <- fd$fits[[kind]]
+        if (is.null(r)) next
+        lb_log("[task] %s rep %d fitdiag %s: rhat<=%s ess_bulk>=%s ess_tail>=%s (%d var, %d NA)",
+               spec$id, rep_id, kind, .lb_num_or_na(r$rhat_max, "%.3f"),
+               .lb_num_or_na(r$ess_bulk_min, "%.0f"),
+               .lb_num_or_na(r$ess_tail_min, "%.0f"),
+               as.integer(r$n_var %||% NA_integer_),
+               as.integer(r$n_var_na %||% NA_integer_))
+      }
+      for (i in seq_len(nrow(fd$ess_u)))
+        lb_log("[task] %s rep %d ess_u %s: mcmc=%s kish=%s", spec$id, rep_id,
+               fd$ess_u$method[[i]],
+               .lb_num_or_na(fd$ess_u$ess_u_mcmc[[i]], "%.0f"),
+               .lb_num_or_na(fd$ess_u$ess_u_kish[[i]], "%.0f"))
+    }
+  }, error = function(e)
+       lb_log("[task] %s rep %d: the fit-diagnostic sidecar was not written (%s)",
+              spec$id, rep_id, conditionMessage(e)))
+
   wall <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
   lb_log("[task] %s rep %d: %d fold(s) computed, %d skipped, %.1f s", spec$id,
          rep_id, length(folds_done), length(folds_skipped), wall)
@@ -736,8 +1003,9 @@ run_task <- function(spec, methods, rep_id, fold_set, out_dir, sampling,
 #'   why. This saves inodes on the cluster file system: the largest
 #'   cells write 1000 folds x 100 reps, and `/scratch` is capped at
 #'   about 1 M inodes. The prune never deletes the only copy of the
-#'   work. The IJ sidecar `<cell>_rep<NNN>_ij.rds` is next to the
-#'   directory, not in it, and stays after the prune.
+#'   work. The sidecars `<cell>_rep<NNN>_ij.rds` and
+#'   `<cell>_rep<NNN>_fitdiag.rds` are next to the directory, not in it,
+#'   and stay after the prune.
 #' @return Invisibly, the path of the per-rep file.
 #' @export
 assemble_per_rep <- function(out_dir, spec, rep_id, n_folds,

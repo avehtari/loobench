@@ -179,8 +179,9 @@ lb_load_dev_deps <- function(quiet = TRUE) {
 ## Output of one rep in a sweep directory: the per-rep file
 ## `<cell>_rep<NNN>.rds` or the checkpoint directory
 ## `<cell>_rep<NNN>_folds`. The resume checks of a launch use it to see
-## whether a directory already holds output. The IJ sidecar
-## `<cell>_rep<NNN>_ij.rds` is not output of this kind.
+## whether a directory already holds output. A sidecar
+## (`<cell>_rep<NNN>_ij.rds`, `<cell>_rep<NNN>_fitdiag.rds`) is not
+## output of this kind: the pattern ends at `.rds` after the digits.
 LB_REP_OUTPUT_PATTERN <- "_rep[0-9]+(\\.rds|_folds)$"
 
 ## A launch into a directory that already holds output, compared with

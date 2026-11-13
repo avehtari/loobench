@@ -104,6 +104,26 @@ test_that("output paths follow the one convention", {
   expect_true(grepl("sleep_group_rep100_folds", fold_ckpt_path(dir, spec, 100, 1)))
 })
 
+test_that("the sidecar paths sit next to the per-rep file", {
+  spec <- list(id = "sleep_group")
+  dir <- resume_dir_for(spec, 4000, root = "refs_loobench")
+  expect_identical(ij_sidecar_path(dir, spec, 7),
+                   "refs_loobench/sleep_group/S4000/sleep_group_rep007_ij.rds")
+  expect_identical(fitdiag_sidecar_path(dir, spec, 7),
+                   file.path(dir, "sleep_group_rep007_fitdiag.rds"))
+  ## The name rule of every reader of per-rep files: the file name ends
+  ## at `.rds` right after the rep digits. A sidecar does not, so it is
+  ## not read as a per-rep file.
+  side <- basename(c(ij_sidecar_path(dir, spec, 7),
+                     fitdiag_sidecar_path(dir, spec, 7)))
+  expect_false(any(grepl("^.+_rep[0-9]+\\.rds$", side)))
+  expect_false(any(grepl(LB_REP_OUTPUT_PATTERN, side)))
+  ## The IJ reader takes the IJ sidecar alone.
+  expect_identical(grepl("^.+_rep[0-9]+_ij\\.rds$", side), c(TRUE, FALSE))
+  expect_true(grepl("^.+_rep[0-9]+\\.rds$",
+                    basename(per_rep_path(dir, spec, 7))))
+})
+
 test_that("copy_stan_with_includes follows includes transitively", {
   src_dir <- new_tempdir()
   dest_dir <- new_tempdir()

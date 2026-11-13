@@ -989,8 +989,9 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## the file header.
 ##
 ## `config$ij_mcse = TRUE` attaches the per-fold IJ terms of both bridge
-## components as the `"ij_terms"` attribute of the returned list
-## ([.lb_ij_fold_terms()] documents the assembly). The columns are
+## components, and of the `cvbridge_mm` composite, as the `"ij_terms"`
+## attribute of the returned list ([.lb_ij_fold_terms()] documents the
+## assembly). The columns are
 ## unchanged: the IJ cell total cannot be a per-fold scalar, because a
 ## fold contributes a length-S influence vector that the rep-level step
 ## sums per draw before squaring.
@@ -1008,10 +1009,23 @@ est_cvbridge <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
     elpd_cvbridge = as.numeric(r$bb$elpd),
     mcse_cvbridge = as.numeric(r$bb$mcse),
     gap_cvbridge = as.numeric(r$bb$gap)), "cvbridge")
-  if (isTRUE(cfg$ij_mcse))
-    attr(out, "ij_terms") <- list(
-      cvbridge = .lb_ij_fold_terms(r$bb, r$n_chains_loo),
-      cvbridge_mmall = .lb_ij_fold_terms(r$mm, r$n_chains_loo))
+  if (isTRUE(cfg$ij_mcse)) {
+    t_bb <- .lb_ij_fold_terms(r$bb, r$n_chains_loo)
+    t_mm <- .lb_ij_fold_terms(r$mm, r$n_chains_loo)
+    ## The `cvbridge_mm` composite takes, per fold, the terms of the
+    ## component that [.lb_bridge_suspect()] selects, and the `rescued`
+    ## field records that choice. The choice equals the
+    ## `mm_cvbridge_mmall_applied` flag of [est_cvbridge_mmall()] only
+    ## when both methods run with the same `mcse_gate` and `gap_wide`,
+    ## so a reader compares `rescued` with its own selection before it
+    ## uses the rep-level total (`.lb_sidecar_rescue_match()`,
+    ## `R/audit.R`).
+    rescued <- .lb_bridge_suspect(r$bb, cfg)
+    t_sel <- if (rescued) t_mm else t_bb
+    if (!is.null(t_sel)) t_sel$rescued <- rescued
+    attr(out, "ij_terms") <- list(cvbridge = t_bb, cvbridge_mmall = t_mm,
+                                  cvbridge_mm = t_sel)
+  }
   out
 }
 

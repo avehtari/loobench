@@ -178,6 +178,30 @@ ij_sidecar_path <- function(dir, spec, rep_id) {
   file.path(dir, sprintf("%s_rep%03d_ij.rds", spec$id, as.integer(rep_id)))
 }
 
+#' Path of one rep's mixture fit-diagnostic sidecar
+#'
+#' `<dir>/<cell>_rep<NNN>_fitdiag.rds`, next to the per-rep file, the IJ
+#' sidecar and the `_folds/` directory. The pruning of the fold
+#' checkpoints does not touch it.
+#' `run_task()` writes it when the task ran at least one mixture fit
+#' (`R/worker.R`). It holds the convergence diagnostics of the mixture
+#' fits and the ESS of the common weight `u` of each MixIS method of
+#' the task. These are rep-level quantities of a fit that the per-rep
+#' frame does not keep, so they cannot be columns.
+#'
+#' One definition of the name: the writer, the readers and the tests all
+#' call this function.
+#'
+#' @inheritParams fold_ckpt_path
+#' @return A file path.
+#' @export
+#' @examples
+#' fitdiag_sidecar_path("refs_loobench/sleep/S4000", list(id = "sleep"), 7)
+fitdiag_sidecar_path <- function(dir, spec, rep_id) {
+  file.path(dir, sprintf("%s_rep%03d_fitdiag.rds", spec$id,
+                         as.integer(rep_id)))
+}
+
 ## ── Stan sources ──────────────────────────────────────────────────────
 
 #' Copy a Stan file together with its `#include`s

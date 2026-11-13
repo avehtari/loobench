@@ -241,9 +241,10 @@ smoke-est-wait: ## block until the estimator smoke test of CELL finishes, then p
 smoke-est-log: ## print the log of the last estimator smoke test of CELL
 	$(DEPLOY_SUBMIT) log smokeest_$(CELL)
 
-fetch-results: ## rsync per-rep files, IJ sidecars, manifests and queue state back (no fold checkpoints)
+fetch-results: ## rsync per-rep files, sidecars, manifests and queue state back (no fold checkpoints)
 	mkdir -p $(REFS_ROOT)
 	rsync -az --include '*/' --include '*_rep[0-9][0-9][0-9].rds' --include '*_ij.rds' \
+	  --include '*_fitdiag.rds' \
 	  --include '_sweep_manifest.json' --include '_queue/*' --include 'master_controls_*.R' \
 	  --exclude '*' $(CLUSTER):~/$(CLUSTER_DIR)/$(REFS_ROOT)/ $(REFS_ROOT)/
 	@find $(REFS_ROOT) -name '*_rep[0-9][0-9][0-9].rds' | wc -l | xargs echo "per-rep files fetched:"

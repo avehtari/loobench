@@ -369,12 +369,42 @@ test_that("config$ij_mcse attaches per-fold IJ terms for both arms", {
   on <- est_cvbridge(ad, spec, full, 1L, list(ij_mcse = TRUE), 1L, lb_sampling4,
                     memo_new())
   tm <- attr(on, "ij_terms")
-  expect_identical(names(tm), c("cvbridge", "cvbridge_mmall"))
+  expect_identical(names(tm), c("cvbridge", "cvbridge_mmall", "cvbridge_mm"))
   expect_identical(length(tm$cvbridge$L2), 400L)
   expect_true(is.finite(tm$cvbridge$l1ss) && tm$cvbridge$l1ss > 0)
   ## The columns are untouched by the flag.
   expect_identical(names(on), method_columns("cvbridge"))
   expect_equal(on$elpd_cvbridge, off$elpd_cvbridge, tolerance = 1e-12)
+})
+
+test_that("the cvbridge_mm IJ terms follow the bridge trust rule", {
+  p <- lb_pair(S = 400L)
+  full <- lb_norm_bundle(p$full)
+  fold <- lb_norm_bundle(p$fold, target = 1L)
+  ad <- lb_pair_adapter(fold)
+  spec <- resolve_model("sleep")
+  run <- function(cfg) {
+    out <- est_cvbridge(ad, spec, full, 1L, cfg, 1L, lb_sampling4, memo_new())
+    list(out = out, tm = attr(out, "ij_terms"))
+  }
+  ## The fixture fold is clean: the composite takes the plain terms.
+  clean <- run(list(ij_mcse = TRUE))
+  expect_false(.lb_bridge_suspect(list(elpd = clean$out$elpd_cvbridge,
+                                       mcse = clean$out$mcse_cvbridge,
+                                       gap = clean$out$gap_cvbridge),
+                                  .lb_bridge_config(list())))
+  ## The selected terms, plus the `rescued` field that records the
+  ## choice for a reader of the sidecar.
+  expect_identical(clean$tm$cvbridge_mm[c("L2", "l1ss")], clean$tm$cvbridge)
+  expect_identical(clean$tm$cvbridge_mm$rescued, FALSE)
+  ## A gate of 0 makes every fold suspect: the composite takes the MM terms.
+  resc <- run(list(ij_mcse = TRUE, mcse_gate = 0))
+  expect_identical(resc$tm$cvbridge_mm[c("L2", "l1ss")],
+                   resc$tm$cvbridge_mmall)
+  expect_identical(resc$tm$cvbridge_mm$rescued, TRUE)
+  expect_false(identical(resc$tm$cvbridge_mmall, resc$tm$cvbridge))
+  ## The two plain records carry no choice.
+  expect_null(resc$tm$cvbridge$rescued)
 })
 
 # ── 5. brute: the sleep fixture ──────────────────────────────────

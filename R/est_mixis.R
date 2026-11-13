@@ -258,6 +258,76 @@ LB_MIXIS_LCOMMON_MAX <- 1e10
   pareto_k(u)
 }
 
+## The two ESS values of the common weight `u_s = 1 / m_s`, one pair per
+## rep. They go into the fit-diagnostic sidecar
+## ([fitdiag_sidecar_path()]), not into a column.
+##
+## `ess_u_mcmc` is `posterior::ess_mean()` over the chains of `u`: the
+## autocorrelation-corrected draw count behind `mean(u)`. The draws are
+## chain-stacked (chain 1's rows first), so the S x 1 vector reshapes to
+## `(S / n_chains) x n_chains`. A draw count not divisible by
+## `n_chains` gives NA: the chain boundaries are unknown, and a
+## single-chain value would understate the autocorrelation without
+## saying so. The Kish ESS does not use the chains and stays.
+##
+## `ess_u_kish` is `1 / sum(w^2)` with `w = u / sum(u)`: the
+## importance-sampling ESS of the same weights. It is computed in log
+## space (`exp(-logSumExp(2 * log w))`), so it needs no finite
+## `exp(-l_common)`.
+##
+## Both are invariant under `u -> c u`, so the shift by `max(-l_common)`
+## preserves them. `l_common` holds the `log alpha` shift in the
+## balanced case, so the balanced variant reports the ESS of the weights
+## it uses.
+#' @noRd
+.lb_mixis_ess_u <- function(l_common, n_chains = 1L) {
+  na <- list(ess_u_mcmc = NA_real_, ess_u_kish = NA_real_)
+  l_common <- as.numeric(l_common)
+  s_draws <- length(l_common)
+  if (!s_draws || any(!is.finite(l_common))) return(na)
+  nl <- -l_common
+  log_w <- nl - matrixStats::logSumExp(nl)
+  kish <- exp(-matrixStats::logSumExp(2 * log_w))
+  u <- exp(nl - max(nl))
+  n_ch <- suppressWarnings(as.integer(n_chains))
+  if (length(n_ch) != 1L || is.na(n_ch) || n_ch < 1L) n_ch <- 1L
+  if (s_draws %% n_ch != 0L)
+    return(list(ess_u_mcmc = NA_real_,
+                ess_u_kish = if (is.finite(kish)) kish else NA_real_))
+  mcmc <- suppressWarnings(tryCatch(
+    as.numeric(posterior::ess_mean(matrix(u, nrow = s_draws %/% n_ch,
+                                          ncol = n_ch))),
+    error = function(e) NA_real_))
+  list(ess_u_mcmc = if (length(mcmc) == 1L && is.finite(mcmc)) mcmc
+                    else NA_real_,
+       ess_u_kish = if (is.finite(kish)) kish else NA_real_)
+}
+
+## The registry id of a MixIS variant, from its configuration. It is the
+## memo-key suffix logic of `.lb_mixis_core()` under the registry name,
+## so the sidecar reports the ids the sweep asked for.
+#' @noRd
+.lb_mixis_method_id <- function(cfg)
+  paste0("mixis", if (isTRUE(cfg$balanced)) "_bal" else "",
+         .lb_mixis_int_suffix(cfg))
+
+## The sidecar record of one variant: the method id and the two ESS
+## values. A degenerate rep reports NA, as every other diagnostic of
+## that rep does. A failure gives NA and a log line, never an error: the
+## sidecar must not fail a task.
+#' @noRd
+.lb_mixis_ess_u_record <- function(id, l_common, n_chains, degenerate, who) {
+  na <- list(ess_u_mcmc = NA_real_, ess_u_kish = NA_real_)
+  if (isTRUE(degenerate)) return(c(list(method = id), na))
+  out <- tryCatch(.lb_mixis_ess_u(l_common, n_chains),
+                  error = function(e) {
+                    lb_log("%s: the common-u ESS failed (%s); reporting NA",
+                           who, conditionMessage(e))
+                    na
+                  })
+  c(list(method = id), out)
+}
+
 # ── The fold matrix of one bundle ──────────────────────────────────────
 
 ## S x n_folds matrix of the fold log-likelihood. LOO: the `log_lik`
@@ -437,6 +507,17 @@ LB_MIXIS_LCOMMON_MAX <- 1e10
                   .lb_mixis_int_suffix(cfg))
   k_common <- memo_get(memo, k_key,
                        function() .lb_mixis_k_common(terms$l_common))
+  ## The two common-u ESS values of this variant, for the fit-diagnostic
+  ## sidecar that the worker writes ([fitdiag_sidecar_path()]). The key
+  ## carries no fold id, so `memo_purge_fold()` keeps it and the value
+  ## is computed once per (memo, method).
+  ess_key <- paste0(if (isTRUE(cfg$balanced)) "mixis_ess_u_bal"
+                    else "mixis_ess_u",
+                    .lb_mixis_int_suffix(cfg))
+  memo_get(memo, ess_key,
+           function() .lb_mixis_ess_u_record(.lb_mixis_method_id(cfg),
+                                             terms$l_common, n_chains,
+                                             terms$degenerate, who))
   ## A degenerate rep (`.lb_mixis_terms()` guard) reports NA everywhere:
   ## the elpd is already NA, and an MCSE or a Pareto-k computed from the
   ## same lost-precision weights would be another plausible wrong

@@ -91,8 +91,8 @@ memo_get <- function(memo, key, compute) {
 #' Cell-level entries (`data`, `log_lik`, `isc_log_lik`, `intpsis_fit`,
 #' `marginal_fit_full`, `psis_pilot_elpd`,
 #' `integrated_log_lik_*`,
-#' `mixis_core*`, `mixis_k_common*`, `mixture_fit*`) carry no fold id
-#' and stay.
+#' `mixis_core*`, `mixis_k_common*`, `mixis_ess_u*`, `mixture_fit*`)
+#' carry no fold id and stay.
 #'
 #' @inheritParams memo_has
 #' @param fold The fold id, a single integer.

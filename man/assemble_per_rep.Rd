@@ -35,8 +35,9 @@ per-rep file has been read back from disk with \code{n_folds} rows
 why. This saves inodes on the cluster file system: the largest
 cells write 1000 folds x 100 reps, and \verb{/scratch} is capped at
 about 1 M inodes. The prune never deletes the only copy of the
-work. The IJ sidecar \verb{<cell>_rep<NNN>_ij.rds} is next to the
-directory, not in it, and stays after the prune.}
+work. The sidecars \verb{<cell>_rep<NNN>_ij.rds} and
+\verb{<cell>_rep<NNN>_fitdiag.rds} are next to the directory, not in it,
+and stay after the prune.}
 }
 \value{
 Invisibly, the path of the per-rep file.

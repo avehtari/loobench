@@ -113,6 +113,19 @@ An arm holds these files:
   diagnostic columns of every method that the sweep ran.
 - `<cell>_rep<NNN>_ij.rds`: the IJ sidecar, optional.  It holds the
   cell-total MCSE of the bridge methods (§2.4).
+- `<cell>_rep<NNN>_fitdiag.rds`: the fit-diagnostic sidecar, optional.
+  A task that runs a mixture fit writes it.  It holds, per mixture fit
+  (`mix` and `mix_bal`), the largest rhat and the smallest `ess_bulk`
+  and `ess_tail` over every parameter (generated quantities excluded)
+  and `lp__`, the three statistics of `lp__`, the variable count, the
+  number of excluded generated quantities, the number of variables
+  without a statistic (constant variables), and the sampler
+  diagnostics `n_divergent`, `n_max_treedepth`, `min_ebfmi` and
+  `init_kind`.  It
+  also holds, per MixIS method of the task, the MCMC ESS and the Kish
+  ESS of the common weight `u` (`ess_u`).  These are rep-level
+  properties of a fit, so they are not columns.  `load_sweep()` does
+  not read this file; read it with `readRDS()`.
 
 `load_sweep()` reads one arm.  It stops with an error when:
 
@@ -465,7 +478,7 @@ value in that rep.
 
 | `mcse_source` | methods | value |
 |---|---|---|
-| `sidecar` | `cvbridge`, `cvbridge_mmall` | `ij_total_mcse` in the IJ sidecar |
+| `sidecar` | `cvbridge`, `cvbridge_mmall`, `cvbridge_mm` | `ij_total_mcse` in the IJ sidecar |
 | `ij` | `psis` | per-rep column `mcse_psis_ij` |
 | `ij` | `psis_int_an`, `_la`, `_qu`, `_la_isc` | per-rep column `mcse_<id>_ij` |
 | `total` | `mixis`, `mixis_bal` | per-rep column `mcse_<id>_total` |
@@ -478,6 +491,18 @@ value in that rep.
   `sqrt(F)`.
 - For the bridge methods, the audit looks first in the sidecars of
   the `ij` arm, then in the sidecars of the scoring arm.
+- A `cvbridge_mm` sidecar total is used only when the per-fold
+  component choice stored in the record (`rescued`, one entry per
+  fold) equals the choice of this audit
+  (`.lb_composite_applied()`).  The `ij` arm can be another run, or a
+  run with another `mcse_gate` / `gap_wide`, so a borderline fold can
+  take the other component there; the stored total is then the total
+  of another estimator.
+- A record with another choice, or without `rescued`, gives that rep
+  the fallback.  One line per method and cell reports it:
+
+      [loobench] audit WARNING: <cell> / cvbridge_mm: the IJ sidecar selects another component than this audit (<n> rep(s), <m> fold(s)); those reps take the fallback cell-total MCSE
+      [loobench] audit WARNING: <cell> / cvbridge_mm: the IJ sidecar stores no component choice (<n> rep(s)); those reps take the fallback cell-total MCSE
 - The fallback to `rss` applies when the cell-total source is absent,
   or present but `NA` in that rep.
 - A user method takes a cell-total value only when its

@@ -80,15 +80,23 @@ ij_terms_for <- function(tag) {
   list(L2 = stats::rnorm(200), l1ss = 0.5 * as.integer(tag))
 }
 
+## The composite takes one component per fold and records the choice in
+## `rescued`, as `est_cvbridge()` does. Here the odd folds take the
+## rescue.
 stub_cvbridge <- function(state = NULL) {
   function(ad, spec, full, fold, config, rep_id, sampling, memo) {
     fold <- as.integer(fold)
     if (!is.null(state)) state$calls <- c(state$calls, fold)
     out <- list(elpd_cvbridge = -1 - fold, mcse_cvbridge = 0.2,
                 gap_cvbridge = 3)
-    if (isTRUE(config$ij_mcse))
+    if (isTRUE(config$ij_mcse)) {
+      rescued <- fold %% 2L == 1L
+      sel <- ij_terms_for(if (rescued) fold + 10L else fold)
+      sel$rescued <- rescued
       attr(out, "ij_terms") <- list(cvbridge = ij_terms_for(fold),
-                                    cvbridge_mmall = ij_terms_for(fold + 10L))
+                                    cvbridge_mmall = ij_terms_for(fold + 10L),
+                                    cvbridge_mm = sel)
+    }
     out
   }
 }
@@ -485,7 +493,7 @@ test_that("the IJ sidecar holds the rep-level total of both bridge arms", {
   ## The attribute stays on the fold checkpoint, keyed by method id.
   df1 <- readRDS(fold_ckpt_path(d, SPEC, 1L, 1L))
   expect_identical(names(attr(df1, "ij_terms")),
-                   c("cvbridge", "cvbridge_mmall"))
+                   c("cvbridge", "cvbridge_mmall", "cvbridge_mm"))
   expect_identical(names(df1), schema_for("cvbridge"))
 
   side_path <- file.path(d, "sleep_rep001_ij.rds")
@@ -498,7 +506,20 @@ test_that("the IJ sidecar holds the rep-level total of both bridge arms", {
   expect_equal(side$rep_id, 1L)
   expect_equal(side$n_folds, 3L)
   expect_equal(side$n_chains_full, 4L)
-  expect_identical(names(side$terms), c("cvbridge", "cvbridge_mmall"))
+  expect_identical(names(side$terms),
+                   c("cvbridge", "cvbridge_mmall", "cvbridge_mm"))
+
+  ## The composite record: a complete total plus the per-fold component
+  ## choice, named by fold id. A reader compares the choice with its own
+  ## before it uses the total.
+  cm <- side$terms$cvbridge_mm
+  expect_true(cm$complete)
+  expect_length(cm$rescued, side$n_folds)
+  expect_identical(cm$rescued,
+                   stats::setNames(c(TRUE, FALSE, TRUE), c("1", "2", "3")))
+  expect_true(is.finite(cm$ij_total_mcse))
+  ## The two plain records carry no choice.
+  expect_null(side$terms$cvbridge$rescued)
 
   expected_total <- function(tags) {
     terms <- lapply(tags, ij_terms_for)
@@ -507,6 +528,10 @@ test_that("the IJ sidecar holds the rep-level total of both bridge arms", {
     shared <- if (is.finite(rp) && rp > 0) sum(psi^2) / rp else sum(psi^2)
     sqrt(shared + sum(vapply(terms, function(t) t$l1ss, numeric(1))))
   }
+  ## The composite total mixes the selected components: the rescue on
+  ## folds 1 and 3, the plain component on fold 2.
+  expect_equal(side$terms$cvbridge_mm$ij_total_mcse,
+               expected_total(c(11L, 2L, 13L)))
   rec <- side$terms$cvbridge
   expect_equal(rec$method, "cvbridge")
   expect_equal(rec$n_fold_ij, 3L)
@@ -566,6 +591,231 @@ test_that("a partial set of IJ terms gives NA, not a plausible number", {
   expect_true(is.na(rec$ij_total_mcse))
   expect_equal(rec$n_fold_ij, 1L)
   expect_match(rec$note, "1 of 3 folds")
+})
+
+# ── 7b. The mixture fit-diagnostic sidecar ─────────────────────────────
+
+## A mixture fit without CmdStan: the bundle holds the S x n_folds
+## log-likelihood matrix that the MixIS closed form reads and the draws
+## that the fit summary reads. `beta_const` is constant, so its rhat and
+## its two ESS values are NA.
+mix_bundle <- function(seed, n_obs, s_draws, alpha, draws = TRUE) {
+  set.seed(seed)
+  ll <- matrix(stats::rnorm(s_draws * n_obs, -1, 0.3), nrow = s_draws)
+  dr <- if (draws)
+          posterior::as_draws_matrix(
+            cbind(lp__ = stats::rnorm(s_draws), beta = stats::rnorm(s_draws),
+                  beta_const = rep(2, s_draws)))
+        else NULL
+  structure(list(fit = NULL, model = NULL, standata = list(N = n_obs),
+                 draws = dr, log_lik = ll,
+                 diag = list(init_kind = "random", n_divergent = 3L,
+                             n_max_treedepth = 1L, min_ebfmi = 0.4),
+                 meta = list(target = "mix", alpha = alpha, S = s_draws)),
+            class = "lb_bundle")
+}
+
+## The stub adapter plus the two members the MixIS methods call: a full
+## fit with a log-likelihood matrix (the balanced pilot reads it) and
+## `fit_mixture()`.
+mixis_adapter <- function(state = NULL, n_obs = 3L, s_draws = 200L,
+                          draws = TRUE) {
+  ad <- stub_adapter(state, n_obs = n_obs)
+  full_fit <- ad$fit_full
+  ad$fit_full <- function(spec, rep_id, sampling, data = NULL) {
+    b <- full_fit(spec, rep_id, sampling, data)
+    set.seed(5L)
+    b$log_lik <- matrix(stats::rnorm(s_draws * n_obs, -1, 0.3), nrow = s_draws)
+    b
+  }
+  ad$fit_mixture <- function(spec, rep_id, sampling, data = NULL,
+                             alpha = NULL) {
+    if (!is.null(state))
+      state$calls <- c(state$calls, if (is.null(alpha)) 1L else 2L)
+    mix_bundle(if (is.null(alpha)) 11L else 12L, n_obs, s_draws, alpha, draws)
+  }
+  ad
+}
+
+test_that("a task with mixture fits writes the fit-diagnostic sidecar", {
+  clear_rep_fit_cache()
+  on.exit(clear_rep_fit_cache(), add = TRUE)
+  d <- new_tempdir()
+  st <- new_state()
+  res <- quiet_run(run_task(SPEC, c("mixis", "mixis_bal"), 1L, 1:3, d, SAMP,
+                            runtime = list(adapter = mixis_adapter(st))))
+  expect_equal(res$folds_done, 1:3)
+  ## One mixture fit per kind and per rep, not per fold.
+  expect_equal(st$calls, c(1L, 2L))
+
+  path <- fitdiag_sidecar_path(d, SPEC, 1L)
+  expect_identical(path, file.path(d, "sleep_rep001_fitdiag.rds"))
+  expect_true(file.exists(path))
+  fd <- readRDS(path)
+  expect_identical(fd$cell, "sleep")
+  expect_identical(fd$rep_id, 1L)
+  expect_identical(fd$S, 200L)
+  expect_s3_class(fd$created, "POSIXct")
+
+  expect_identical(names(fd$fits), c("mix", "mix_bal"))
+  for (kind in c("mix", "mix_bal")) {
+    r <- fd$fits[[kind]]
+    expect_identical(r$init_kind, "random", info = kind)
+    expect_identical(r$n_divergent, 3L, info = kind)
+    expect_identical(r$n_max_treedepth, 1L, info = kind)
+    expect_equal(r$min_ebfmi, 0.4, info = kind)
+    expect_identical(r$n_var, 3L, info = kind)
+    ## The constant variable has no statistic and is counted, not mixed
+    ## into the extrema.
+    expect_identical(r$n_var_na, 1L, info = kind)
+    expect_true(is.finite(r$rhat_max), info = kind)
+    expect_true(is.finite(r$ess_bulk_min), info = kind)
+    expect_true(is.finite(r$ess_tail_min), info = kind)
+    expect_true(is.finite(r$lp_rhat), info = kind)
+    expect_true(r$rhat_max >= r$lp_rhat, info = kind)
+    expect_true(r$ess_bulk_min <= r$lp_ess_bulk, info = kind)
+    expect_true(r$ess_tail_min <= r$lp_ess_tail, info = kind)
+    ## The stub draws carry no chain information and the bundle has no
+    ## fit object, so the statistics are single-chain and the note says
+    ## so.
+    expect_match(r$note, "single-chain", info = kind)
+    expect_identical(r$n_gq_excluded, 0L, info = kind)
+  }
+
+  ## One row per MixIS method of the task, under the registry ids.
+  expect_identical(names(fd$ess_u), c("method", "ess_u_mcmc", "ess_u_kish"))
+  expect_identical(fd$ess_u$method, c("mixis", "mixis_bal"))
+  expect_true(all(is.finite(fd$ess_u$ess_u_mcmc)))
+  expect_true(all(fd$ess_u$ess_u_kish > 0))
+  expect_true(all(fd$ess_u$ess_u_kish <= 200))
+  ## The two fits are different, so the two ESS pairs differ.
+  expect_false(isTRUE(all.equal(fd$ess_u$ess_u_kish[[1L]],
+                               fd$ess_u$ess_u_kish[[2L]])))
+
+  ## The per-fold frame keeps its schema: the sidecar adds no column.
+  df <- readRDS(fold_ckpt_path(d, SPEC, 1L, 1L))
+  expect_identical(names(df), schema_for(c("mixis", "mixis_bal")))
+})
+
+test_that("the fit summary keeps the chains of a draws_matrix", {
+  ## `as_draws_matrix()` keeps the chain count, so a bundle of
+  ## `fit_bundle()` needs no reshape and its rhat is the multi-chain
+  ## one.
+  dm <- posterior::as_draws_matrix(posterior::example_draws())
+  expect_equal(posterior::nchains(dm), posterior::nchains(posterior::example_draws()))
+  s <- .lb_fitdiag_summary(dm, 4L)
+  ref <- posterior::summarise_draws(posterior::example_draws(), "rhat")
+  expect_equal(s$rhat_max, max(ref$rhat))
+  expect_true(is.na(s$note))
+  expect_identical(s$n_gq_excluded, 0L)
+
+  ## Draws without chain information: single-chain statistics and a
+  ## note, unless the bundle holds a fit object to justify the reshape.
+  flat <- posterior::as_draws_matrix(
+    matrix(as.numeric(dm), nrow = posterior::ndraws(dm),
+           dimnames = list(NULL, posterior::variables(dm))))
+  expect_equal(posterior::nchains(flat), 1L)
+  one <- .lb_fitdiag_summary(flat, 4L)
+  expect_match(one$note, "single-chain")
+  expect_false(isTRUE(all.equal(one$rhat_max, s$rhat_max)))
+  back <- .lb_fitdiag_summary(flat, 4L, has_fit = TRUE)
+  expect_equal(back$rhat_max, s$rhat_max)
+  expect_true(is.na(back$note))
+  ## A fit that ran one chain has one chain: no note.
+  single <- .lb_fitdiag_summary(flat, 1L)
+  expect_true(is.na(single$note))
+  expect_equal(single$rhat_max, one$rhat_max)
+})
+
+test_that("the variable selection drops the generated quantities only", {
+  vars <- c("lp__", "beta", "sigma_t", "log_lik[1]", "log_lik[2]", "yrep[1]")
+  ## Without the declared names the rule is `log_lik`; a transformed
+  ## parameter and any other variable stay.
+  expect_identical(.lb_fitdiag_keep_vars(vars),
+                   c("lp__", "beta", "sigma_t", "yrep[1]"))
+  ## With the declared names, every generated quantity goes, by base
+  ## name, and the transformed parameter stays.
+  expect_identical(.lb_fitdiag_keep_vars(vars, c("log_lik", "yrep")),
+                   c("lp__", "beta", "sigma_t"))
+  expect_identical(.lb_fitdiag_keep_vars(c("a", "b"), character(0)),
+                   c("a", "b"))
+  ## A model that cannot be read gives NULL, so the fallback applies.
+  expect_null(.lb_fitdiag_gq_names(NULL))
+  expect_null(.lb_fitdiag_gq_names(list()))
+})
+
+test_that("the fit summary leaves the generated quantities out", {
+  set.seed(3L)
+  n <- 100L
+  m <- cbind(lp__ = stats::rnorm(n), beta = stats::rnorm(n),
+             `log_lik[1]` = stats::rnorm(n), `log_lik[2]` = stats::rnorm(n))
+  dm <- posterior::as_draws_matrix(m)
+  ## Without a compiled model the rule is the name `log_lik`.
+  s <- .lb_fitdiag_summary(dm, 1L)
+  expect_identical(s$n_var, 2L)
+  expect_identical(s$n_gq_excluded, 2L)
+  ## The dropped variables leave the draws before the summary, so they
+  ## reach no statistic.
+  expect_true(is.finite(s$rhat_max))
+  expect_true(is.na(s$note))
+  ## With a model, the declared generated quantities are the rule, and a
+  ## transformed parameter stays.
+  gq <- .lb_fitdiag_summary(dm, 1L, gq = "beta")
+  expect_identical(gq$n_var, 3L)
+  expect_identical(gq$n_gq_excluded, 1L)
+  ## A fit of generated quantities alone has no parameter to summarize.
+  only_gq <- .lb_fitdiag_summary(dm, 1L, gq = c("lp__", "beta", "log_lik"))
+  expect_identical(only_gq$n_var, 0L)
+  expect_identical(only_gq$n_gq_excluded, 4L)
+  expect_true(is.na(only_gq$rhat_max))
+  expect_match(only_gq$note, "generated quantity")
+})
+
+test_that("a task without a mixture fit writes no fit-diagnostic sidecar", {
+  clear_rep_fit_cache()
+  on.exit(clear_rep_fit_cache(), add = TRUE)
+  d <- new_tempdir()
+  quiet_run(run_task(SPEC, "psis", 1L, 1:3, d, SAMP,
+                     runtime = psis_runtime(new_state())))
+  expect_false(file.exists(fitdiag_sidecar_path(d, SPEC, 1L)))
+  expect_length(grep("_fitdiag\\.rds$", list.files(d)), 0L)
+})
+
+test_that("a mixture bundle without draws gives NA fields, not a failed task", {
+  clear_rep_fit_cache()
+  on.exit(clear_rep_fit_cache(), add = TRUE)
+  d <- new_tempdir()
+  res <- quiet_run(run_task(SPEC, "mixis", 1L, 1:3, d, SAMP,
+                            runtime = list(adapter = mixis_adapter(draws = FALSE))))
+  expect_equal(res$folds_done, 1:3)
+  r <- readRDS(fitdiag_sidecar_path(d, SPEC, 1L))$fits$mix
+  expect_identical(r$note, "the bundle holds no draws")
+  expect_true(is.na(r$rhat_max))
+  expect_true(is.na(r$n_var))
+  ## The sampler diagnostics of the fit are there all the same.
+  expect_identical(r$n_divergent, 3L)
+})
+
+test_that("the readers of rep files ignore the fit-diagnostic sidecar", {
+  clear_rep_fit_cache()
+  on.exit(clear_rep_fit_cache(), add = TRUE)
+  d <- new_tempdir()
+  quiet_run(run_task(SPEC, "mixis", 1L, 1:3, d, SAMP,
+                     runtime = list(adapter = mixis_adapter())))
+  quiet_run(assemble_per_rep(d, SPEC, 1L, 3L, columns = schema_for("mixis")))
+  expect_true(file.exists(fitdiag_sidecar_path(d, SPEC, 1L)))
+  ## The resume checks of a launch and `task_done()` see the per-rep
+  ## file and the checkpoint directory, not the sidecar.
+  expect_setequal(list.files(d, pattern = LB_REP_OUTPUT_PATTERN),
+                  c("sleep_rep001.rds", "sleep_rep001_folds"))
+  expect_true(task_done(d, SPEC, 1L, 3L, schema_for("mixis")))
+  ## `load_sweep()` reads the arm: the sidecar is neither a per-rep file
+  ## nor an IJ sidecar.
+  df <- quiet_run(load_sweep(d))
+  expect_identical(nrow(df), 3L)
+  expect_true("elpd_mixis" %in% names(df))
+  ## No IJ sidecar was written, so the IJ attribute of the arm is empty.
+  expect_length(attr(df, "ij"), 0L)
 })
 
 # ── 8. Walltime guard ──────────────────────────────────────────────────

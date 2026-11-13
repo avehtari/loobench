@@ -35,7 +35,8 @@ fill_memo <- function() {
   keys <- c("data", "log_lik", "isc_log_lik", "intpsis_fit",
             "marginal_bridge_full", "psis_pilot_elpd",
             "integrated_log_lik_mixture", "mixis_core", "mixis_core_bal",
-            "mixis_k_common", "mixture_fit", "mixture_fit_bal",
+            "mixis_k_common", "mixis_ess_u", "mixis_ess_u_bal",
+            "mixture_fit", "mixture_fit_bal",
             "fold_refit_3", "fold_refit_31", "fold_refit_13",
             "bridge_fold3_ij0", "bridge_fold3_ij1", "bridge_fold31_ij0",
             "brute_fold3", "brute_fold13",
@@ -68,7 +69,8 @@ test_that("memo_purge_fold removes every key of that fold and nothing else", {
   for (k in c("data", "log_lik", "isc_log_lik", "intpsis_fit",
               "marginal_bridge_full", "psis_pilot_elpd",
               "integrated_log_lik_mixture", "mixis_core", "mixis_core_bal",
-              "mixis_k_common", "mixture_fit", "mixture_fit_bal"))
+              "mixis_k_common", "mixis_ess_u", "mixis_ess_u_bal",
+              "mixture_fit", "mixture_fit_bal"))
     expect_true(memo_has(m, k), info = k)
 })
 

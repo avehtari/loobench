@@ -116,10 +116,11 @@ assert_schema <- function(df, ids, ctx = "", out_dir = NULL) {
 #' A per-fold value that is not a scalar cannot be a column. The
 #' covariance-aware IJ cell-total MCSE has such a value. With
 #' `config$ij_mcse = TRUE`, `est_cvbridge()` attaches the per-fold IJ
-#' terms of both CV-bridge methods as the `"ij_terms"` attribute of its
-#' returned list. A fold contributes a length-S influence vector, and the
-#' rep-level step sums it per draw before squaring
-#' (`.lb_ij_fold_terms()`, `R/est_bridge.R`).
+#' terms of both CV-bridge methods and of their `cvbridge_mm` composite
+#' as the `"ij_terms"` attribute of its returned list. A fold
+#' contributes a length-S influence vector, and the rep-level step sums
+#' it per draw before squaring (`.lb_ij_fold_terms()`,
+#' `R/est_bridge.R`).
 #'
 #' `rbind()` and `as.data.frame()` drop attributes, so this function
 #' collects every `ij_terms` attribute of its inputs into

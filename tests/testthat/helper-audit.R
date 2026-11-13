@@ -99,15 +99,27 @@ audit_toy_root_tagged <- function() {
 
 ## The `.lb_ij_sidecar()` shape of `R/worker.R`, with the terms of one
 ## bridge method.
-audit_sidecar <- function(cell, rep_id, S, mcse) {
+## `methods` names the records the sidecar carries, and `rescued` is
+## the per-fold component choice of the `cvbridge_mm` record (NULL: the
+## record carries none, as a sidecar of a writer without the field).
+audit_sidecar <- function(cell, rep_id, S, mcse, methods = "cvbridge",
+                          rescued = NULL) {
+  rec <- function(id) {
+    r <- list(method = id, n_folds = length(AUDIT_FOLDS),
+              n_fold_ij = length(AUDIT_FOLDS), n_draws = 100L,
+              ij_total_mcse = mcse, complete = TRUE,
+              note = "r_eff corrected")
+    if (identical(id, "cvbridge_mm") && !is.null(rescued))
+      r$rescued <- stats::setNames(as.logical(rep(rescued,
+                                                  length.out = length(AUDIT_FOLDS))),
+                                   as.character(AUDIT_FOLDS))
+    r
+  }
+  terms <- lapply(methods, rec)
+  names(terms) <- methods
   list(cell = cell, rep_id = as.integer(rep_id), S = as.integer(S),
        n_folds = length(AUDIT_FOLDS), folds = AUDIT_FOLDS, n_chains_full = 4L,
-       terms = list(cvbridge = list(method = "cvbridge",
-                                   n_folds = length(AUDIT_FOLDS),
-                                   n_fold_ij = length(AUDIT_FOLDS),
-                                   n_draws = 100L, ij_total_mcse = mcse,
-                                   complete = TRUE, note = "r_eff corrected")),
-       created = Sys.time())
+       terms = terms, created = Sys.time())
 }
 
 ## One rep of the reference arm (S = 1600): the plain bridge only, never

@@ -32,8 +32,8 @@ The worker calls this after it has written the fold's checkpoint.
 Cell-level entries (\code{data}, \code{log_lik}, \code{isc_log_lik}, \code{intpsis_fit},
 \code{marginal_fit_full}, \code{psis_pilot_elpd},
 \verb{integrated_log_lik_*},
-\verb{mixis_core*}, \verb{mixis_k_common*}, \verb{mixture_fit*}) carry no fold id
-and stay.
+\verb{mixis_core*}, \verb{mixis_k_common*}, \verb{mixis_ess_u*}, \verb{mixture_fit*})
+carry no fold id and stay.
 }
 \examples{
 m <- memo_new()

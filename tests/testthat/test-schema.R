@@ -8,6 +8,27 @@ test_that("schema_for is key columns plus estimator columns", {
   expect_equal(sch, unique(sch))
 })
 
+test_that("the MixIS schema carries no sidecar quantity", {
+  ## The fit diagnostics and the common-u ESS of a rep live in
+  ## `<cell>_rep<NNN>_fitdiag.rds`. A column for them would change
+  ## `schema_for()`, and `task_done()` would count every stored rep as
+  ## not done, so the queue would re-run it.
+  for (id in c("mixis", "mixis_bal", "mixis_int_an", "mixis_bal_int_an")) {
+    sch <- schema_for(id)
+    expect_identical(sch, unique(c(KEY_COLUMNS, method_columns(id))), info = id)
+    expect_identical(method_columns(id),
+                     sprintf(c("elpd_%s", "mcse_%s", "k_%s", "k_%s_common",
+                               "mcse_%s_total", "bias_jensen_%s"), id),
+                     info = id)
+    expect_false(any(grepl("ess_u|rhat|ess_bulk|ess_tail|fitdiag", sch)),
+                 info = id)
+  }
+  expect_identical(KEY_COLUMNS,
+                   c("cell", "rep_id", "fold", "S", "fit_full_n_divergent",
+                     "fit_full_n_max_treedepth", "fit_full_min_ebfmi",
+                     "fit_full_init_kind", "fit_mix_init_kind"))
+})
+
 test_that("schema_for excludes composite columns", {
   sch <- schema_for(c("psis", "cvbridge_mm"))
   expect_false("elpd_cvbridge_mm" %in% sch)

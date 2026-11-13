@@ -230,6 +230,104 @@ test_that("the MCSE is NA, never an error, on degenerate input", {
                "l_common has")
 })
 
+# ── The common-u ESS of one rep ────────────────────────────────────────
+
+## `u_s = 1 / m_s` with `m_s = exp(l_common[s])`, so `u` is
+## `exp(-l_common)` up to a constant. Both ESS values are invariant
+## under `u -> c u`.
+
+test_that("the common-u MCMC ESS is ess_mean over the chains of u", {
+  set.seed(42L)
+  n_chains <- 4L
+  s_draws <- 400L
+  l_common <- stats::rnorm(s_draws, mean = 20, sd = 0.4)
+  got <- .lb_mixis_ess_u(l_common, n_chains)
+  u <- exp(-(l_common - min(l_common)))
+  ## The draws are chain-stacked, so column j of the matrix is chain j.
+  ref <- as.numeric(posterior::ess_mean(
+    matrix(u, nrow = s_draws %/% n_chains, ncol = n_chains)))
+  expect_equal(got$ess_u_mcmc, ref)
+  ## One chain is a different value, so the reshape is not cosmetic.
+  expect_false(isTRUE(all.equal(got$ess_u_mcmc,
+                               .lb_mixis_ess_u(l_common, 1L)$ess_u_mcmc)))
+  ## A draw count not divisible by the chain count gives NA: the chain
+  ## boundaries are unknown. The Kish ESS does not use them and stays.
+  odd <- .lb_mixis_ess_u(l_common, 3L)
+  expect_true(is.na(odd$ess_u_mcmc))
+  expect_equal(odd$ess_u_kish, .lb_mixis_ess_u(l_common, 1L)$ess_u_kish)
+})
+
+test_that("the common-u Kish ESS is 1 / sum(w^2) of the normalized weights", {
+  set.seed(43L)
+  l_common <- stats::rnorm(500L, mean = -5, sd = 1.5)
+  got <- .lb_mixis_ess_u(l_common, 1L)
+  u <- exp(-(l_common - min(l_common)))
+  w <- u / sum(u)
+  expect_equal(got$ess_u_kish, 1 / sum(w^2))
+  expect_true(got$ess_u_kish > 0 && got$ess_u_kish <= length(l_common))
+  ## Equal weights give the nominal draw count.
+  flat <- .lb_mixis_ess_u(rep(3, 100L), 1L)
+  expect_equal(flat$ess_u_kish, 100)
+})
+
+test_that("both ESS values are invariant under a shift of l_common", {
+  set.seed(44L)
+  l_common <- stats::rnorm(200L, mean = 0, sd = 0.8)
+  a <- .lb_mixis_ess_u(l_common, 2L)
+  ## A shift of `l_common` scales `u` by a constant. The log-space Kish
+  ## ESS also survives a shift that would underflow `exp(-l_common)`.
+  b <- .lb_mixis_ess_u(l_common + 800, 2L)
+  expect_equal(a$ess_u_mcmc, b$ess_u_mcmc)
+  expect_equal(a$ess_u_kish, b$ess_u_kish)
+  expect_true(is.finite(b$ess_u_kish))
+})
+
+test_that("the balanced variant reports the ESS of its alpha-shifted weights", {
+  set.seed(45L)
+  ll <- matrix(stats::rnorm(200L * 3L, -1, 0.5), nrow = 200L)
+  log_alpha <- log(c(0.2, 1, 0.6))
+  terms <- .lb_mixis_terms(ll, log_alpha)
+  got <- .lb_mixis_ess_u(terms$l_common, 1L)
+  ## The same quantity from the fold matrix alone: `l_common` holds the
+  ## `log alpha` shift, so the weights are the balanced ones.
+  lcom <- matrixStats::rowLogSumExps(sweep(-ll, 2L, log_alpha, "+"))
+  lw <- -lcom - matrixStats::logSumExp(-lcom)
+  expect_equal(terms$l_common, lcom)
+  expect_equal(got$ess_u_kish, exp(-matrixStats::logSumExp(2 * lw)))
+  ## The unbalanced weights of the same matrix differ.
+  expect_false(isTRUE(all.equal(
+    got$ess_u_kish, .lb_mixis_ess_u(.lb_mixis_terms(ll)$l_common, 1L)$ess_u_kish)))
+})
+
+test_that("a non-finite l_common gives NA, not a number", {
+  got <- .lb_mixis_ess_u(c(1, 2, Inf), 1L)
+  expect_true(is.na(got$ess_u_mcmc))
+  expect_true(is.na(got$ess_u_kish))
+  expect_true(is.na(.lb_mixis_ess_u(numeric(0), 1L)$ess_u_kish))
+})
+
+test_that("the sidecar record carries the registry id of the variant", {
+  expect_identical(.lb_mixis_method_id(list(balanced = FALSE)), "mixis")
+  expect_identical(.lb_mixis_method_id(list(balanced = TRUE)), "mixis_bal")
+  expect_identical(.lb_mixis_method_id(list(balanced = FALSE, int_mode = "an")),
+                   "mixis_int_an")
+  expect_identical(.lb_mixis_method_id(list(balanced = TRUE, int_mode = "an")),
+                   "mixis_bal_int_an")
+  for (id in c("mixis", "mixis_bal", "mixis_int_an", "mixis_bal_int_an"))
+    expect_false(is.null(METHOD_REGISTRY[[id]]), info = id)
+
+  rec <- .lb_mixis_ess_u_record("mixis", stats::rnorm(100L), 1L, FALSE, "test")
+  expect_identical(rec$method, "mixis")
+  expect_true(is.finite(rec$ess_u_mcmc))
+  expect_true(is.finite(rec$ess_u_kish))
+  ## A degenerate rep reports NA, as its elpd and its Pareto-k do.
+  deg <- .lb_mixis_ess_u_record("mixis_bal", stats::rnorm(100L), 1L, TRUE,
+                                "test")
+  expect_identical(deg$method, "mixis_bal")
+  expect_true(is.na(deg$ess_u_mcmc))
+  expect_true(is.na(deg$ess_u_kish))
+})
+
 # ── The estimators on a fixture ────────────────────────────────────────
 
 ## The fixtures hold no mixture fit (`tests/fixtures/README.md`), and
@@ -292,6 +390,14 @@ test_that("est_mixis returns the registry columns and finite values (LOO)", {
                    lb_mixis_sampling, memo)
   ## The core is a per-rep object: every fold of the rep reads it.
   expect_true(memo_has(memo, "mixis_core"))
+  ## The common-u ESS of the rep is a memo entry under a fold-free key.
+  ## It reaches the fit-diagnostic sidecar, never a column.
+  expect_true(memo_has(memo, "mixis_ess_u"))
+  ess <- get("mixis_ess_u", envir = memo)
+  expect_identical(ess$method, "mixis")
+  expect_true(is.finite(ess$ess_u_mcmc))
+  expect_true(is.finite(ess$ess_u_kish))
+  expect_false(any(grepl("ess_u", names(out))))
   core <- get("mixis_core", envir = memo)
   lb_expect_mixis_row(out, core, "mixis")
   expect_equal(core$n_folds, fx$n_folds)
