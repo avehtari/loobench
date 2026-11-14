@@ -14,7 +14,7 @@ LAUNCHER <- normalizePath(testthat::test_path("..", "..", "exec", "run_sweep_lau
 ## Run the launcher with `sweep_args`; return its exit status, its output
 ## and the command line that the tmux session would run.
 launch_with_stubs <- function(sweep_args, site = NA, site_file = NA,
-                              manifest = NULL) {
+                              manifest = NULL, master = NULL) {
   d <- withr::local_tempdir()
   bin <- file.path(d, "bin")
   dir.create(bin)
@@ -34,8 +34,19 @@ launch_with_stubs <- function(sweep_args, site = NA, site_file = NA,
                "               touch \"$STUB_DIR/started\" ;;",
                "esac"),
              file.path(bin, "tmux"))
-  writeLines(c("#!/bin/sh", "exit 1"), file.path(bin, "pgrep"))
-  Sys.chmod(file.path(bin, c("tmux", "pgrep")), "0755")
+  ## `master`: the command line of one running run_sweep.R master, as
+  ## `ps -o args=` would print it; NULL for none.
+  if (is.null(master)) {
+    writeLines(c("#!/bin/sh", "exit 1"), file.path(bin, "pgrep"))
+    writeLines(c("#!/bin/sh", "exit 1"), file.path(bin, "ps"))
+  } else {
+    writeLines(c("#!/bin/sh", "echo 4242"), file.path(bin, "pgrep"))
+    writeLines(c("#!/bin/sh",
+                 "case \"$2\" in comm=) echo R ;; *) echo '%s' ;; esac" |>
+                   sprintf(master)),
+               file.path(bin, "ps"))
+  }
+  Sys.chmod(file.path(bin, c("tmux", "pgrep", "ps")), "0755")
   withr::local_envvar(PATH = paste(bin, Sys.getenv("PATH"), sep = ":"),
                       STUB_DIR = d, LOOBENCH_DIR = pkg,
                       LOOBENCH_SKIP_MODULES = "1",
@@ -62,6 +73,29 @@ test_that("the launcher adds --site cluster when no site is given", {
   expect_true(grepl("exec/run_sweep.R --models sleep --methods psis --site cluster",
                     r$inner, fixed = TRUE))
   expect_true(any(grepl("added --site cluster", r$out, fixed = TRUE)))
+})
+
+test_that("the guard refuses a second master on the same cell, S and tag", {
+  skip_launcher()
+  running <- "Rscript exec/run_sweep.R --models sleep,voice --methods psis --S 4000 --tag t1"
+  r <- launch_with_stubs(c("--models", "sleep", "--methods", "brute", "--S", "4000",
+                           "--tag", "t1"), master = running)
+  expect_equal(r$status, 4L, info = paste(r$out, collapse = "\n"))
+  expect_identical(r$inner, "")
+  ## No --S on the new line: the guard stays on.
+  r <- launch_with_stubs(c("--models", "voice", "--methods", "psis"), master = running)
+  expect_equal(r$status, 4L, info = paste(r$out, collapse = "\n"))
+})
+
+test_that("the guard lets a master on another S or tag of the same cell start", {
+  skip_launcher()
+  running <- "Rscript exec/run_sweep.R --models sleep,voice --methods psis --S 4000 --tag t1"
+  for (a in list(c("--S", "16000", "--tag", "t1"), c("--S", "4000", "--tag", "t2"))) {
+    r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis", a),
+                           master = running)
+    expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+    expect_true(any(grepl("another --S or --tag", r$out, fixed = TRUE)))
+  }
 })
 
 test_that("the launcher takes the site from LOOBENCH_SITE", {

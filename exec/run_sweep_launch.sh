@@ -21,8 +21,9 @@
 # Before it starts anything the launcher refuses when
 #   * a tmux session of the same name exists, or
 #   * a run_sweep.R master is already running on a cell that overlaps
-#     the requested `--models` (`~/bin/cluster_audit.sh check run_sweep`
-#     plus a per-cell comparison).
+#     the requested `--models` with the same `--S` and `--tag`
+#     (`~/bin/cluster_audit.sh check run_sweep` plus a per-cell
+#     comparison). Another S or tag is another sweep directory.
 # The second test stops a duplicate launch: two masters on one (cell, S)
 # cell double-submit daemons and race on the same checkpoint directory.
 #
@@ -83,6 +84,28 @@ models_of() {
     | grep -oE -- '--models[= ]+[^ ]+' \
     | head -1 \
     | sed -E 's/^--models[= ]+//'
+}
+
+# Value of the flag $2 (`--S`, `--tag`) in the command line $1 ("" when
+# absent).
+opt_of() {
+  echo "$1" \
+    | grep -oE -- "$2[= ]+[^ ]+" \
+    | head -1 \
+    | sed -E "s/^$2[= ]+//"
+}
+
+# Do the command lines $1 and $2 write different sweep directories for
+# the same cell? A sweep directory is `<cell>/S<S>[_<tag>]`, so two
+# masters with different `--S` or different `--tag` do not share a
+# directory. A line without `--S` (for example a `--manifest-row`
+# launch) counts as the same S, so the guard stays on.
+other_dirs() {
+  local s1 s2
+  s1=$(opt_of "$1" --S)
+  s2=$(opt_of "$2" --S)
+  if [ -n "$s1" ] && [ -n "$s2" ] && [ "$s1" != "$s2" ]; then return 0; fi
+  [ -n "$s1" ] && [ -n "$s2" ] && [ "$(opt_of "$1" --tag)" != "$(opt_of "$2" --tag)" ]
 }
 
 # Does cell list $1 intersect cell list $2? "all" intersects everything.
@@ -279,6 +302,10 @@ if [ -n "$RUNNING" ]; then
   while IFS= read -r line; do
     [ -z "$line" ] && continue
     have=$(norm_cells "$(models_of "$line")")
+    if other_dirs "${SWEEP_ARGS[*]}" "$line"; then
+      echo "note: a master runs cell(s) of '$WANT_CELLS' with another --S or --tag (other directories)"
+      continue
+    fi
     if cells_overlap "$WANT_CELLS" "$have"; then
       echo "run_sweep_launch.sh: a master already runs cell(s) that overlap '$WANT_CELLS':" >&2
       echo "  $line" >&2
