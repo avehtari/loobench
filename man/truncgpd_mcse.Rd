@@ -4,7 +4,7 @@
 \alias{truncgpd_mcse}
 \title{Pareto-corrected (truncGPD) MCSE and Jensen bias of \code{log(mean(exp(x)))}}
 \usage{
-truncgpd_mcse(log_lik, p_max = Inf, p_max_alt = NULL)
+truncgpd_mcse(log_lik, p_max = Inf, p_max_alt = NULL, caps = NULL)
 }
 \arguments{
 \item{log_lik}{numeric S-vector of raw per-draw log-likelihood values.
@@ -15,14 +15,27 @@ unbounded support.}
 
 \item{p_max_alt}{optional second bound (the hybrid); \code{NULL} or
 non-finite leaves every \verb{_hybrid} field \code{NA}.}
+
+\item{caps}{optional character vector of additional finite-sample cap
+rules: \code{"s_pow_k"} (the cap \code{S^k} of the main fields) or
+\code{"q<digits>"}.  \code{"q95"} caps the standardized tail variable at the
+0.95 quantile of the largest of the \code{M} tail draws,
+\code{(1 - 0.95^(1/M))^(-k)}, with the tail length
+\verb{M = min(floor(0.2 S), floor(3 sqrt(S)))}, at least 5.  Each rule uses
+the same GPD fit and the same bounds, and adds eight fields with the
+suffix \verb{_<rule>}.  \code{NULL} (the default) adds no field.}
 }
 \value{
-list of 17 fields.  The estimator module adds its own \verb{_<id>}
-suffix to each name (\code{mcse_truncgpd_brute} and so on).  Fields: \code{mcse_truncgpd},
+list of 17 fields, plus eight fields per rule of \code{caps}.  The
+estimator module adds its own \verb{_<id>} suffix to each name
+(\code{mcse_truncgpd_brute} and so on).  Fields: \code{mcse_truncgpd},
 \code{bias_jensen_truncgpd}, \code{truncation_source}, \code{k_truncgpd},
 \code{sigma_truncgpd}, \code{threshold_u}, \code{tau_eff}, the four \verb{_hybrid}
 counterparts, \code{bias_jensen_higher_truncgpd}(\verb{_hybrid}) and
-\code{skew_corr_truncgpd} / \code{kurt_corr_truncgpd} (\verb{_hybrid}).
+\code{skew_corr_truncgpd} / \code{kurt_corr_truncgpd} (\verb{_hybrid}).  The fields
+of a rule \code{r} are \verb{mcse_truncgpd_<r>}, \verb{bias_jensen_truncgpd_<r>},
+\verb{truncation_source_<r>}, \verb{tau_eff_<r>} and the same four with
+\verb{_hybrid_<r>}.
 }
 \description{
 The estimand is \verb{elpd_i = log(mean_s exp(log_lik_s))}.  The heavy tail
@@ -64,4 +77,5 @@ about 1.
 \examples{
 set.seed(1)
 truncgpd_mcse(rnorm(4000, -2, 1), p_max = 1)$mcse_truncgpd
+truncgpd_mcse(rnorm(4000, -2, 1), caps = "q95")$mcse_truncgpd_q95
 }

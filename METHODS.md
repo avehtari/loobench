@@ -1203,6 +1203,16 @@ the summand, so the unit divides out and both stay finite where their
 own value is representable; the reported `τ_eff` is `Inf` where `S^k̂` is above the
 largest double (`k̂` above about 85.6 at `S = 4000`).
 
+**Other cap rules.**  The argument `caps` of `truncgpd_mcse()` adds
+the outputs for other finite-sample caps, from the same GPD fit and
+the same bounds.  A rule `q<digits>` caps `τ` at the quantile
+`q = 0.<digits>` of the largest of the `M` tail draws,
+`(1 − q^(1/M))^(−k̂)`.  At `S = 4000` (`M = 189`) the `q95` cap is
+`3685^k̂`.  The `S^k̂` cap is the quantile `(1 − 1/S)^M` (about
+`1 − M/S`) of the same largest value, so its level changes with `S`.
+Each rule adds eight fields with the suffix `_<rule>`
+(`mcse_truncgpd_q95`, `bias_jensen_truncgpd_hybrid_q95`, ...).
+
 The GPD fit must run on the raw summand.  Pareto smoothing replaces
 the top order statistics by their expected values and biases `k̂`
 down.

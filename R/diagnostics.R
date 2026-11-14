@@ -390,6 +390,52 @@ trunc_gpd_tau_eff <- function(k, sigma, t_physical, S) {
        src = "S^k (p_max too loose)")
 }
 
+## The finite-sample cap rules of [truncgpd_mcse()]. A rule caps the
+## standardized tail variable `tau` at `n^k`; `truncgpd_cap_log_n()`
+## gives `log n` for `S` draws and the tail length `M`.
+##
+##   s_pow_k   `n = S`, the cap `S^k`. It is the quantile
+##             `(1 - 1/S)^M` (about `1 - M/S`) of the largest of the `M`
+##             tail draws, so its level changes with `S`.
+##   q<digits> `n = 1 / (1 - q^(1/M))` with `q = 0.<digits>` (`q95`:
+##             `q = 0.95`). The cap is the quantile `q` of the largest of
+##             the `M` tail draws, a level that does not change with `S`.
+LB_TRUNCGPD_CAPS <- c("s_pow_k", "q90", "q95", "q99")
+
+## The level `q` of a rule `q<digits>`, or an error. The digits must give
+## `0 < q < 1`. There are at least two digits, and a digit after the
+## second is not a trailing 0, so that one level has one name (`q90`,
+## `q995`; not `q9`, `q900`).
+#' @noRd
+.lb_cap_level <- function(rule) {
+  m <- regmatches(rule, regexec("^q([0-9]{2}([0-9]*[1-9])?)$", rule))[[1L]]
+  q <- if (length(m) >= 2L) as.numeric(paste0("0.", m[2L])) else NA_real_
+  if (!is.finite(q) || q <= 0 || q >= 1)
+    stop(sprintf(paste0("unknown cap rule '%s' (use s_pow_k or q<digits>: ",
+                        "two or more digits, 0 < 0.<digits> < 1, no ",
+                        "trailing 0 after the second digit)"), rule),
+         call. = FALSE)
+  q
+}
+
+#' @noRd
+truncgpd_cap_log_n <- function(rule, S, M) {
+  if (identical(rule, "s_pow_k")) return(log(S))
+  -log(-expm1(log(.lb_cap_level(rule)) / M))
+}
+
+## Check a `caps` argument: NULL or a character vector of distinct rules
+## that [truncgpd_cap_log_n()] knows.
+#' @noRd
+.lb_check_caps <- function(caps) {
+  if (is.null(caps) || !length(caps)) return(character(0))
+  if (!is.character(caps) || anyNA(caps) || anyDuplicated(caps))
+    stop("caps must be NULL or a character vector of distinct cap rules",
+         call. = FALSE)
+  for (r in setdiff(caps, "s_pow_k")) .lb_cap_level(r)
+  caps
+}
+
 #' Mean and variance of a GPD truncated to `[0, T]`, in units of
 #' `c = (sigma / k) tau_eff`.
 #'
@@ -632,17 +678,32 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #'   unbounded support.
 #' @param p_max_alt optional second bound (the hybrid); `NULL` or
 #'   non-finite leaves every `_hybrid` field `NA`.
-#' @return list of 17 fields.  The estimator module adds its own `_<id>`
-#'   suffix to each name (`mcse_truncgpd_brute` and so on).  Fields: `mcse_truncgpd`,
+#' @param caps optional character vector of additional finite-sample cap
+#'   rules: `"s_pow_k"` (the cap `S^k` of the main fields) or
+#'   `"q<digits>"`.  `"q95"` caps the standardized tail variable at the
+#'   0.95 quantile of the largest of the `M` tail draws,
+#'   `(1 - 0.95^(1/M))^(-k)`, with the tail length
+#'   `M = min(floor(0.2 S), floor(3 sqrt(S)))`, at least 5.  Each rule uses
+#'   the same GPD fit and the same bounds, and adds eight fields with the
+#'   suffix `_<rule>`.  `NULL` (the default) adds no field.
+#' @return list of 17 fields, plus eight fields per rule of `caps`.  The
+#'   estimator module adds its own `_<id>` suffix to each name
+#'   (`mcse_truncgpd_brute` and so on).  Fields: `mcse_truncgpd`,
 #'   `bias_jensen_truncgpd`, `truncation_source`, `k_truncgpd`,
 #'   `sigma_truncgpd`, `threshold_u`, `tau_eff`, the four `_hybrid`
 #'   counterparts, `bias_jensen_higher_truncgpd`(`_hybrid`) and
-#'   `skew_corr_truncgpd` / `kurt_corr_truncgpd` (`_hybrid`).
+#'   `skew_corr_truncgpd` / `kurt_corr_truncgpd` (`_hybrid`).  The fields
+#'   of a rule `r` are `mcse_truncgpd_<r>`, `bias_jensen_truncgpd_<r>`,
+#'   `truncation_source_<r>`, `tau_eff_<r>` and the same four with
+#'   `_hybrid_<r>`.
 #' @examples
 #' set.seed(1)
 #' truncgpd_mcse(rnorm(4000, -2, 1), p_max = 1)$mcse_truncgpd
+#' truncgpd_mcse(rnorm(4000, -2, 1), caps = "q95")$mcse_truncgpd_q95
 #' @export
-truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL) {
+truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
+                          caps = NULL) {
+  caps <- .lb_check_caps(caps)
   na_row <- list(
     mcse_truncgpd = NA_real_,
     bias_jensen_truncgpd = NA_real_,
@@ -661,6 +722,21 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL) {
     kurt_corr_truncgpd = NA_real_,
     skew_corr_truncgpd_hybrid = NA_real_,
     kurt_corr_truncgpd_hybrid = NA_real_)
+  cap_fields <- function(r, m_p, mv_p, m_a, mv_a) {
+    lab <- function(src) if (identical(r, "s_pow_k") || is.na(src)) src
+                         else sub("^S\\^k", r, src)
+    stats::setNames(
+      list(m_p$mcse_log, m_p$bias_pred, lab(mv_p$truncation_source),
+           mv_p$tau_eff, m_a$mcse_log, m_a$bias_pred,
+           lab(mv_a$truncation_source), mv_a$tau_eff),
+      sprintf(c("mcse_truncgpd_%s", "bias_jensen_truncgpd_%s",
+                "truncation_source_%s", "tau_eff_%s",
+                "mcse_truncgpd_hybrid_%s", "bias_jensen_truncgpd_hybrid_%s",
+                "truncation_source_hybrid_%s", "tau_eff_hybrid_%s"), r))
+  }
+  na_m <- list(mcse_log = NA_real_, bias_pred = NA_real_)
+  na_mv <- list(tau_eff = NA_real_, truncation_source = NA_character_)
+  for (r in caps) na_row <- c(na_row, cap_fields(r, na_m, na_mv, na_m, na_mv))
   log_lik <- as.numeric(log_lik)
   if (length(log_lik) < 50L || any(!is.finite(log_lik))) return(na_row)
   x <- exp(log_lik - max(log_lik))              # numerical stability
@@ -757,7 +833,24 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL) {
     m_alt <- list(mcse_log = NA_real_, bias_pred = NA_real_, ok = FALSE)
     h_alt <- higher_order_jensen(NA, NA, NA, NA, s_draws)
   }
-  list(
+  ## ---- More cap rules (same fit, same bounds) ----
+  ## A rule replaces `S` in the cap `S^k` by its `n`
+  ## ([truncgpd_cap_log_n()]); the moments use `S` only for the cap.
+  extra <- list()
+  for (r in caps) {
+    n_cap <- if (identical(r, "s_pow_k")) s_draws
+             else exp(truncgpd_cap_log_n(r, s_draws, m))
+    mv_p <- trunc_gpd_mean_var(fit$k, fit$sigma, t_physical, S = n_cap)
+    if (use_alt) {
+      mv_a <- trunc_gpd_mean_var(fit$k, fit$sigma, t_alt, S = n_cap)
+      m_a <- combine_to_mcse(mv_a)
+    } else {
+      mv_a <- na_mv
+      m_a <- na_m
+    }
+    extra <- c(extra, cap_fields(r, combine_to_mcse(mv_p), mv_p, m_a, mv_a))
+  }
+  c(list(
     mcse_truncgpd = m_phys$mcse_log,
     bias_jensen_truncgpd = m_phys$bias_pred,
     truncation_source = mv_phys$truncation_source,
@@ -774,7 +867,7 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL) {
     skew_corr_truncgpd = h_phys$skew,
     kurt_corr_truncgpd = h_phys$kurt,
     skew_corr_truncgpd_hybrid = h_alt$skew,
-    kurt_corr_truncgpd_hybrid = h_alt$kurt)
+    kurt_corr_truncgpd_hybrid = h_alt$kurt), extra)
 }
 
 # ── Bounds of the brute-force summand ─────────────────────────────────
@@ -860,10 +953,17 @@ brute_p_max <- function(family_name, y_i, sigma_min = NULL, n_g = 1L) {
 ##   PSIS estimate is `+mcse^2 / 2`, scaled by `1 / r_eff`.
 ##
 ## A non-finite log-likelihood gives NA.
+##
+## `caps` (NULL or cap rules of [truncgpd_cap_log_n()]): NULL gives the
+## scalar of the cap `S^k`; a rule vector gives a numeric vector named
+## by the rules, one predictor per rule from the same GPD fit.
 #' @noRd
-psis_truncgpd_bias <- function(log_lik, n_chains = 1L) {
+psis_truncgpd_bias <- function(log_lik, n_chains = 1L, caps = NULL) {
+  caps <- .lb_check_caps(caps)
+  na_out <- if (length(caps)) stats::setNames(rep(NA_real_, length(caps)), caps)
+            else NA_real_
   ll <- as.numeric(log_lik)
-  if (!length(ll) || any(!is.finite(ll))) return(NA_real_)
+  if (!length(ll) || any(!is.finite(ll))) return(na_out)
   s_draws <- length(ll)
   n_ch <- suppressWarnings(as.integer(n_chains))
   if (!length(n_ch) || is.na(n_ch) || n_ch < 1L) n_ch <- 1L
@@ -871,11 +971,17 @@ psis_truncgpd_bias <- function(log_lik, n_chains = 1L) {
   ess <- .lb_es_ess_chains(lik, n_ch)
   r_eff <- if (is.finite(ess) && ess > 0) ess / s_draws else 1.0
   r_eff <- max(min(r_eff, 1.0), 1e-3)
-  d <- tryCatch(truncgpd_mcse(-ll, p_max = Inf), error = function(e) NULL)
-  if (is.null(d)) return(NA_real_)
-  b <- as.numeric(d$bias_jensen_truncgpd)
-  if (is.finite(b)) b <- b / r_eff
-  -b
+  d <- tryCatch(truncgpd_mcse(-ll, p_max = Inf, caps = caps),
+                error = function(e) NULL)
+  if (is.null(d)) return(na_out)
+  flip <- function(b) {
+    b <- as.numeric(b)
+    if (is.finite(b)) b <- b / r_eff
+    -b
+  }
+  if (!length(caps)) return(flip(d$bias_jensen_truncgpd))
+  vapply(caps, function(r) flip(d[[sprintf("bias_jensen_truncgpd_%s", r)]]),
+         numeric(1))
 }
 
 # ── MixIS Jensen bias predictor ───────────────────────────────────────
