@@ -1,6 +1,6 @@
 # loobench user guide
 
-Last updated: 2026-11-08
+Last updated: 2026-11-14
 
 This guide shows how to run loobench on your own model without
 editing loobench.  You put your files in a directory of your own (a
@@ -57,8 +57,9 @@ it, or start from the templates below.
   - `psis_int_<m>`, `psis_mm_int_<m>`, `mixis_int_<m>`,
     `mixis_bal_int_<m>`, `brute_int_<m>`, with `<m>` = `an`, `qu` or
     `la`;
-  - `psis_int_la_isc`, `psis_marg`, `brute_marg`, `mlbridge_marg`,
-    `cvbridge_marg`.
+  - `psis_int_la_isc`, `mixis_int_la_isc`, `mixis_bal_int_la_isc`,
+    `brute_int_la_isc`;
+  - `psis_marg`, `brute_marg`, `mlbridge_marg`, `cvbridge_marg`.
 
   `brute_mm` keeps the MM value of a fold only when the post-MM check
   passes.  `METHODS.md` defines each method; its §2 ("Method index")
@@ -206,7 +207,7 @@ The files of each method:
 | `psis`, `psis_mm`, `brute`, `brute_mm`, `cvbridge`, `cvbridge_mmall` | data and base program |
 | `mixis`, `mixis_bal` | + mixture program (`programs$mixis`) |
 | `psis_int_<m>`, `psis_mm_int_<m>`; LOGO only: `brute_int_<m>`, `mixis_int_<m>`, `mixis_bal_int_<m>` | + integrate-loo program (`programs$int`) |
-| `psis_int_la_isc`, `psis_marg`, `brute_marg`, `mlbridge_marg`, `cvbridge_marg` | further programs (`programs$isc`, `programs$marg`); this guide does not cover them |
+| `psis_int_la_isc`, `mixis_int_la_isc`, `mixis_bal_int_la_isc`, `brute_int_la_isc`, `psis_marg`, `brute_marg`, `mlbridge_marg`, `cvbridge_marg` | further programs (`programs$isc`, `programs$marg`); this guide does not cover them |
 
 `<m>` is an integration mode: `an` (analytic), `la` (Laplace) or `qu`
 (quadrature).  The composite needs the files of its components.

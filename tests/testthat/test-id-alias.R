@@ -22,6 +22,39 @@ test_that("the maps are read and every old id has one new id", {
   expect_true(all(mapply(`%in%`, final, lapply(cols$new_id, owned))))
 })
 
+test_that("the map tables never name the predecessor's constant-shift ids", {
+  ## The predecessor project has methods called `brute_force_int_la_isc`,
+  ## `mixis_int_bal_la_isc` and `mixis_int_la_isc`. They apply ONE
+  ## constant shift per group, from the mean of the per-draw correction
+  ## at the posterior draws. The loobench ISC methods correct every draw
+  ## of the fold refit or of the mixture fit. A rename row would line the
+  ## two up as one method.
+  ids <- method_id_map()
+  cols <- column_id_map()
+  expect_false(any(.LB_ID_MAP_FORBIDDEN %in% c(ids$old_id, ids$new_id)))
+  expect_false(any(.LB_ID_MAP_FORBIDDEN %in% c(cols$old_id, cols$new_id)))
+  ## The shipped tables pass the check, and the check returns them.
+  expect_identical(.lb_check_id_map(ids, "method_id_map.csv"), ids)
+  expect_identical(.lb_check_id_map(cols, "column_map.csv"), cols)
+  ## A row that names one of the ids stops every reader of the table.
+  bad <- data.frame(old_id = "brute_force_int_la_isc",
+                    new_id = "brute_int_la_isc", kind = "rename",
+                    scope = "all", stage = "S1b", stringsAsFactors = FALSE)
+  expect_error(.lb_check_id_map(bad, "method_id_map.csv"),
+               "brute_force_int_la_isc")
+  expect_error(.lb_check_id_map(bad, "method_id_map.csv"),
+               "DIFFERENT estimator")
+  ## `mixis_int_la_isc` is the same name in both projects, so the layer
+  ## maps it to nothing and loobench's own columns keep their names.
+  expect_identical(lb_new_method_ids("mixis_int_la_isc"), "mixis_int_la_isc")
+  df <- data.frame(cell = "gcse_bb_group", rep_id = 1L, fold = 1:2,
+                   elpd_mixis_int_la_isc = c(-1, -2),
+                   k_mixis_int_la_isc_common = 0.2,
+                   mcse_mixis_bal_int_la_isc_total = 0.3,
+                   elpd_brute_int_la_isc = c(-1.5, -2.5))
+  expect_identical(names(lb_alias_frame(df)), names(df))
+})
+
 test_that("lb_new_method_ids maps old ids and keeps the others", {
   expect_identical(lb_new_method_ids(c("psis", "between", "hyb_bbmm")),
                    c("psis", "cvbridge", "cvbridge_mm"))

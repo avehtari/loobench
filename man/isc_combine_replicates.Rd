@@ -4,7 +4,7 @@
 \alias{isc_combine_replicates}
 \title{Combine the ISC replicates into the corrected log-marginal}
 \usage{
-isc_combine_replicates(rep_arr, ess_isc, cfg)
+isc_combine_replicates(rep_arr, ess_isc, cfg, debias = c("log", "none"))
 }
 \arguments{
 \item{rep_arr}{\verb{S x N_1 x R} array of per-replicate \verb{log I_g}
@@ -14,6 +14,9 @@ isc_combine_replicates(rep_arr, ess_isc, cfg)
 the closed form.}
 
 \item{cfg}{Resolved method configuration.}
+
+\item{debias}{\code{"log"} (the default) debiases on the log scale, as
+above. \code{"none"} returns the plain replicate mean.}
 }
 \value{
 List with \code{log_lik} (\verb{S x N_1}, corrected), \code{raw} (replicate
@@ -33,8 +36,21 @@ valid for plain MC with one shot and invalid under RQMC, where it
 overcorrects by the lattice's variance-reduction factor (+0.19 nat at
 \code{M_IS = 128}). Single-shot RQMC therefore has no valid debias and gets
 none; the \code{kind} field records this.
+
+\code{debias = "none"} returns the plain replicate mean, \verb{log mean_r exp(log I_hat_r)}, with no term on the log scale. It is the form for
+an estimator that averages \code{exp()} of the column afterwards:
+\code{brute_int_la_isc} reports \verb{log mean_s I_g(theta_s)}, so the quantity
+that must be unbiased is \code{I_g(theta_s)} on the natural scale, and the
+replicate mean is already unbiased for it. The log-scale term would
+then be an overcorrection. The two MixIS methods and
+\code{psis_int_la_isc} read \verb{log I_g} itself and keep \code{debias = "log"}.
+
+A \verb{(draw, group)} cell that the pass did not compute is NaN in every
+replicate, and stays NaN here: the combination runs per cell, so one
+group's columns do not change another group's.
 }
 \examples{
 a <- array(c(-1, -1.2, -0.9, -1.1), c(1, 2, 2))
 isc_combine_replicates(a, NULL, METHOD_REGISTRY$psis_int_la_isc$config)$kind
+isc_combine_replicates(a, NULL, list(), debias = "none")$kind
 }

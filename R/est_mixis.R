@@ -491,8 +491,31 @@ LB_MIXIS_LCOMMON_MAX <- 1e10
   ## program, evaluated on the mixture draws. Integrating the group
   ## effects out of the conditional mixture target gives exactly the
   ## integrated mixture target, so no extra MCMC run is needed.
+  ##
+  ## `int_mode = "la_isc"` (`mixis_int_la_isc`, `mixis_bal_int_la_isc`)
+  ## is the same construction with the ISC shell in place of the
+  ## integrate-loo program: the fold matrix is the per-draw corrected
+  ## Laplace marginal of the mixture draws (`R/est_isc.R`). It is not an
+  ## `integration_resolve()` mode, so it has its own branch here and its
+  ## own memo key.
+  ##
+  ## The seed is the seed of the mixture fit whose draws the pass
+  ## corrects, from [.lb_mixture_seed()]: the `"mix"` seed for the
+  ## standard mixture and the offset seed for the balanced one. So a
+  ## re-run of the rep reproduces the fit and the Cranley-Patterson
+  ## shifts together. `debias = "log"`: the closed form reads `log M_g`
+  ## itself, as `psis_int_la_isc` does.
   ll_mix <- if (is.null(cfg$int_mode))
               .lb_mixis_fold_matrix(ad, spec, mix, data, who, "mixture")
+            else if (identical(cfg$int_mode, LB_MIXIS_INT_ISC))
+              .lb_isc_gq_bundle(ad, spec, mix, cfg, memo,
+                                if (isTRUE(cfg$balanced)) "isc_log_lik_mix_bal"
+                                else "isc_log_lik_mix",
+                                .lb_mixture_seed(spec, rep_id, cfg$balanced),
+                                debias = "log", who = who,
+                                bundle_kind = if (isTRUE(cfg$balanced))
+                                  "balanced mixture fit"
+                                else "standard mixture fit")
             else
               .lb_int_gq_bundle(ad, spec, mix, cfg$int_mode, memo,
                                 if (isTRUE(cfg$balanced)) "int_gq_mix_bal"

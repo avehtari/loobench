@@ -27,6 +27,20 @@
 ## The mode is part of the method id, as for `psis_int_an` / `_qu` /
 ## `_la`: a cell supports the modes in `spec$integration`, and
 ## `integration_resolve()` refuses any other.
+##
+## Three further methods replace the integrate-loo program by the cell's
+## ISC shell (`R/est_isc.R`), which corrects the Laplace marginal of
+## every draw by inner importance sampling:
+##
+##   brute_int_la_isc        the fold refit, corrected at the held-out
+##                           group only (`isc_group`)
+##   mixis_int_la_isc        the mixture draws of `mixis`, corrected at
+##   mixis_bal_int_la_isc    every group (`mixis_bal` for the balanced
+##                           variant)
+##
+## They need `programs$isc` and not `programs$int`, and their id ends in
+## `la_isc` instead of a plain mode. `la_isc` is NOT a value of
+## `spec$integration`; `LB_MIXIS_INT_ISC` below says where it is used.
 
 # ── Shared helpers ─────────────────────────────────────────────────────
 
@@ -41,8 +55,18 @@
            function() .lb_integrated_gq(ad, spec, bundle, res))
 }
 
+## The `int_mode` value of the two ISC MixIS methods. It is NOT an
+## integration mode of [integration_resolve()]: no integrate-loo program
+## emits `la_isc`, and the cell's `integration` field never holds it.
+## `.lb_mixis_core_run()` branches on it and runs the ISC shell instead
+## (`R/est_isc.R`). Only `.lb_est_mixis_int_isc()` sets it; the plain
+## `mixis_int_<mode>` path refuses it.
+LB_MIXIS_INT_ISC <- "la_isc"
+
 ## Memo-key suffix that keeps the integrated MixIS variants apart from the
-## conditional ones (`.lb_mixis_core()`).
+## conditional ones (`.lb_mixis_core()`). With `int_mode = "la_isc"` it
+## gives `_int_la_isc`, so [.lb_mixis_method_id()] returns
+## `mixis_int_la_isc` / `mixis_bal_int_la_isc`.
 #' @noRd
 .lb_mixis_int_suffix <- function(cfg)
   if (is.null(cfg$int_mode)) "" else sprintf("_int_%s", cfg$int_mode)
@@ -109,6 +133,74 @@ est_brute_int_la <- function(ad, spec, full, fold, config, rep_id,
   .lb_est_brute_int(ad, spec, full, fold, config, rep_id, sampling,
                           memo, "la", "brute_int_la")
 
+# ── Integrated brute force: `brute_int_la_isc` ─────────────────────────
+
+## `brute_int_la` with the per-draw ISC correction. The held-out column
+## is the corrected Laplace marginal of the fold refit (`R/est_isc.R`),
+## in place of the integrate-loo Laplace marginal. Everything after the
+## column is `brute_int_la`: the same two bounds, the same
+## [.lb_bf_vector_stats()] and the same eight columns.
+##
+## COST. The pass corrects only the held-out group
+## (`isc_group = fold`), so one refit costs one group and not `N_1`
+## groups. The other columns of the returned matrix are NaN, and no fold
+## reads them: each fold has its own refit and its own memo key.
+##
+## Non-finite draws are handled as in `brute_int_la`:
+## `.lb_bf_vector_stats()` reports NA for the Pareto-k and the truncGPD
+## pair, and the elpd follows `logSumExp`. There is no extra refusal.
+##
+## DEBIAS. `debias = "none"`: the replicates are combined by their plain
+## mean on the natural scale. The estimator reports `log mean_s
+## M_g(theta_s)`, so the quantity that must be unbiased is
+## `M_g(theta_s)` itself, and the replicate mean is already unbiased for
+## it. The log-scale term of the other three ISC methods would be an
+## overcorrection here ([isc_combine_replicates()]).
+#' @noRd
+.lb_est_brute_int_isc <- function(ad, spec, full, fold, config, rep_id,
+                                  sampling, memo, id) {
+  spec <- resolve_model(spec)
+  who <- sprintf("est_%s", id)
+  f <- suppressWarnings(as.integer(fold))
+  cfg <- .lb_isc_config(config)
+  .lb_isc_require_engine(cfg, spec, who)
+  ## Every refusal before the fold refit: the refit is one MCMC run.
+  path <- isc_stan_file(spec)
+  data <- memo_get(memo, "data", function() ad$load_data(spec))
+  nf <- n_folds(spec, data)
+  if (is.na(f) || f < 1L || f > nf)
+    stop(sprintf("%s(%s): fold %s outside 1:%d", who, spec$id,
+                 paste(format(fold), collapse = " "), nf))
+  ## Without the group selector the pass would correct every group, so
+  ## one fold would cost `nf` groups instead of one. `isc_standata()`
+  ## refuses it too, but only after the refit has run.
+  if (!("isc_group" %in% stan_data_vars(path)))
+    stop(sprintf(paste0("%s(%s): %s does not declare isc_group, so one fold ",
+                        "would correct every one of the %d groups instead of ",
+                        "the held-out one. Port the selector into the shell, ",
+                        "or run this cell with psis_int_la_isc only."),
+                 who, spec$id, basename(path), nf))
+  refit <- .lb_fold_refit(ad, spec, fold, rep_id, sampling, memo)
+  .lb_require_fit(refit, sprintf("fold-%s refit", format(fold)), who, spec$id)
+  m <- .lb_isc_gq_bundle(ad, spec, refit, cfg, memo,
+                         sprintf("isc_log_lik_fold%d", f),
+                         seed_for(spec, rep_id, f), group = f,
+                         debias = "none", who = who,
+                         bundle_kind = "fold refit")
+  ll <- as.numeric(m[, f])
+  obs <- .lb_fold_obs(ad, spec, fold, memo)
+  bd <- .lb_bf_bounds(ad, spec, refit, obs, full, fold, memo, who)
+  .lb_bf_int_columns(.lb_bf_vector_stats(ll, .lb_n_chains(sampling, refit),
+                                         p_max = bd$p_max,
+                                         p_max_full = bd$p_max_full), id)
+}
+
+#' @noRd
+est_brute_int_la_isc <- function(ad, spec, full, fold, config, rep_id,
+                                 sampling, memo)
+  .lb_est_brute_int_isc(ad, spec, full, fold, config, rep_id, sampling,
+                        memo, "brute_int_la_isc")
+
 # ── Integrated brute force: `brute_marg` (marginal-model refit) ────────
 
 ## The fold's pure-marginal fit is shared with `cvbridge_marg` and
@@ -144,12 +236,24 @@ est_brute_marg <- function(ad, spec, full, fold, config, rep_id,
 #' @noRd
 .lb_est_mixis_int <- function(ad, spec, full, fold, config, rep_id, sampling,
                               memo, mode, balanced, id) {
+  who <- sprintf("est_%s", id)
+  int_mode <- (config %||% list())$mode %||% mode
+  ## `la_isc` is not an integration mode of the integrate-loo program.
+  ## Without this refusal the core would run the ISC shell and the row
+  ## would carry the corrected value under the id of the uncorrected
+  ## method.
+  if (identical(int_mode, LB_MIXIS_INT_ISC)) {
+    isc_id <- if (isTRUE(balanced)) "mixis_bal_int_la_isc" else "mixis_int_la_isc"
+    stop(sprintf(paste0("%s(): config$mode is \"%s\", which the integrate-loo ",
+                        "program does not emit. The per-draw ISC correction is ",
+                        "the separate method `%s` (est_%s), which runs the ",
+                        "cell's ISC shell."),
+                 who, LB_MIXIS_INT_ISC, isc_id, isc_id))
+  }
   cfg <- .lb_mixis_config(utils::modifyList(
     config %||% list(),
-    list(balanced = balanced,
-         int_mode = (config %||% list())$mode %||% mode)))
+    list(balanced = balanced, int_mode = int_mode)))
   cfg$mode <- NULL
-  who <- sprintf("est_%s", id)
   core <- .lb_mixis_core(ad, spec, full, cfg, rep_id, sampling, memo, who)
   .lb_mixis_columns(core, resolve_model(spec), fold, id, who)
 }
@@ -189,3 +293,53 @@ est_mixis_bal_int_la <- function(ad, spec, full, fold, config, rep_id,
                                  sampling, memo)
   .lb_est_mixis_int(ad, spec, full, fold, config, rep_id, sampling, memo,
                     "la", TRUE, "mixis_bal_int_la")
+
+# ── Integrated MixIS with the ISC correction ───────────────────────────
+
+## `mixis_int_la` and `mixis_bal_int_la` with the per-draw ISC
+## correction. The only difference is the S x G fold matrix on the
+## mixture draws: it is the corrected Laplace marginal of the cell's ISC
+## shell (`R/est_isc.R`) instead of the Laplace marginal of the
+## integrate-loo program. The mixture fit, the MixIS closed form, the
+## alpha check, the degeneracy guard, the MCSEs and the diagnostics stay
+## as they are, so the six columns are those of `mixis_int_la` under the
+## id of this method.
+##
+## The pass corrects every group: the closed form reads every column of
+## the matrix, so `isc_group` stays at its off-value here.
+##
+## The ISC configuration is `METHOD_REGISTRY$psis_int_la_isc$config`
+## through [.lb_isc_config()]. Its `mode` field is dropped: the
+## integration mode of these methods is `LB_MIXIS_INT_ISC`, which
+## [integration_resolve()] never sees.
+#' @noRd
+.lb_est_mixis_int_isc <- function(ad, spec, full, fold, config, rep_id,
+                                  sampling, memo, balanced, id) {
+  spec <- resolve_model(spec)
+  who <- sprintf("est_%s", id)
+  isc_cfg <- .lb_isc_config(config)
+  .lb_isc_require_engine(isc_cfg, spec, who)
+  ## The closed form reads every column of the fold matrix, so the pass
+  ## must correct every group.
+  .lb_isc_require_all_groups(isc_cfg, spec, who)
+  ## The shell before the mixture fit: on a cell with no shell the method
+  ## does not exist, and the mixture fit is one MCMC run.
+  isc_stan_file(spec)
+  cfg <- .lb_mixis_config(utils::modifyList(
+    isc_cfg, list(balanced = balanced, int_mode = LB_MIXIS_INT_ISC,
+                  mode = NULL)))
+  core <- .lb_mixis_core(ad, spec, full, cfg, rep_id, sampling, memo, who)
+  .lb_mixis_columns(core, spec, fold, id, who)
+}
+
+#' @noRd
+est_mixis_int_la_isc <- function(ad, spec, full, fold, config, rep_id,
+                                 sampling, memo)
+  .lb_est_mixis_int_isc(ad, spec, full, fold, config, rep_id, sampling,
+                        memo, FALSE, "mixis_int_la_isc")
+
+#' @noRd
+est_mixis_bal_int_la_isc <- function(ad, spec, full, fold, config, rep_id,
+                                     sampling, memo)
+  .lb_est_mixis_int_isc(ad, spec, full, fold, config, rep_id, sampling,
+                        memo, TRUE, "mixis_bal_int_la_isc")

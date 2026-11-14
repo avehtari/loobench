@@ -93,6 +93,25 @@ seed_for <- function(spec, rep_id, target) {
   as.integer(LB_SEED_BASE + block + term)
 }
 
+## Offset of the balanced mixture fit inside a cell's seed block. The
+## balanced mixture is a second fit of the same rep and must not share
+## the seed of the standard one. The offset stays inside the block
+## (width `LB_SEED_CELL_BLOCK`, largest other term about 1.01e6), so it
+## collides with no other seed.
+LB_SEED_MIX_BAL <- 1000000L
+
+## Seed of a cell's mixture-IS fit: the `"mix"` seed for the standard
+## mixture, that seed plus the offset for the balanced one.
+##
+## `adapter_base()$fit_mixture()` and the ISC generated-quantities pass
+## of `mixis_int_la_isc` / `mixis_bal_int_la_isc` both read this
+## function, so a pass and the fit whose draws it corrects cannot take
+## different seeds.
+#' @noRd
+.lb_mixture_seed <- function(spec, rep_id, balanced = FALSE)
+  as.integer(seed_for(spec, rep_id, "mix") +
+               if (isTRUE(balanced)) LB_SEED_MIX_BAL else 0L)
+
 ## ── R-side proposal seeds ─────────────────────────────────────────────
 
 ## Width of one cell's block of proposal seeds, and the number of tries

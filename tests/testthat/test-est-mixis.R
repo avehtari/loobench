@@ -313,7 +313,16 @@ test_that("the sidecar record carries the registry id of the variant", {
                    "mixis_int_an")
   expect_identical(.lb_mixis_method_id(list(balanced = TRUE, int_mode = "an")),
                    "mixis_bal_int_an")
-  for (id in c("mixis", "mixis_bal", "mixis_int_an", "mixis_bal_int_an"))
+  ## The ISC variants: the `int_mode` value `la_isc` gives the two
+  ## registry ids of the corrected methods.
+  expect_identical(.lb_mixis_method_id(list(balanced = FALSE,
+                                            int_mode = LB_MIXIS_INT_ISC)),
+                   "mixis_int_la_isc")
+  expect_identical(.lb_mixis_method_id(list(balanced = TRUE,
+                                            int_mode = LB_MIXIS_INT_ISC)),
+                   "mixis_bal_int_la_isc")
+  for (id in c("mixis", "mixis_bal", "mixis_int_an", "mixis_bal_int_an",
+               "mixis_int_la_isc", "mixis_bal_int_la_isc"))
     expect_false(is.null(METHOD_REGISTRY[[id]]), info = id)
 
   rec <- .lb_mixis_ess_u_record("mixis", stats::rnorm(100L), 1L, FALSE, "test")
@@ -326,6 +335,27 @@ test_that("the sidecar record carries the registry id of the variant", {
   expect_identical(deg$method, "mixis_bal")
   expect_true(is.na(deg$ess_u_mcmc))
   expect_true(is.na(deg$ess_u_kish))
+})
+
+test_that("the balanced mixture fit takes the mix seed plus the offset", {
+  ## `fit_mixture()` and the ISC generated-quantities pass of
+  ## `mixis_int_la_isc` read one function, so a pass and the fit whose
+  ## draws it corrects cannot take different seeds. The offset keeps the
+  ## two fits of one rep apart and stays inside the cell's seed block.
+  expect_identical(.lb_mixture_seed("sleep", 1L, FALSE),
+                   seed_for("sleep", 1L, "mix"))
+  expect_identical(.lb_mixture_seed("sleep", 1L, TRUE),
+                   seed_for("sleep", 1L, "mix") + 1000000L)
+  expect_identical(LB_SEED_MIX_BAL, 1000000L)
+  ## The default is the standard mixture.
+  expect_identical(.lb_mixture_seed("sleep", 1L),
+                   seed_for("sleep", 1L, "mix"))
+  ## The offset plus the largest other term stays inside the block, so
+  ## no cell's mixture seed reaches the next cell's block.
+  expect_lt(LB_SEED_MIX_BAL + 2000000L + 999L, LB_SEED_CELL_BLOCK)
+  ## Another cell and another rep take the same offset.
+  expect_identical(.lb_mixture_seed("gcse_bb_group", 7L, TRUE),
+                   seed_for("gcse_bb_group", 7L, "mix") + 1000000L)
 })
 
 # ── The estimators on a fixture ────────────────────────────────────────

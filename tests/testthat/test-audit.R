@@ -863,12 +863,41 @@ test_that("mixis_int arms take their per-rep total MCSE and their predictor", {
   expect_equal(a$mcse_total, 0.7)
   expect_identical(a$mcse_source, "total")
   expect_equal(a$bias_pred, 0.05)
+  ## The two ISC ids take the same two rules on their own columns.
+  for (id in c("mixis_int_la_isc", "mixis_bal_int_la_isc")) {
+    di <- df
+    names(di) <- sub("mixis_int_an", id, names(di))
+    ai <- aggregate_per_rep(di, id)
+    expect_equal(ai$mcse_total, 0.7, info = id)
+    expect_identical(ai$mcse_source, "total", info = id)
+    expect_equal(ai$bias_pred, 0.05, info = id)
+  }
+})
+
+test_that("brute_int_la_isc takes the bias-predictor route of brute_int_<m>", {
+  ## `.lb_method_bias_pred()` routes every `brute_int_*` id to its own
+  ## `_hybrid` column by the name prefix, so the new id needs no map
+  ## entry. This checks that the route holds and that the physical
+  ## column is not a fallback.
+  df <- data.frame(rep_id = 1L, fold = 1:2,
+                   elpd_brute_int_la_isc = c(-1, -2),
+                   mcse_brute_int_la_isc = 0.1,
+                   k_brute_int_la_isc = 0.2,
+                   bias_jensen_truncgpd_brute_int_la_isc = c(-9, -9),
+                   bias_jensen_truncgpd_brute_int_la_isc_hybrid = c(-0.2, -0.3))
+  a <- aggregate_per_rep(df, "brute_int_la_isc")
+  expect_equal(a$bias_pred, -0.5)
+  ## The physical column is a different predictor and is not a fallback.
+  old <- df[, setdiff(names(df),
+                      "bias_jensen_truncgpd_brute_int_la_isc_hybrid")]
+  expect_true(is.na(aggregate_per_rep(old, "brute_int_la_isc")$bias_pred))
 })
 
 test_that("a frame without the rule columns has an NA flag rate", {
   df <- data.frame(elpd_other = c(-1, -2))
   for (id in c("cvbridge_marg", "brute_int_an", "brute_marg",
-               "mixis_int_an", "mixis_bal_int_qu"))
+               "mixis_int_an", "mixis_bal_int_qu", "brute_int_la_isc",
+               "mixis_int_la_isc", "mixis_bal_int_la_isc"))
     expect_true(is.na(.lb_flag_rate(df, id)$pct), info = id)
 })
 
@@ -906,6 +935,12 @@ test_that("brute_int_<m> uses the brute rule on its columns", {
   dq <- df
   names(dq) <- sub("_int_an", "_int_qu", names(dq))
   expect_equal(.lb_flag_rate(dq, "brute_int_qu")$pct, 100 / 3)
+  ## So does the ISC id.
+  di <- df
+  names(di) <- sub("_int_an", "_int_la_isc", names(di))
+  expect_equal(.lb_flag_rate(di, "brute_int_la_isc")$pct, 100 / 3)
+  expect_match(.lb_flag_rate(di, "brute_int_la_isc")$rule,
+               "^k_truncgpd_brute_int_la_isc > 0.7 & ")
 })
 
 test_that("brute_marg flags and predicts on the physical column", {
@@ -935,7 +970,8 @@ test_that("brute_marg flags and predicts on the physical column", {
 
 test_that("the integrated MixIS ids use the mixis rule on their own k columns", {
   for (id in c("mixis_int_an", "mixis_int_la", "mixis_int_qu",
-               "mixis_bal_int_an", "mixis_bal_int_la", "mixis_bal_int_qu")) {
+               "mixis_bal_int_an", "mixis_bal_int_la", "mixis_bal_int_qu",
+               "mixis_int_la_isc", "mixis_bal_int_la_isc")) {
     df <- data.frame(a = c(0.2, 0.9, 0.2, NA), b = c(0.1, 0.1, 0.1, NA))
     names(df) <- sprintf(c("k_%s", "k_%s_common"), id)
     f <- .lb_flag_rate(df, id)

@@ -1,6 +1,6 @@
 # loobench methods
 
-Last updated: 2026-10-18
+Last updated: 2026-11-14
 
 This document defines every estimator of the R package `loobench`.
 For each method it gives the definition, the fit that the method
@@ -171,13 +171,16 @@ audit scores it from columns that an estimator writes, §7.3).  The
 | `brute_int_an` | integrated | logo | brms, stan | refit + GQ | int | slow |
 | `brute_int_qu` | integrated | logo | brms, stan | refit + GQ | int | slow |
 | `brute_int_la` | integrated | logo | brms, stan | refit + GQ | int | slow |
+| `brute_int_la_isc` | integrated | logo | brms | refit + GQ | isc | slow |
 | `brute_marg` | integrated | logo | brms | marginal refit | marg | slow |
 | `mixis_int_an` | integrated | logo | brms, stan | mixture + GQ | int | fast |
 | `mixis_int_qu` | integrated | logo | brms, stan | mixture + GQ | int | fast |
 | `mixis_int_la` | integrated | logo | brms, stan | mixture + GQ | int | fast |
+| `mixis_int_la_isc` | integrated | logo | brms | mixture + GQ | isc | slow |
 | `mixis_bal_int_an` | integrated | logo | brms, stan | bal. mixture + GQ | int | fast |
 | `mixis_bal_int_qu` | integrated | logo | brms, stan | bal. mixture + GQ | int | fast |
 | `mixis_bal_int_la` | integrated | logo | brms, stan | bal. mixture + GQ | int | fast |
+| `mixis_bal_int_la_isc` | integrated | logo | brms | bal. mixture + GQ | isc | slow |
 | `psis_int_la_isc` | integrated | logo | brms, stan | full + GQ | isc | slow |
 | `psis_marg` | integrated | loo | brms, stan | marginal full | marg | fast |
 | `mlbridge_marg` | integrated | logo | brms | marginal full + refit | marg | slow |
@@ -191,7 +194,7 @@ audit scores it from columns that an estimator writes, §7.3).  The
   (§8.1).  A cell that does not ship the program does not have the
   method.  An integrated method with a fixed mode also needs that mode
   in the `integration` field of the cell.
-- `method_ids("estimator")` lists the 28 estimators.  `run_sweep()`
+- `method_ids("estimator")` lists the 31 estimators.  `run_sweep()`
   refuses `brute_mmraw` as a derived audit row, and the keyword
   `headline` does not include it.
 
@@ -812,6 +815,34 @@ times too small.
 - Columns: `elpd_psis_int_la_isc`, `mcse_psis_int_la_isc`,
   `k_psis_int_la_isc`, `mcse_psis_int_la_isc_ij`,
   `bias_jensen_truncgpd_psis_int_la_isc`, `la_isc_engine_used`.
+
+**The same correction on other draws.**  Three further methods apply
+the per-draw correction of this section, with the same shell and the
+same configuration, to other draws:
+
+| id | draws | columns and diagnostics as |
+|---|---|---|
+| `mixis_int_la_isc` | the mixture fit of `mixis` | `mixis_int_la` (§8.10.3) |
+| `mixis_bal_int_la_isc` | the balanced mixture fit of `mixis_bal` | `mixis_bal_int_la` (§8.10.6) |
+| `brute_int_la_isc` | the fold refit | `brute_int_la` (§8.8.3) |
+
+The two MixIS methods correct every group: the MixIS closed form reads
+every column of the fold matrix.  On a fold refit the shell corrects
+the held-out group only.  The data variable `isc_group` names that
+group, and the other entries of the shell output stay NaN.  So one
+refit pass costs one group and not `N_1` groups.  The three methods
+need `programs$isc` and not `programs$int`.
+
+The replicate combination differs between them.  The MixIS weight of a
+fold is the reciprocal of the marginal, `1 / M_g(θ)`, and the
+log-scale term `s² / (2r)` removes about half of the second-order bias
+of that reciprocal, so the two MixIS methods keep the debias of this
+section, as `psis_int_la_isc` does.  The remaining half keeps its sign:
+`1 / M_g` is convex, so the estimate of the reciprocal is too large on
+average.  `brute_int_la_isc` reports
+`log mean_s M_g(θ_s)`, so the quantity that must be unbiased is
+`M_g(θ_s)` on the natural scale; it combines the replicates by their
+plain mean and the log-scale term would be an overcorrection.
 
 ### 8.7 `psis_marg`
 

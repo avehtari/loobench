@@ -4,20 +4,48 @@
 \alias{isc_log_lik}
 \title{Corrected integrated log-likelihood of every group}
 \usage{
-isc_log_lik(ad, spec, bundle, config = list(), seed = NULL)
+isc_log_lik(
+  ad,
+  spec,
+  bundle,
+  config = list(),
+  seed = NULL,
+  group = NULL,
+  debias = c("log", "none"),
+  who = "isc_log_lik",
+  bundle_kind = "fit"
+)
 }
 \arguments{
 \item{ad}{Adapter, see \code{\link[=adapter_for]{adapter_for()}}.}
 
 \item{spec}{Cell id or registry entry.}
 
-\item{bundle}{The full-fit bundle; \verb{$fit} must still be available.}
+\item{bundle}{The bundle to correct; \verb{$fit} must still be available.}
 
 \item{config}{Method configuration (defaults from the registry).}
 
 \item{seed}{Optional GQ seed. It matters here, unlike in the
 integrate-loo GQ: the shell draws the Cranley-Patterson shifts and,
 under \code{qmc = 0}, the proposal points themselves.}
+
+\item{group}{Optional group index. \code{NULL} (the default) corrects every
+group. A single integer \code{g >= 1} corrects only group \code{g}; the other
+columns of the result are NaN. A fold refit needs one group, so
+this keeps the cost of one refit pass at one group instead of
+\code{N_1}. The shell must declare \code{isc_group} (\code{\link[=isc_standata]{isc_standata()}}).}
+
+\item{debias}{Replicate combination, see \code{\link[=isc_combine_replicates]{isc_combine_replicates()}}.
+\code{"log"} (the default) debiases on the log scale, for a caller that
+reads \verb{log I_g} itself. \code{"none"} returns the plain replicate mean,
+for a caller that averages \code{exp()} of the column afterwards
+(\code{brute_int_la_isc}).}
+
+\item{who}{Name of the calling method, for the error messages of the
+fitted-params step and of the compile.}
+
+\item{bundle_kind}{Kind of bundle (\code{"full fit"}, \code{"standard mixture fit"}, \code{"fold refit"}, ...). It follows the cell in those messages,
+so they read \verb{est_brute_int_la_isc(gcse_bb_group, fold refit)}.}
 }
 \value{
 \verb{S x N_1} numeric matrix, with \code{attr(., "isc")} carrying the
@@ -26,8 +54,25 @@ inner diagnostics.
 }
 \description{
 Runs the cell's ISC shell as standalone generated quantities on the
-full fit's draws and returns the \verb{S x N_1} matrix of split-RQMC
-corrected group log-marginals. One pass per bundle: the memo key
-\code{"isc_log_lik"} of \code{est_psis_int_la_isc()} means that it is computed
-once for all folds of a rep.
+draws of \code{bundle} and returns the \verb{S x N_1} matrix of split-RQMC
+corrected group log-marginals. The shell reads the fitted parameters
+by name, so every bundle that carries the shell's \code{parameters} block
+as draws works. Which bundle, which memo key and which seed each
+method passes:
+}
+\details{
+\tabular{llll}{
+   method \tab bundle \tab memo key \tab seed \cr
+   \code{psis_int_la_isc} \tab full fit \tab \code{isc_log_lik} \tab full fit \cr
+   \code{mixis_int_la_isc} \tab mixture fit \tab \code{isc_log_lik_mix} \tab mixture fit \cr
+   \code{mixis_bal_int_la_isc} \tab balanced mixture fit \tab \code{isc_log_lik_mix_bal} \tab balanced mixture fit \cr
+   \code{brute_int_la_isc} \tab fold refit of fold \code{f} \tab \verb{isc_log_lik_fold<f>} \tab fold refit \cr
+}
+
+
+The seed of a pass is the seed of the fit whose draws it corrects, so
+a re-run of the rep reproduces the Cranley-Patterson shifts. The
+first three keys carry no fold id, so one pass serves every fold of
+the rep; \code{brute_int_la_isc} has one pass per fold, because each fold
+has its own refit.
 }

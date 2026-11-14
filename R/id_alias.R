@@ -18,6 +18,43 @@
 
 .lb_alias_cache <- new.env(parent = emptyenv())
 
+## Method ids that must never appear in either map table.
+##
+## The predecessor project has methods under these names, and they are a
+## DIFFERENT estimator: one constant shift per group, from the mean of
+## the per-draw correction evaluated at the posterior draws. The
+## loobench methods `brute_int_la_isc`, `mixis_int_la_isc` and
+## `mixis_bal_int_la_isc` correct every draw of the fold refit or of the
+## mixture fit. A rename row would line the two up as one method, and
+## the audit would compare two estimators under one id.
+##
+## `mixis_int_la_isc` is the same name in both projects. So no row can
+## tell the two apart, and a rename row for it would also rename the
+## columns of loobench's own method. The layer therefore maps none of
+## these names: a frame keeps the name it carries, and the reader of a
+## predecessor frame must select the method itself.
+#' @noRd
+.LB_ID_MAP_FORBIDDEN <- c("brute_force_int_la_isc", "mixis_int_bal_la_isc",
+                          "mixis_int_la_isc")
+
+## The refusal, at the one reader of both tables. A row that names one of
+## the ids above is a defect of the table and not of the frame, so it
+## stops every caller at once.
+#' @noRd
+.lb_check_id_map <- function(m, name) {
+  cols <- intersect(c("old_id", "new_id"), names(m))
+  bad <- intersect(unique(unlist(m[cols], use.names = FALSE)),
+                   .LB_ID_MAP_FORBIDDEN)
+  if (length(bad))
+    stop(sprintf(paste0("the id map %s names %s. The predecessor project uses ",
+                        "these names for a DIFFERENT estimator: one constant ",
+                        "shift per group. The loobench ISC methods correct ",
+                        "every draw, so no row may map the two onto one id. ",
+                        "Remove the row(s)."),
+                 name, paste(bad, collapse = ", ")))
+  m
+}
+
 ## One map table, read once per session.
 #' @noRd
 .lb_read_map <- function(name) {
@@ -27,6 +64,7 @@
     stop(sprintf("the id map %s is not found (looked at %s)", name, path))
   m <- utils::read.csv(path, stringsAsFactors = FALSE,
                        colClasses = "character")
+  .lb_check_id_map(m, name)
   assign(name, m, envir = .lb_alias_cache)
   m
 }

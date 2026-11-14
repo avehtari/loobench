@@ -31,7 +31,7 @@ CmdStan rejects a custom preparation object with a generic message.
 Without this rule, a rep can end with zero ISC columns and exit
 code 0.
 
-Three rules:
+Four rules:
 \enumerate{
 \item The mixture flags are stripped. A mixture-tilted data set would
 silently change the integrand.
@@ -45,6 +45,11 @@ never refuses the defensive \code{preint_G = 0}.
 \item A declared variable that is not supplied is a hard error here.
 CmdStan errors on it too, but only after a compile, and inside a
 daemon its message is easy to lose.
+\item \code{config$isc_group} selects one group. \code{0} corrects every group;
+\code{g > 0} corrects only group \code{g} and leaves the other entries of
+every per-group output NaN. A value above \code{0} on a shell that does
+not declare \code{isc_group} is a hard error: cmdstanr would drop it and
+the shell would correct all \code{N_1} groups.
 }
 
 \code{config$draws} has no effect. It is the posterior subsample size of

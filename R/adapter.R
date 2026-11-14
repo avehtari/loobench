@@ -451,12 +451,11 @@ adapter_base <- function(overrides = list()) {
     model <- compile_model(stan_file,
                            include_dir = if (isTRUE(tgt$alpha_patch))
                              dirname(tgt$stan_file) else NULL)
-    ## Seeds: `"mix"` is the standard mixture. The balanced mixture is a
-    ## different fit of the same rep and must not share its seed. The
-    ## offset stays inside this cell's seed block (width `LB_SEED_CELL_BLOCK`,
-    ## largest other term ~1.01e6), so it does not collide with another seed.
-    seed <- seed_for(spec, rep_id, "mix") +
-      if (isTRUE(tgt$alpha_patch)) 1000000L else 0L
+    ## Seeds: [.lb_mixture_seed()] (`R/fit.R`). The balanced mixture is a
+    ## different fit of the same rep and takes an offset. The ISC
+    ## generated-quantities pass of `mixis_int_la_isc` reads the same
+    ## function, so it corrects these draws under this seed.
+    seed <- .lb_mixture_seed(spec, rep_id, isTRUE(tgt$alpha_patch))
     sampling <- self$fit_sampling(spec, sampling, data)
     b <- fit_one_target(model, sd, sampling, seed,
                         label = sprintf("%s rep%03d mix%s", spec$id,

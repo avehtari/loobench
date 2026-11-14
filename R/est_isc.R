@@ -115,14 +115,20 @@ LB_ISC_FIXED <- list(
 ## `engine` selects this module, `chains` shapes the fitted-params array
 ## and `draws` is an R-engine field with no effect here (see
 ## [isc_standata()]).
+##
+## `isc_group` is the group selector of the shell: `0` corrects every
+## group, `g > 0` corrects only group `g`. A fold refit needs one group,
+## so `brute_int_la_isc` sets it and pays one group instead of `N_1`.
+## Three shells declare it; the others take `0` only.
 #' @noRd
-.LB_ISC_CONFIG_TO_STANDATA <- c(mis      = "M_IS",
-                                qmc      = "qmc_mode",
-                                r        = "R_med",
-                                nu       = "nu_prop",
-                                split    = "split_mode",
-                                splitvar = "split_variant",
-                                split_r  = "split_probe_r")
+.LB_ISC_CONFIG_TO_STANDATA <- c(mis       = "M_IS",
+                                qmc       = "qmc_mode",
+                                r         = "R_med",
+                                nu        = "nu_prop",
+                                split     = "split_mode",
+                                splitvar  = "split_variant",
+                                split_r   = "split_probe_r",
+                                isc_group = "isc_group")
 
 ## The registry defaults with the caller's overrides applied. The registry
 ## is the only source of the defaults, so a configuration change is a
@@ -151,12 +157,20 @@ LB_ISC_FIXED <- list(
   cfg$split <- int1("split")
   cfg$splitvar <- int1("splitvar")
   cfg$chains <- int1("chains")
+  ## The group selector is not registry data: an estimator sets it per
+  ## fold. `0` is its off-value and corrects every group. The upper bound
+  ## is `N_1`, which the shell's own `int<lower=0, upper=N_1>` checks.
+  if (is.null(cfg$isc_group)) cfg$isc_group <- 0L
+  cfg$isc_group <- int1("isc_group")
   cfg$nu <- num1("nu")
   cfg$split_r <- num1("split_r")
   if (cfg$mis < 1L)
     stop(sprintf("psis_int_la_isc: config$mis must be >= 1, got %d", cfg$mis))
   if (cfg$r < 1L)
     stop(sprintf("psis_int_la_isc: config$r must be >= 1, got %d", cfg$r))
+  if (cfg$isc_group < 0L)
+    stop(sprintf("psis_int_la_isc: config$isc_group must be >= 0, got %d",
+                 cfg$isc_group))
   ## `qmc_mode = 3` (Sobol') is rejected inside every shell, so refuse it
   ## here where the message can say which values exist.
   if (!cfg$qmc %in% c(0L, 1L, 2L, 4L))
@@ -184,16 +198,16 @@ LB_ISC_FIXED <- list(
 ## engine is not in this package, so a request for it gets an error here
 ## that says so, not a later failure inside the GQ.
 #' @noRd
-.lb_isc_require_engine <- function(cfg, spec) {
+.lb_isc_require_engine <- function(cfg, spec, who = "est_psis_int_la_isc") {
   eng <- as.character(cfg$engine %||% "")
   if (identical(eng, "stan")) return(invisible(TRUE))
-  stop(sprintf(paste0("est_psis_int_la_isc(%s): config$engine is \"%s\"; the ",
+  stop(sprintf(paste0("%s(%s): config$engine is \"%s\"; the ",
                       "only engine is \"stan\". The R engine ",
                       "(a constant per-fold shift on an ",
                       "isc_draws subsample) is NOT implemented: it cannot move the ",
                       "outer PSIS diagnostic, and a silent fallback to it ",
                       "would waste a full sweep."),
-               resolve_model(spec)$id, eng))
+               who, resolve_model(spec)$id, eng))
 }
 
 ## Every control the shells can declare, at the configured values.
@@ -315,7 +329,7 @@ isc_parameters <- function(spec) {
 #' Without this rule, a rep can end with zero ISC columns and exit
 #' code 0.
 #'
-#' Three rules:
+#' Four rules:
 #'
 #' 1. The mixture flags are stripped. A mixture-tilted data set would
 #'    silently change the integrand.
@@ -329,6 +343,11 @@ isc_parameters <- function(spec) {
 #' 3. A declared variable that is not supplied is a hard error here.
 #'    CmdStan errors on it too, but only after a compile, and inside a
 #'    daemon its message is easy to lose.
+#' 4. `config$isc_group` selects one group. `0` corrects every group;
+#'    `g > 0` corrects only group `g` and leaves the other entries of
+#'    every per-group output NaN. A value above `0` on a shell that does
+#'    not declare `isc_group` is a hard error: cmdstanr would drop it and
+#'    the shell would correct all `N_1` groups.
 #'
 #' `config$draws` has no effect. It is the posterior subsample size of
 #' the per-fold-shift variant, which this package does not implement;
@@ -353,6 +372,29 @@ isc_standata <- function(spec, config, base_standata) {
   declared <- stan_data_vars(path)
   cfg <- .lb_isc_config(config)
   ctl <- .lb_isc_controls(cfg)
+
+  ## (4) The group selector, before the generic check: the consequence of
+  ## a dropped `isc_group` is a cost of `N_1` groups instead of one, not
+  ## a mislabeled configuration, so the message says that.
+  if (!identical(cfg$isc_group, 0L) && !("isc_group" %in% declared))
+    stop(sprintf(paste0("isc_standata(%s): isc_group = %d, but %s does NOT ",
+                        "declare isc_group. cmdstanr would drop the request ",
+                        "silently and the shell would correct every one of ",
+                        "the N_1 groups. Port the selector into the shell, ",
+                        "or set isc_group = 0."),
+                 spec$id, cfg$isc_group, basename(path)))
+  ## The shell's own `int<lower=0, upper=N_1>` rejects a group above the
+  ## count, but only after a compile and inside a daemon. The cell's
+  ## standata carries `N_1`, so the refusal belongs here. A value below 1
+  ## is not a group count (the shells declare `int<lower=1> N_1`), so the
+  ## check skips it and the completeness check below reports it.
+  n1 <- suppressWarnings(as.integer((base_standata %||% list())$N_1))
+  if (!identical(cfg$isc_group, 0L) && length(n1) == 1L && !is.na(n1) &&
+        n1 >= 1L && cfg$isc_group > n1)
+    stop(sprintf(paste0("isc_standata(%s): isc_group = %d, but the cell has ",
+                        "N_1 = %d group(s). The selector is a group index, ",
+                        "not a fold count."),
+                 spec$id, cfg$isc_group, n1))
 
   ## (2) The capability check, in the direction cmdstanr cannot check.
   active <- c(split_mode = !identical(cfg$split, 0L),
@@ -400,7 +442,15 @@ isc_standata <- function(spec, config, base_standata) {
 #' @noRd
 .lb_isc_logmeanexp <- function(a) {
   mx <- apply(a, c(1L, 2L), max)
-  mx + log(apply(exp(sweep(a, c(1L, 2L), mx, "-")), c(1L, 2L), mean))
+  ## The shift protects against overflow and needs a finite value. A
+  ## cell whose maximum is `-Inf` has `-Inf` in every replicate: its
+  ## mean on the natural scale is 0 and its log is `-Inf`, but the shift
+  ## would compute `-Inf - (-Inf) = NaN`. A cell with a NaN has NaN as
+  ## its maximum. Both take the shift 0, which keeps the arithmetic
+  ## exact: `exp(-Inf) = 0` gives `-Inf` back, and NaN stays NaN.
+  sh <- mx
+  sh[!is.finite(sh)] <- 0
+  sh + log(apply(exp(sweep(a, c(1L, 2L), sh, "-")), c(1L, 2L), mean))
 }
 
 #' Combine the ISC replicates into the corrected log-marginal
@@ -418,18 +468,36 @@ isc_standata <- function(spec, config, base_standata) {
 #' `M_IS = 128`). Single-shot RQMC therefore has no valid debias and gets
 #' none; the `kind` field records this.
 #'
+#' `debias = "none"` returns the plain replicate mean, `log mean_r
+#' exp(log I_hat_r)`, with no term on the log scale. It is the form for
+#' an estimator that averages `exp()` of the column afterwards:
+#' `brute_int_la_isc` reports `log mean_s I_g(theta_s)`, so the quantity
+#' that must be unbiased is `I_g(theta_s)` on the natural scale, and the
+#' replicate mean is already unbiased for it. The log-scale term would
+#' then be an overcorrection. The two MixIS methods and
+#' `psis_int_la_isc` read `log I_g` itself and keep `debias = "log"`.
+#'
+#' A `(draw, group)` cell that the pass did not compute is NaN in every
+#' replicate, and stays NaN here: the combination runs per cell, so one
+#' group's columns do not change another group's.
+#'
 #' @param rep_arr `S x N_1 x R` array of per-replicate `log I_g`
 #'   (`isc_rep`).
 #' @param ess_isc `S x N_1` matrix of inner ESS (`ess_isc`), used only by
 #'   the closed form.
 #' @param cfg Resolved method configuration.
+#' @param debias `"log"` (the default) debiases on the log scale, as
+#'   above. `"none"` returns the plain replicate mean.
 #' @return List with `log_lik` (`S x N_1`, corrected), `raw` (replicate
 #'   1, uncorrected), `s2` (`NULL` unless paired) and `kind`.
 #' @export
 #' @examples
 #' a <- array(c(-1, -1.2, -0.9, -1.1), c(1, 2, 2))
 #' isc_combine_replicates(a, NULL, METHOD_REGISTRY$psis_int_la_isc$config)$kind
-isc_combine_replicates <- function(rep_arr, ess_isc, cfg) {
+#' isc_combine_replicates(a, NULL, list(), debias = "none")$kind
+isc_combine_replicates <- function(rep_arr, ess_isc, cfg,
+                                   debias = c("log", "none")) {
+  debias <- match.arg(debias)
   cfg <- .lb_isc_config(cfg)
   d <- dim(rep_arr)
   if (length(d) != 3L)
@@ -439,6 +507,11 @@ isc_combine_replicates <- function(rep_arr, ess_isc, cfg) {
   n1 <- d[2L]
   r <- d[3L]
   raw <- matrix(rep_arr[, , 1L], s, n1)
+  if (identical(debias, "none"))
+    return(list(log_lik = .lb_isc_logmeanexp(rep_arr), raw = raw,
+                s2 = if (r >= 2L) apply(rep_arr, c(1L, 2L), stats::var)
+                     else NULL,
+                kind = "natural_mean"))
   if (r >= 2L) {
     s2 <- apply(rep_arr, c(1L, 2L), stats::var)
     return(list(log_lik = .lb_isc_logmeanexp(rep_arr) + s2 / (2 * r),
@@ -462,16 +535,18 @@ isc_combine_replicates <- function(rep_arr, ess_isc, cfg) {
 ## identically and returns perfectly correlated inner weights. The
 ## default ISC configuration uses `chains = 1`.
 #' @noRd
-.lb_isc_fitted_params <- function(spec, bundle, cfg) {
+.lb_isc_fitted_params <- function(spec, bundle, cfg,
+                                  who = "est_psis_int_la_isc",
+                                  bundle_kind = "full fit") {
   pars <- isc_parameters(spec)
   cols <- lapply(pars, function(v)
     tryCatch(unclass(bundle$fit$draws(v, format = "matrix")),
              error = function(e)
-               stop(sprintf(paste0("est_psis_int_la_isc(%s): the full fit has ",
+               stop(sprintf(paste0("%s(%s, %s): the bundle has ",
                                    "no draws for \"%s\", which %s declares as ",
                                    "a parameter. CmdStan rejects a mismatched ",
                                    "fitted-params set outright. (%s)"),
-                            resolve_model(spec)$id, v,
+                            who, resolve_model(spec)$id, bundle_kind, v,
                             basename(isc_stan_file(spec)),
                             conditionMessage(e)))))
   par_mat <- do.call(cbind, cols)
@@ -495,56 +570,94 @@ isc_combine_replicates <- function(rep_arr, ess_isc, cfg) {
 ## cmdstanr's own message ("An error occured during compilation!") does
 ## not name the cause.
 #' @noRd
-.lb_isc_compile <- function(path, spec) {
+.lb_isc_compile <- function(path, spec, who = "est_psis_int_la_isc",
+                            bundle_kind = "full fit") {
   tryCatch(compile_model(path), error = function(e)
-    stop(sprintf(paste0("est_psis_int_la_isc(%s): %s did not compile. This ",
+    stop(sprintf(paste0("%s(%s, %s): %s did not compile. This ",
                         "shell calls laplace_latent_solve_tol, which only ",
                         "some CmdStan builds have (a stock build does NOT). ",
                         "Check `stanc --version` before ",
                         "you re-run; there is no R-engine fallback. (%s)"),
-                 resolve_model(spec)$id, basename(path),
+                 who, resolve_model(spec)$id, bundle_kind, basename(path),
                  conditionMessage(e))))
 }
 
 #' Corrected integrated log-likelihood of every group
 #'
 #' Runs the cell's ISC shell as standalone generated quantities on the
-#' full fit's draws and returns the `S x N_1` matrix of split-RQMC
-#' corrected group log-marginals. One pass per bundle: the memo key
-#' `"isc_log_lik"` of `est_psis_int_la_isc()` means that it is computed
-#' once for all folds of a rep.
+#' draws of `bundle` and returns the `S x N_1` matrix of split-RQMC
+#' corrected group log-marginals. The shell reads the fitted parameters
+#' by name, so every bundle that carries the shell's `parameters` block
+#' as draws works. Which bundle, which memo key and which seed each
+#' method passes:
+#'
+#' | method | bundle | memo key | seed |
+#' |---|---|---|---|
+#' | `psis_int_la_isc` | full fit | `isc_log_lik` | full fit |
+#' | `mixis_int_la_isc` | mixture fit | `isc_log_lik_mix` | mixture fit |
+#' | `mixis_bal_int_la_isc` | balanced mixture fit | `isc_log_lik_mix_bal` | balanced mixture fit |
+#' | `brute_int_la_isc` | fold refit of fold `f` | `isc_log_lik_fold<f>` | fold refit |
+#'
+#' The seed of a pass is the seed of the fit whose draws it corrects, so
+#' a re-run of the rep reproduces the Cranley-Patterson shifts. The
+#' first three keys carry no fold id, so one pass serves every fold of
+#' the rep; `brute_int_la_isc` has one pass per fold, because each fold
+#' has its own refit.
 #'
 #' @param ad Adapter, see [adapter_for()].
 #' @param spec Cell id or registry entry.
-#' @param bundle The full-fit bundle; `$fit` must still be available.
+#' @param bundle The bundle to correct; `$fit` must still be available.
 #' @param config Method configuration (defaults from the registry).
 #' @param seed Optional GQ seed. It matters here, unlike in the
 #'   integrate-loo GQ: the shell draws the Cranley-Patterson shifts and,
 #'   under `qmc = 0`, the proposal points themselves.
+#' @param group Optional group index. `NULL` (the default) corrects every
+#'   group. A single integer `g >= 1` corrects only group `g`; the other
+#'   columns of the result are NaN. A fold refit needs one group, so
+#'   this keeps the cost of one refit pass at one group instead of
+#'   `N_1`. The shell must declare `isc_group` ([isc_standata()]).
+#' @param debias Replicate combination, see [isc_combine_replicates()].
+#'   `"log"` (the default) debiases on the log scale, for a caller that
+#'   reads `log I_g` itself. `"none"` returns the plain replicate mean,
+#'   for a caller that averages `exp()` of the column afterwards
+#'   (`brute_int_la_isc`).
+#' @param who Name of the calling method, for the error messages of the
+#'   fitted-params step and of the compile.
+#' @param bundle_kind Kind of bundle (`"full fit"`, `"standard mixture
+#'   fit"`, `"fold refit"`, ...). It follows the cell in those messages,
+#'   so they read `est_brute_int_la_isc(gcse_bb_group, fold refit)`.
 #' @return `S x N_1` numeric matrix, with `attr(., "isc")` carrying the
 #'   uncorrected values, the replicate variance, the debias `kind` and the
 #'   inner diagnostics.
 #' @export
-isc_log_lik <- function(ad, spec, bundle, config = list(), seed = NULL) {
+isc_log_lik <- function(ad, spec, bundle, config = list(), seed = NULL,
+                        group = NULL, debias = c("log", "none"),
+                        who = "isc_log_lik", bundle_kind = "fit") {
+  debias <- match.arg(debias)
   spec <- resolve_model(spec)
-  cfg <- .lb_isc_config(config)
+  cfg <- .lb_isc_config(if (is.null(group)) config
+                        else utils::modifyList(config %||% list(),
+                                               list(isc_group = group)))
   path <- isc_stan_file(spec)
   if (is.null(bundle$fit))
-    stop(sprintf(paste0("isc_log_lik(%s): the full-fit bundle has no ",
+    stop(sprintf(paste0("isc_log_lik(%s): the bundle has no ",
                         "CmdStanMCMC (fit = NULL). %s runs as standalone ",
                         "generated quantities on the fit's draws."),
                  spec$id, basename(path)))
   data <- ad$load_data(spec)
   sd <- isc_standata(spec, cfg, ad$standata(spec, data, train_idx = NULL))
-  fp <- .lb_isc_fitted_params(spec, bundle, cfg)
-  model <- .lb_isc_compile(path, spec)
+  fp <- .lb_isc_fitted_params(spec, bundle, cfg, who, bundle_kind)
+  model <- .lb_isc_compile(path, spec, who, bundle_kind)
   seed <- as.integer(seed %||% seed_for(spec, bundle$meta$rep_id %||% 1L,
                                         "full"))
   lb_log(paste0("isc GQ %s: %s, M_IS = %d, qmc = %d, R = %d, split = %d/%g, ",
-                "nu = %g, all %d draws corrected (config$draws = %s is an ",
+                "nu = %g, %s, all %d draws corrected (config$draws = %s is an ",
                 "R-engine field and is NOT applied)"),
          spec$id, basename(path), cfg$mis, cfg$qmc, cfg$r, cfg$splitvar,
-         cfg$split_r, cfg$nu, fp$S, format(cfg$draws))
+         cfg$split_r, cfg$nu,
+         if (identical(cfg$isc_group, 0L)) "every group"
+         else sprintf("group %d only", cfg$isc_group),
+         fp$S, format(cfg$draws))
   ## `generate_quantities()` does not accept `$sample()`'s
   ## `show_messages` / `show_exceptions` on every cmdstanr version, so
   ## they are not passed here.
@@ -564,7 +677,7 @@ isc_log_lik <- function(ad, spec, bundle, config = list(), seed = NULL) {
   ## column `g + N_1 * (r - 1)`. A wrong index gives no error at R = 1.
   rep_arr <- array(get_m("isc_rep"), c(s, n1, cfg$r))
   ess <- tryCatch(get_m("ess_isc"), error = function(e) NULL)
-  comb <- isc_combine_replicates(rep_arr, ess, cfg)
+  comb <- isc_combine_replicates(rep_arr, ess, cfg, debias)
   m <- comb$log_lik
   ## Width assertion: the shell emits one column per GROUP, and a LOGO
   ## fold is a group, so a mismatch would index the wrong fold.
@@ -579,6 +692,37 @@ isc_log_lik <- function(ad, spec, bundle, config = list(), seed = NULL) {
     k_isc_pooled = tryCatch(get_m("k_isc_pooled"), error = function(e) NULL),
     ess_isc = ess)
   m
+}
+
+# ── The corrected matrix of one bundle ─────────────────────────────────
+
+## The ISC pass of one bundle, memoized under `key`. The four ISC
+## methods differ only in the bundle, the key, the seed, the group and
+## the replicate combination; [isc_log_lik()] tabulates the four sets.
+#' @noRd
+.lb_isc_gq_bundle <- function(ad, spec, bundle, cfg, memo, key, seed,
+                              group = NULL, debias = c("log", "none"),
+                              who = "isc_log_lik", bundle_kind = "fit") {
+  debias <- match.arg(debias)
+  memo_get(memo, key,
+           function() isc_log_lik(ad, spec, bundle, cfg, seed = seed,
+                                  group = group, debias = debias, who = who,
+                                  bundle_kind = bundle_kind))
+}
+
+## The paths that read every column of the corrected matrix refuse a
+## per-group pass. With `isc_group > 0` every column but one is NaN, so
+## the outer PSIS step and the MixIS closed form would read NaN and
+## report NA for every other fold. Only `brute_int_la_isc` corrects one
+## group, and it reads only that group's column.
+#' @noRd
+.lb_isc_require_all_groups <- function(cfg, spec, who) {
+  if (identical(cfg$isc_group, 0L)) return(invisible(TRUE))
+  stop(sprintf(paste0("%s(%s): config$isc_group is %d. %s reads every column ",
+                      "of the corrected matrix, so its pass must correct every ",
+                      "group; set isc_group = 0. Only brute_int_la_isc ",
+                      "corrects one group, the held-out one."),
+               who, resolve_model(spec)$id, cfg$isc_group, who))
 }
 
 # ── The estimator ──────────────────────────────────────────────────────
@@ -596,14 +740,20 @@ est_psis_int_la_isc <- function(ad, spec, full, fold, config, rep_id, sampling,
                                 memo) {
   spec <- resolve_model(spec)
   cfg <- .lb_isc_config(config)
-  .lb_isc_require_engine(cfg, spec)
+  who <- "est_psis_int_la_isc"
+  .lb_isc_require_engine(cfg, spec, who)
+  ## The outer PSIS step reads every column, so the pass must correct
+  ## every group.
+  .lb_isc_require_all_groups(cfg, spec, who)
   ## Cell availability before the fit check: on a cell with no shell the
   ## method does not exist at all, and that is the more useful message.
   isc_stan_file(spec)
   .lb_int_require_fit(full, spec, "psis_int_la_isc",
                       "the split-RQMC ISC generated-quantities pass")
-  m <- memo_get(memo, "isc_log_lik",
-                function() isc_log_lik(ad, spec, full, cfg))
+  ## `seed = NULL`: the pass takes the seed of the full fit from the
+  ## bundle's own rep id ([isc_log_lik()]).
+  m <- .lb_isc_gq_bundle(ad, spec, full, cfg, memo, "isc_log_lik", NULL,
+                         who = who, bundle_kind = "full fit")
   fold <- as.integer(fold)
   if (is.na(fold) || fold < 1L || fold > ncol(m))
     stop(sprintf("est_psis_int_la_isc(%s): fold %s outside 1:%d", spec$id,

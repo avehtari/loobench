@@ -62,7 +62,11 @@
   mixis_int_la     = "mcse_mixis_int_la_total",
   mixis_bal_int_an = "mcse_mixis_bal_int_an_total",
   mixis_bal_int_qu = "mcse_mixis_bal_int_qu_total",
-  mixis_bal_int_la = "mcse_mixis_bal_int_la_total")
+  mixis_bal_int_la = "mcse_mixis_bal_int_la_total",
+  ## The two ISC MixIS methods: the same closed form on the corrected
+  ## fold matrix, so the same per-rep joint total.
+  mixis_int_la_isc     = "mcse_mixis_int_la_isc_total",
+  mixis_bal_int_la_isc = "mcse_mixis_bal_int_la_isc_total")
 
 ## `"ij"` is the covariance-aware infinitesimal-jackknife cell total;
 ## `"total"` is a method's own joint cell-total predictor.
@@ -72,7 +76,8 @@
   mixis = "total", mixis_bal = "total",
   mixis_int_an = "total", mixis_int_qu = "total", mixis_int_la = "total",
   mixis_bal_int_an = "total", mixis_bal_int_qu = "total",
-  mixis_bal_int_la = "total")
+  mixis_bal_int_la = "total",
+  mixis_int_la_isc = "total", mixis_bal_int_la_isc = "total")
 
 ## The two bridge methods and their composite keep their cell total in
 ## the IJ SIDECAR `<cell>_rep<NNN>_ij.rds`, not in a column: a fold
@@ -89,7 +94,7 @@
 ##
 ##   brute            `bias_jensen_truncgpd_brute_hybrid`
 ##   brute_int_<m>    `bias_jensen_truncgpd_brute_int_<m>_hybrid`
-##   (m = an, la, qu)
+##   (m = an, la, qu, la_isc)
 ##   brute_marg      `bias_jensen_truncgpd_brute_marg`: the
 ##                          estimator has no bound, so its hybrid column
 ##                          is NA and the physical one has `p_max = Inf`
@@ -163,7 +168,7 @@
     ap[is.na(ap)] <- FALSE
     return(ifelse(ap, 0, col(nm)))
   }
-  if (grepl("^mixis(_bal)?(_int_(an|la|qu))?$", method)) {
+  if (grepl("^mixis(_bal)?(_int_(an|la|qu|la_isc))?$", method)) {
     nm <- sprintf("bias_jensen_%s", method)
     return(if (has(nm)) col(nm) else NULL)
   }
@@ -800,6 +805,9 @@ compose_hybrids <- function(df, spec = NULL) {
     mixis_bal_int_an = .lb_au_flag_mixis_int(df, "mixis_bal_int_an"),
     mixis_bal_int_la = .lb_au_flag_mixis_int(df, "mixis_bal_int_la"),
     mixis_bal_int_qu = .lb_au_flag_mixis_int(df, "mixis_bal_int_qu"),
+    ## The ISC MixIS ids: the `mixis` rule on their own k columns.
+    mixis_int_la_isc = .lb_au_flag_mixis_int(df, "mixis_int_la_isc"),
+    mixis_bal_int_la_isc = .lb_au_flag_mixis_int(df, "mixis_bal_int_la_isc"),
     cvbridge        = .lb_au_flag_bridge(df, "elpd_cvbridge", "mcse_cvbridge",
                                          "gap_cvbridge", cfg_b$mcse_gate,
                                          cfg_b$gap_wide),
@@ -826,6 +834,7 @@ compose_hybrids <- function(df, spec = NULL) {
     brute_int_an    = .lb_au_flag_bf_int_b(df, "brute_int_an"),
     brute_int_la    = .lb_au_flag_bf_int_b(df, "brute_int_la"),
     brute_int_qu    = .lb_au_flag_bf_int_b(df, "brute_int_qu"),
+    brute_int_la_isc = .lb_au_flag_bf_int_b(df, "brute_int_la_isc"),
     brute_marg      = .lb_au_flag_bf_int_a(df, "brute_marg"),
     brute           = .lb_au_flag_brute(df),
     cvbridge_mm     = .lb_au_flag_cvbridge_mm(df),

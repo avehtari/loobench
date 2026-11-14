@@ -37,6 +37,10 @@
 ## engine, default configuration in the registry), with the GQ standata
 ## in [isc_standata()] and the
 ## corrected per-draw marginal in [isc_log_lik()].
+##
+## `est_brute_int_la_isc`, `est_mixis_int_la_isc` and
+## `est_mixis_bal_int_la_isc` are in `R/est_integrated_cv.R`: the same
+## corrected marginal, on the fold refit and on the two mixture fits.
 
 # ── Placeholders ───────────────────────────────────────────────────────
 ##

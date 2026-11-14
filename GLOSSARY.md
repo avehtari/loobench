@@ -1,6 +1,6 @@
 # loobench glossary
 
-Last updated: 2026-11-10
+Last updated: 2026-11-14
 
 This document defines the terms of the `loobench` package and every
 column of its per-fold result frames and of its audit table.  The
@@ -303,9 +303,11 @@ of `psis_mm` (§3.3), with the method id as suffix, plus
 
 The columns of `brute` (§3.4), with the method id as suffix.  `<id>`
 is one of `brute_int_an`, `brute_int_la`, `brute_int_qu` (fold refit,
-then the integrated score per mode, with the `int` program) and
-`brute_marg` (the marginal model refitted without the group, with the
-`marg` program).  LOGO cells only.
+then the integrated score per mode, with the `int` program),
+`brute_int_la_isc` (the same refit, then the ISC-corrected Laplace
+score of the held-out group, with the `isc` program) and `brute_marg`
+(the marginal model refitted without the group, with the `marg`
+program).  LOGO cells only.
 
 | column | meaning | method(s) |
 |---|---|---|
@@ -325,7 +327,9 @@ likelihood with the draws of the `mixis` fit (`mixis_int_<m>`) or the
 `mixis_bal` fit (`mixis_bal_int_<m>`).  No extra MCMC run.  LOGO cells
 only.  In the table, `<id>` is one of `mixis_int_an`, `mixis_int_la`,
 `mixis_int_qu`, `mixis_bal_int_an`, `mixis_bal_int_la`,
-`mixis_bal_int_qu`.
+`mixis_bal_int_qu`.  `mixis_int_la_isc` and `mixis_bal_int_la_isc` have
+the same columns, on the ISC-corrected Laplace marginal of the same
+draws (`isc` program instead of `int`).
 
 | column | meaning | method(s) |
 |---|---|---|
@@ -439,14 +443,14 @@ for every k̂.
 | method | flag rule |
 |---|---|
 | `brute` | `k_truncgpd_brute > 0.7` and `abs(bias_jensen_truncgpd_brute_hybrid) > 1` |
-| `brute_int_<m>` | `k_truncgpd_<id> > 0.7` and `abs(bias_jensen_truncgpd_<id>_hybrid) > 1` |
+| `brute_int_<m>`, `brute_int_la_isc` | `k_truncgpd_<id> > 0.7` and `abs(bias_jensen_truncgpd_<id>_hybrid) > 1` |
 | `brute_marg` | `k_truncgpd_brute_marg > 0.7` and `abs(bias_jensen_truncgpd_brute_marg) > 1` |
 | `brute_mm` | rule B trigger: `abs(bias_jensen_truncgpd_brute_hybrid) > 1` or `k_brute > 1` |
 | `brute_mmraw` | `k_brute_mmraw > 0.7` |
 | `cvbridge`, `cvbridge_mmall` | bridge trust rule on its own `elpd_`, `mcse_`, `gap_` columns |
 | `cvbridge_marg` | bridge trust rule on its own `elpd_`, `mcse_`, `gap_` columns, with the `cvbridge` constants; without `gap_cvbridge_marg`, the two-term rule of `mlbridge_marg` |
 | `cvbridge_mm` | the fold took the rescue component |
-| `mixis`, `mixis_bal`, `mixis_int_<m>`, `mixis_bal_int_<m>` | `max(k_<id>, k_<id>_common) > 0.7`, or both NA |
+| `mixis`, `mixis_bal`, `mixis_int_<m>`, `mixis_bal_int_<m>`, `mixis_int_la_isc`, `mixis_bal_int_la_isc` | `max(k_<id>, k_<id>_common) > 0.7`, or both NA |
 | `mlbridge_marg` | not finite, or `mcse_mlbridge_marg >= 0.3` |
 | `psis`, `psis_int_<m>`, `psis_int_la_isc`, `psis_marg` | `k_<id> > 0.7` |
 | `psis_mm` | `k_w_psis_mm` where MM ran, else `k_psis_mm`; `> 0.7`; cell-level hostility override (`hostile_override`) |

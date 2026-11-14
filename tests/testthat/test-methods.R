@@ -203,6 +203,9 @@ test_that("requires_program is declared on exactly the integrated family", {
             mixis_int_an = "int", mixis_int_qu = "int",
             mixis_int_la = "int", mixis_bal_int_an = "int",
             mixis_bal_int_qu = "int", mixis_bal_int_la = "int",
+            ## the integrated CV methods with the ISC correction
+            brute_int_la_isc = "isc", mixis_int_la_isc = "isc",
+            mixis_bal_int_la_isc = "isc",
             ## integrated PSIS + moment matching
             psis_mm_int_an = "int", psis_mm_int_qu = "int",
             psis_mm_int_la = "int")

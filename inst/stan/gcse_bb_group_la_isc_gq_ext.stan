@@ -100,6 +100,10 @@ data {
   // Radius of the stretch fit: sqrt(2) = bulk, 3 = tail (the
   // METHODS.md §8.6 configuration).  t = sqrt((r^2/2)/drop) is 1 for a Gaussian at any r.
   real<lower=0> split_probe_r;
+  // ── Group selector ──
+  // 0: every group.  g > 0: only group g; the other entries of every
+  // per-group output stay NaN.  A fold refit needs one group only.
+  int<lower=0, upper=N_1> isc_group;
 }
 transformed data {
   // CBC rank-1 generating vector, computed in-model (gamma = 1, the
@@ -195,7 +199,11 @@ generated quantities {
   {
     vector[N] mu_fix = Intercept + Xc * b;
     matrix[M_1, M_1] L_prior = cholesky_decompose(cov_group_1d(sd_1));
-    for (g in 1:N_1) {
+    // isc_group = 0 gives the full range 1:N_1, so a full pass keeps the
+    // RNG call order of a run without the selector.
+    int g_lo = isc_group > 0 ? isc_group : 1;
+    int g_hi = isc_group > 0 ? isc_group : N_1;
+    for (g in g_lo:g_hi) {
       int ng = subj_size[g];
       array[ng] int Yg;
       array[ng] int Tg;

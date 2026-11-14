@@ -96,6 +96,21 @@ METHOD_PROGRAM_ROLES <- c("mixis", "int", "isc", "marg")
 METHOD_COLUMN_PREFIXES <- c("elpd_", "mcse_", "k_", "k_w_", "k_F_",
                             "gap_", "bias_", "mm_", "la_isc_", "n_lp_inf_")
 
+## The default ISC configuration (METHODS.md §8.6): 64 IS points per
+## estimate, rank-1 lattice with tent transform, 2 random-shift
+## replicates, two-piece split proposal with probe radius 3 SD, one GQ
+## chain. The engine is Stan only: an unavailable engine is an error, and
+## there is no silent R fallback.
+##
+## The four ISC methods (`psis_int_la_isc`, `brute_int_la_isc`,
+## `mixis_int_la_isc`, `mixis_bal_int_la_isc`) share this one object, so
+## their inner correction cannot drift apart. `.lb_isc_config()` reads it
+## through `METHOD_REGISTRY$psis_int_la_isc$config`.
+#' @noRd
+.LB_ISC_METHOD_CONFIG <- list(mode = "la", mis = 64L, qmc = 2L, nu = 0,
+                              chains = 1L, r = 2L, split = 1L, splitvar = 2L,
+                              split_r = 3, engine = "stan")
+
 # ── Helpers ────────────────────────────────────────────────────────────
 
 #' Late-bound reference to an estimator function
@@ -641,6 +656,11 @@ METHOD_REGISTRY <- .method_registry(
   ## `mixis_bal` (`mixis_int_<mode>`, `mixis_bal_int_<mode>`). Columns as
   ## `brute` and `mixis`. LOGO cells only (METHODS.md §8.8,
   ## §8.9, §8.10).
+  ##
+  ## Three further ids replace the integrate-loo program by the cell's
+  ## ISC shell: `brute_int_la_isc`, `mixis_int_la_isc` and
+  ## `mixis_bal_int_la_isc`. They declare `requires_program = "isc"` and
+  ## share `.LB_ISC_METHOD_CONFIG` with `psis_int_la_isc`.
   method_entry(
     id = "brute_int_an", family = "integrated",
     estimate = est_ref("brute_int_an"),
@@ -679,6 +699,28 @@ METHOD_REGISTRY <- .method_registry(
     needs = "fold_refit", requires_program = "int", fold_kinds = "logo",
     config = list(mode = "la"), cost = "slow",
     description = "Integrated brute force (fold refit + Laplace marginal)"),
+
+  ## `brute_int_la` with the per-draw split-RQMC correction of the
+  ## Laplace marginal. It needs the cell's ISC shell and not its
+  ## integrate-loo program, so `requires_program` is `"isc"`. The pass on
+  ## a fold refit corrects the held-out group only (`isc_group`), so the
+  ## shell cost of one fold is one group and not `N_1` groups.
+  method_entry(
+    id = "brute_int_la_isc", family = "integrated",
+    estimate = est_ref("brute_int_la_isc"),
+    columns = c("elpd_brute_int_la_isc", "mcse_brute_int_la_isc",
+                "k_brute_int_la_isc",
+                "bias_jensen_truncgpd_brute_int_la_isc",
+                "mcse_truncgpd_brute_int_la_isc",
+                "bias_jensen_truncgpd_brute_int_la_isc_hybrid",
+                "mcse_truncgpd_brute_int_la_isc_hybrid",
+                "k_truncgpd_brute_int_la_isc"),
+    needs = "fold_refit", requires_program = "isc", fold_kinds = "logo",
+    ## The ISC shells declare the brms data block (`N_1`, `J_1`, `Z_1_*`,
+    ## `Xc`), so the method exists on brms cells only.
+    classes = "brms",
+    config = .LB_ISC_METHOD_CONFIG, cost = "slow",
+    description = "Integrated brute force (fold refit + corrected Laplace marginal)"),
 
   method_entry(
     id = "brute_marg", family = "integrated",
@@ -723,6 +765,24 @@ METHOD_REGISTRY <- .method_registry(
     config = list(mode = "la"), cost = "fast",
     description = "Integrated mixture IS (Laplace marginal)"),
 
+  ## `mixis_int_la` with the per-draw split-RQMC correction of the
+  ## Laplace marginal on the mixture draws. It needs the cell's ISC shell
+  ## (`requires_program = "isc"`) and the mixture fit that `mixis`
+  ## already makes. `cost = "slow"`: the ISC pass over every group is the
+  ## largest part of the work, unlike the integrate-loo pass.
+  method_entry(
+    id = "mixis_int_la_isc", family = "integrated",
+    estimate = est_ref("mixis_int_la_isc"),
+    columns = c("elpd_mixis_int_la_isc", "mcse_mixis_int_la_isc",
+                "k_mixis_int_la_isc", "k_mixis_int_la_isc_common",
+                "mcse_mixis_int_la_isc_total", "bias_jensen_mixis_int_la_isc"),
+    needs = "mixture_fit", requires_program = "isc", fold_kinds = "logo",
+    ## brms only, as `brute_int_la_isc`: the shell carries the brms data
+    ## block.
+    classes = "brms",
+    config = .LB_ISC_METHOD_CONFIG, cost = "slow",
+    description = "Integrated mixture IS (corrected Laplace marginal)"),
+
   method_entry(
     id = "mixis_bal_int_an", family = "integrated",
     estimate = est_ref("mixis_bal_int_an"),
@@ -753,6 +813,22 @@ METHOD_REGISTRY <- .method_registry(
     config = list(mode = "la"), cost = "fast",
     description = "Integrated mixture IS, balanced alpha (Laplace marginal)"),
 
+  ## `mixis_bal_int_la` with the per-draw split-RQMC correction, on the
+  ## balanced mixture fit. Same construction as `mixis_int_la_isc`.
+  method_entry(
+    id = "mixis_bal_int_la_isc", family = "integrated",
+    estimate = est_ref("mixis_bal_int_la_isc"),
+    columns = c("elpd_mixis_bal_int_la_isc", "mcse_mixis_bal_int_la_isc",
+                "k_mixis_bal_int_la_isc", "k_mixis_bal_int_la_isc_common",
+                "mcse_mixis_bal_int_la_isc_total",
+                "bias_jensen_mixis_bal_int_la_isc"),
+    needs = "mixture_fit_bal", requires_program = "isc", fold_kinds = "logo",
+    ## brms only, as `brute_int_la_isc`: the shell carries the brms data
+    ## block.
+    classes = "brms",
+    config = .LB_ISC_METHOD_CONFIG, cost = "slow",
+    description = "Integrated mixture IS, balanced alpha (corrected Laplace marginal)"),
+
   method_entry(
     id = "psis_int_la_isc", family = "integrated",
     estimate = est_ref("psis_int_la_isc"),
@@ -770,14 +846,8 @@ METHOD_REGISTRY <- .method_registry(
     ## cells ([isc_stan_file()]). Six cells have one.
     requires_program = "isc",
     fold_kinds = "logo",
-    ## The default ISC configuration (METHODS.md §8.6): 64 IS points per
-    ## estimate, rank-1 lattice with tent transform, 2 random-shift
-    ## replicates, two-piece split proposal with probe radius 3 SD, one GQ
-    ## chain. The engine is Stan only: an unavailable engine is an error,
-    ## and there is no silent R fallback.
-    config = list(mode = "la", mis = 64L, qmc = 2L, nu = 0,
-                  chains = 1L, r = 2L, split = 1L, splitvar = 2L,
-                  split_r = 3, engine = "stan"),
+    ## The shared ISC configuration, `.LB_ISC_METHOD_CONFIG`.
+    config = .LB_ISC_METHOD_CONFIG,
     cost = "slow",
     description = "psis_int_la plus per-draw split-RQMC IS correction"),
 
