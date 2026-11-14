@@ -62,7 +62,7 @@ unconstrained parameter rows. \code{\link[=adapter_brms]{adapter_brms()}} and
 generated quantity, or \code{NULL}.}
 \item{\code{log_lik_fold(bundle, obs_idx)}}{length-\code{S} vector, summed
 over the observations of one fold.}
-\item{\code{y_bound(bundle, obs_idx)}}{the physical upper bound of the
+\item{\code{p_bound(bundle, obs_idx)}}{the physical upper bound of the
 held-out likelihood \code{exp(log_lik_fold(bundle, obs_idx))} under the
 bundle's draws: \code{brute_p_max()} per observation, multiplied
 over a LOGO group. \code{Inf} in the base (no bound known).}

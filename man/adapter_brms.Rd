@@ -25,7 +25,7 @@ behavior.
 \item \code{extract_log_lik(bundle)}: \code{\link[=brms_extract_log_lik]{brms_extract_log_lik()}}.
 \item \code{log_lik_upars(bundle, obs_idx)}: \code{\link[=brms_log_lik_upars]{brms_log_lik_upars()}}, the
 log-likelihood at perturbed unconstrained draws that \code{est_psis_mm()} needs.
-\item \code{y_bound(bundle, obs_idx)}: the family-aware physical bound of the
+\item \code{p_bound(bundle, obs_idx)}: the family-aware physical bound of the
 held-out likelihood for the brute-force truncGPD diagnostics
 (\code{brute_p_max()} per observation, multiplied over a group).
 }

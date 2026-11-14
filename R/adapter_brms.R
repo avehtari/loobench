@@ -3,7 +3,7 @@
 ##
 ## [adapter_brms()] is [adapter_base()] with seven overrides: `n_obs()`,
 ## `standata()`, `stan_source()`, `fit_sampling()`, `extract_log_lik()`,
-## `log_lik_upars()` and `y_bound()`. `log_lik_fold()`, `log_density()`,
+## `log_lik_upars()` and `p_bound()`. `log_lik_fold()`, `log_density()`,
 ## `unconstrain()`, `fit_full()` and `fit_fold()` are inherited unchanged.
 ## `stan_source()` and `fit_sampling()` differ from the base only on the
 ## generated-quantities log-likelihood path (section below).
@@ -811,7 +811,7 @@ brms_log_lik_upars <- function(bundle, obs_idx) {
 
 ## ── Physical bound of the held-out likelihood ─────────────────────────
 
-## The `y_bound()` member of [adapter_brms()]: the product over the
+## The `p_bound()` member of [adapter_brms()]: the product over the
 ## fold's observations of `brute_p_max(family, y_i, sigma_min_i)`
 ## (`R/diagnostics.R`), for LOO and LOGO folds alike.
 ##
@@ -824,7 +824,7 @@ brms_log_lik_upars <- function(bundle, obs_idx) {
 ##   bound falls back to `Inf`.
 ## * Any error gives `Inf`.
 #' @noRd
-.lb_brms_y_bound <- function(bundle, obs_idx) {
+.lb_brms_p_bound <- function(bundle, obs_idx) {
   tryCatch({
     sd <- bundle$standata
     cell <- .lb_bundle_cell(bundle)
@@ -854,7 +854,7 @@ brms_log_lik_upars <- function(bundle, obs_idx) {
       if (is.null(sv) || !length(sv) || !all(is.finite(sv))) return(NULL)
       unname(stats::quantile(sv, probs = 0.05))
     }
-    .lb_dup_fold_y_bound(fam, obs, y_at = function(i) y[i],
+    .lb_dup_fold_p_bound(fam, obs, y_at = function(i) y[i],
                          sigma_min_at = sigma_min_at)
   }, error = function(e) Inf)
 }
@@ -876,7 +876,7 @@ brms_log_lik_upars <- function(bundle, obs_idx) {
 #' * `extract_log_lik(bundle)`: [brms_extract_log_lik()].
 #' * `log_lik_upars(bundle, obs_idx)`: [brms_log_lik_upars()], the
 #'   log-likelihood at perturbed unconstrained draws that `est_psis_mm()` needs.
-#' * `y_bound(bundle, obs_idx)`: the family-aware physical bound of the
+#' * `p_bound(bundle, obs_idx)`: the family-aware physical bound of the
 #'   held-out likelihood for the brute-force truncGPD diagnostics
 #'   (`brute_p_max()` per observation, multiplied over a group).
 #'
@@ -923,6 +923,6 @@ adapter_brms <- function() {
                         if (.lb_bundle_gq_path(bundle))
                           stan_log_lik_upars(bundle, obs_idx, sig_figs = 18L)
                         else brms_log_lik_upars(bundle, obs_idx),
-    y_bound         = function(bundle, obs_idx)
-                        .lb_brms_y_bound(bundle, obs_idx)))
+    p_bound         = function(bundle, obs_idx)
+                        .lb_brms_p_bound(bundle, obs_idx)))
 }

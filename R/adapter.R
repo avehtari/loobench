@@ -2,7 +2,7 @@
 ##
 ## There are two implementations, `stan` and `brms`. Both are
 ## [adapter_base()] with these five overrides: `n_obs()`, `standata()`,
-## `extract_log_lik()`, `log_lik_upars()` and `y_bound()`. [adapter_brms()]
+## `extract_log_lik()`, `log_lik_upars()` and `p_bound()`. [adapter_brms()]
 ## overrides two more, `stan_source()` and `fit_sampling()`, for its
 ## generated-quantities log-likelihood path (seven in total).
 ## The shared members (`fit_full()`, `fit_fold()`, `log_lik_fold()`, ...)
@@ -220,8 +220,8 @@ mixture_target <- function(spec, alpha = NULL) {
 ## The family bound of one fold: the product of `brute_p_max()`
 ## (`R/diagnostics.R`) over the observations of the fold, which is the
 ## bound of `exp(log_lik_fold(bundle, obs))` for LOO and LOGO alike.
-## Both `y_bound()` members use it ([adapter_stan()], `adapter_brms()`'s
-## [.lb_brms_y_bound()]).
+## Both `p_bound()` members use it ([adapter_stan()], `adapter_brms()`'s
+## [.lb_brms_p_bound()]).
 ##
 ## Each caller keeps what differs: how it resolves the family, the
 ## response value it passes per observation (`y_at`), and the
@@ -229,7 +229,7 @@ mixture_target <- function(spec, alpha = NULL) {
 ## (`sigma_min_at`, `NULL` for no bound). A caller applies the cell's
 ## own bound ([.lb_cell_p_max()]) before it calls this function.
 #' @noRd
-.lb_dup_fold_y_bound <- function(fam, obs, y_at, sigma_min_at) {
+.lb_dup_fold_p_bound <- function(fam, obs, y_at, sigma_min_at) {
   prod(vapply(obs, function(i)
     brute_p_max(fam, y_at(i), sigma_min = sigma_min_at(i), n_g = 1L),
     numeric(1)))
@@ -288,7 +288,7 @@ mixture_target <- function(spec, alpha = NULL) {
 #'     generated quantity, or `NULL`.}
 #'   \item{`log_lik_fold(bundle, obs_idx)`}{length-`S` vector, summed
 #'     over the observations of one fold.}
-#'   \item{`y_bound(bundle, obs_idx)`}{the physical upper bound of the
+#'   \item{`p_bound(bundle, obs_idx)`}{the physical upper bound of the
 #'     held-out likelihood `exp(log_lik_fold(bundle, obs_idx))` under the
 #'     bundle's draws: `brute_p_max()` per observation, multiplied
 #'     over a LOGO group. `Inf` in the base (no bound known).}
@@ -509,7 +509,7 @@ adapter_base <- function(overrides = list()) {
   ## fallback `Inf`; the truncGPD tail is then capped by `S^k` and by the
   ## full-data bound only. [adapter_brms()] and [adapter_stan()] override
   ## it with per-family bounds.
-  self$y_bound <- function(bundle, obs_idx) Inf
+  self$p_bound <- function(bundle, obs_idx) Inf
 
   ## ── Unconstrained space (bridge sampling, moment matching) ──────
 

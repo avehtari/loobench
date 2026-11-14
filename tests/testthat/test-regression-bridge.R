@@ -188,7 +188,7 @@ test_that("est_brute gives the stored rows on the sleep fixture", {
     load_data = function(spec) list(data = data.frame(i = seq_len(fx$n_obs))),
     fit_fold = function(spec, rep_id, fold, sampling, data = NULL)
       fx$folds[[as.character(fold)]],
-    y_bound = function(bundle, obs_idx) .lb_brms_y_bound(bundle, obs_idx)))
+    p_bound = function(bundle, obs_idx) .lb_brms_p_bound(bundle, obs_idx)))
   for (f in 1:3) {
     out <- est_brute(ad, spec, fx$full, f, list(), fx$rep_id,
                            fx$sampling, memo_new())

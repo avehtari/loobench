@@ -80,7 +80,7 @@
 ##       source for `brute` and one of the two rule-B inputs.
 ##   `bias_jensen_truncgpd_brute`, `mcse_truncgpd_brute`
 ##       the truncGPD pair of [truncgpd_mcse()] on the same vector, at
-##       the family-specific physical bound `ad$y_bound()`.
+##       the family-specific physical bound `ad$p_bound()`.
 ##   `bias_jensen_truncgpd_brute_hybrid`,
 ##   `mcse_truncgpd_brute_hybrid`
 ##       the same GPD fit at the hybrid bound `min(physical, max_s
@@ -625,7 +625,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## Pareto-corrected MCSE and the leading-order Jensen bias predictor, at
 ## two bounds from one GPD fit.
 ##
-## * `p_max` is the family-specific physical bound, `ad$y_bound()`
+## * `p_max` is the family-specific physical bound, `ad$p_bound()`
 ##   (`brute_p_max()` in `R/diagnostics.R`).
 ## * `p_max_alt` is the hybrid bound `min(p_max, max_s exp(ll_full_s))`
 ##   ([.lb_hybrid_bound()]), NA when the full-fit log-likelihood is
@@ -654,8 +654,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## failure is not an error: the fallbacks are `Inf` and NA.
 #' @noRd
 .lb_bf_bounds <- function(ad, spec, bundle, obs, full, fold, memo, who) {
-  p_max <- if (is.function(ad$y_bound))
-    tryCatch(suppressWarnings(as.numeric(ad$y_bound(bundle, obs))),
+  p_max <- if (is.function(ad$p_bound))
+    tryCatch(suppressWarnings(as.numeric(ad$p_bound(bundle, obs))),
              error = function(e) Inf)
   else Inf
   if (length(p_max) != 1L || is.na(p_max) || p_max <= 0) p_max <- Inf

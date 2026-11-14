@@ -283,8 +283,8 @@ test_that("adapter_base refuses an override name outside the interface", {
   ## Every name the two adapters pass is a member.
   expect_silent(invisible(adapter_base(list(
     n_obs = f, standata = f, stan_source = f, fit_sampling = f,
-    extract_log_lik = f, log_lik_upars = f, y_bound = f))))
-  expect_true(is.function(adapter_stan()$y_bound))
+    extract_log_lik = f, log_lik_upars = f, p_bound = f))))
+  expect_true(is.function(adapter_stan()$p_bound))
   expect_true(is.function(adapter_brms()$log_lik_upars))
 })
 

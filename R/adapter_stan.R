@@ -223,7 +223,7 @@ adapter_stan <- function() {
   ## read the response; the bound of the other families does not depend
   ## on it, so `y_i = 0` is a finite placeholder there. Any error gives
   ## `Inf`.
-  y_bound <- function(bundle, obs_idx) {
+  p_bound <- function(bundle, obs_idx) {
     tryCatch({
       spec <- resolve_model(bundle$meta$cell)
       fam <- spec$family
@@ -241,7 +241,7 @@ adapter_stan <- function() {
       ## One `sigma` for every observation of the fold, and the response
       ## only for the count families; the bound of the other families
       ## does not read it, so `0` is a finite placeholder there.
-      .lb_dup_fold_y_bound(
+      .lb_dup_fold_p_bound(
         fam, obs,
         y_at = function(i)
           if (fam %in% c("poisson", "negbinomial")) y[i] else 0,
@@ -258,5 +258,5 @@ adapter_stan <- function() {
                       stan_log_lik_upars(
                         bundle, obs_idx,
                         sig_figs = .lb_gq_sig_figs((bundle$meta %||% list())$cell)),
-                    y_bound = y_bound))
+                    p_bound = p_bound))
 }
