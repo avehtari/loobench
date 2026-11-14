@@ -30,6 +30,7 @@ run_sweep(
   config = NULL,
   allow_reduced_reps = FALSE,
   keep_ckpts = FALSE,
+  keep_draws = FALSE,
   cmdstan = NULL,
   controls_file = NULL,
   dry_run = FALSE
@@ -91,6 +92,10 @@ strings or a list.}
 \item{allow_reduced_reps}{Permit \code{reps < 100}.}
 
 \item{keep_ckpts}{Keep the fold checkpoints after a rep is assembled.}
+
+\item{keep_draws}{Keep the per-draw held-out log-likelihood of every
+fold (full fit, and fold refit where \code{brute} runs) in one draws
+sidecar per rep (\code{\link[=draws_sidecar_path]{draws_sidecar_path()}}).}
 
 \item{cmdstan}{Path of a CmdStan installation.}
 

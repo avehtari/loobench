@@ -1,6 +1,6 @@
 # loobench audit
 
-Last updated: 2026-11-10
+Last updated: 2026-11-14
 
 This document defines how `loobench` scores a cross-validation
 estimator against the reference of a cell.  It covers the inputs and
@@ -113,6 +113,11 @@ An arm holds these files:
   diagnostic columns of every method that the sweep ran.
 - `<cell>_rep<NNN>_ij.rds`: the IJ sidecar, optional.  It holds the
   cell-total MCSE of the bridge methods (§2.4).
+- `<cell>_rep<NNN>_draws.rds`: the draws sidecar, optional.  A sweep
+  with `--keep-draws` writes it.  It holds the per-draw held-out
+  log-likelihood of every fold at the full-fit draws and, where `brute`
+  ran, at the fold-refit draws with the two bounds of the truncGPD
+  MCSE (`R/draws.R`).  The audit does not read it.
 - `<cell>_rep<NNN>_fitdiag.rds`: the fit-diagnostic sidecar, optional.
   A task that runs a mixture fit writes it.  It holds, per mixture fit
   (`mix` and `mix_bal`), the largest rhat and the smallest `ess_bulk`

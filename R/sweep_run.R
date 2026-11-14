@@ -75,6 +75,7 @@
                   "reclaimed by re-running the same command."),
            inodes$n, args$root, inodes$warn_at)
   lb_log("  keep_ckpts = %s", args$keep_ckpts)
+  lb_log("  keep_draws = %s", isTRUE(args$keep_draws))
   if (any(plan$week_long))
     lb_log("NOTE: week-long cell(s): %s (inst/manifest/README.md cost basis)",
            paste(names(plan$week_long)[plan$week_long], collapse = ","))
@@ -207,6 +208,9 @@
     ## (the `/scratch` inode quota). Only `--keep-ckpts` keeps the
     ## fold checkpoints.
     assemble = TRUE, remove_ckpts = !isTRUE(args$keep_ckpts),
+    ## `--keep-draws`: the daemons put the per-draw values on the fold
+    ## checkpoints, and the assembly writes the draws sidecar (R/draws.R).
+    keep_draws = isTRUE(args$keep_draws),
     pkg_dir = normalizePath(pkg_dir),
     setup_expr = daemon_setup_expr(normalizePath(pkg_dir)),
     cmdstan = if (is.na(args$cmdstan)) NULL else args$cmdstan,
@@ -396,7 +400,8 @@
       if (!task_done(d, cl$spec, r, nf)) next
       ok <- tryCatch({
         assemble_per_rep(d, cl$spec, r, nf, columns = cols,
-                         remove_ckpts = !isTRUE(args$keep_ckpts))
+                         remove_ckpts = !isTRUE(args$keep_ckpts),
+                         keep_draws = isTRUE(args$keep_draws))
         TRUE
       }, error = function(e) {
         lb_log("assemble %s rep %d: %s (checkpoints kept)", cl$id, r,

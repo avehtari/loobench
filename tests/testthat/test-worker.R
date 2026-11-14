@@ -1010,6 +1010,177 @@ test_that("a used-up daemon still declines a task it cannot finish", {
   expect_true(is.na(.lb_runtime_walltime_sec(list(time = "nonsense"))))
 })
 
+# ── keep_draws: the draws sidecar ──────────────────────────────────────
+
+## A full-fit log-likelihood matrix of S = 200 draws and 3 observations,
+## and an adapter that reads fold columns from it.
+DRAWS_LL <- local({
+  set.seed(42L)
+  matrix(stats::rnorm(600, -1), 200, 3)
+})
+
+draws_adapter <- function(state = NULL) {
+  ad <- stub_adapter(state)
+  ad$log_lik_fold <- function(bundle, obs)
+    rowSums(as.matrix(bundle$log_lik)[, obs, drop = FALSE])
+  ad$extract_log_lik <- function(bundle) DRAWS_LL
+  ad
+}
+
+## The fold-refit vector of the stub `brute`: a known shift of the
+## full-fit column.
+brute_ll <- function(fold) DRAWS_LL[, fold] - 0.5
+
+stub_brute <- function() {
+  function(ad, spec, full, fold, config, rep_id, sampling, memo) {
+    fold <- as.integer(fold)
+    memo_get(memo, sprintf("brute_fold%s", format(fold)), function()
+      list(log_lik = brute_ll(fold), n_chains = 4L, p_max = 1,
+           p_max_full = 0.5 + fold))
+    list(elpd_brute = -2, mcse_brute = 0.1, k_brute = 0.2,
+         bias_jensen_truncgpd_brute = -0.01, mcse_truncgpd_brute = 0.1,
+         bias_jensen_truncgpd_brute_hybrid = -0.01,
+         mcse_truncgpd_brute_hybrid = 0.1, k_truncgpd_brute = 0.2)
+  }
+}
+
+draws_runtime <- function(keep = TRUE, brute = TRUE) {
+  est <- list(psis = stub_psis())
+  if (brute) est$brute <- stub_brute()
+  list(adapter = draws_adapter(), estimators = est, keep_draws = keep)
+}
+
+## Run `fold_set` of rep 1 with the draws stubs.
+draws_task <- function(d, m, fold_set = 1:3, keep = TRUE, brute = TRUE)
+  quiet_run(run_task(SPEC, m, 1L, fold_set, d, SAMP,
+                     runtime = draws_runtime(keep, brute)))
+
+assemble3 <- function(d, m, keep_draws = TRUE, remove = TRUE, columns = schema_for(m))
+  quiet_run(assemble_per_rep(d, SPEC, 1L, 3L, columns = columns,
+                             remove_ckpts = remove, keep_draws = keep_draws))
+
+ckpt_dir <- function(d) dirname(fold_ckpt_path(d, SPEC, 1L, 1L))
+
+test_that("keep_draws writes a draws sidecar and keeps the per-rep file", {
+  d1 <- new_tempdir()
+  d2 <- new_tempdir()
+  m <- c("psis", "brute")
+  draws_task(d1, m, keep = TRUE)
+  draws_task(d2, m, keep = FALSE)
+  expect_false(is.null(attr(readRDS(fold_ckpt_path(d1, SPEC, 1L, 2L)), "draws")))
+  expect_null(attr(readRDS(fold_ckpt_path(d2, SPEC, 1L, 2L)), "draws"))
+  assemble3(d1, m, keep_draws = TRUE)
+  assemble3(d2, m, keep_draws = FALSE)
+  ## The per-rep file does not change with the flag.
+  expect_identical(readRDS(per_rep_path(d1, SPEC, 1L)),
+                   readRDS(per_rep_path(d2, SPEC, 1L)))
+  expect_false(file.exists(draws_sidecar_path(d2, SPEC, 1L)))
+  side <- readRDS(draws_sidecar_path(d1, SPEC, 1L))
+  expect_identical(side$cell, "sleep")
+  expect_identical(side$rep_id, 1L)
+  expect_identical(side$S, 200L)
+  expect_identical(side$folds, 1:3)
+  expect_equal(side$log_lik_full, DRAWS_LL)
+  expect_equal(side$brute$log_lik, DRAWS_LL - 0.5)
+  expect_equal(side$brute$p_max, c(1, 1, 1))
+  expect_equal(side$brute$p_max_full, c(1.5, 2.5, 3.5))
+  expect_identical(side$brute$n_chains, rep(4L, 3L))
+  ## The checkpoints are pruned after the sidecar is on disk.
+  expect_false(dir.exists(ckpt_dir(d1)))
+})
+
+test_that("the per-rep file has no draws attribute without a column set", {
+  d1 <- new_tempdir()
+  d2 <- new_tempdir()
+  draws_task(d1, "psis", keep = TRUE, brute = FALSE)
+  draws_task(d2, "psis", keep = FALSE, brute = FALSE)
+  assemble3(d1, "psis", keep_draws = TRUE, columns = NULL)
+  assemble3(d2, "psis", keep_draws = FALSE, columns = NULL)
+  expect_null(attr(readRDS(per_rep_path(d1, SPEC, 1L)), "draws"))
+  expect_identical(readRDS(per_rep_path(d1, SPEC, 1L)),
+                   readRDS(per_rep_path(d2, SPEC, 1L)))
+  expect_true(file.exists(draws_sidecar_path(d1, SPEC, 1L)))
+})
+
+test_that("a sweep without brute keeps the full-fit draws only", {
+  d <- new_tempdir()
+  draws_task(d, "psis", brute = FALSE)
+  assemble3(d, "psis", remove = FALSE)
+  side <- readRDS(draws_sidecar_path(d, SPEC, 1L))
+  expect_null(side$brute)
+  expect_equal(side$log_lik_full, DRAWS_LL)
+})
+
+test_that("a rep split over tasks gets one sidecar from all its folds", {
+  d <- new_tempdir()
+  draws_task(d, "psis", fold_set = 1:2, brute = FALSE)
+  draws_task(d, "psis", fold_set = 3L, brute = FALSE)
+  assemble3(d, "psis")
+  expect_equal(readRDS(draws_sidecar_path(d, SPEC, 1L))$log_lik_full, DRAWS_LL)
+})
+
+test_that("a fold without draws keeps the checkpoints and writes no sidecar", {
+  ## Fold 1 is the one without draws, so a test of the first checkpoint
+  ## alone would miss it.
+  for (gone in c(1L, 2L)) {
+    d <- new_tempdir()
+    draws_task(d, "psis", brute = FALSE)
+    p <- fold_ckpt_path(d, SPEC, 1L, gone)
+    df <- readRDS(p)
+    attr(df, "draws") <- NULL
+    saveRDS(df, p)
+    assemble3(d, "psis")
+    expect_true(file.exists(per_rep_path(d, SPEC, 1L)))
+    expect_false(file.exists(draws_sidecar_path(d, SPEC, 1L)))
+    expect_true(file.exists(p), info = sprintf("fold %d", gone))
+  }
+})
+
+test_that("an assembly without keep_draws prunes checkpoints that carry draws", {
+  d <- new_tempdir()
+  draws_task(d, "psis", brute = FALSE)
+  assemble3(d, "psis", keep_draws = FALSE)
+  expect_false(file.exists(draws_sidecar_path(d, SPEC, 1L)))
+  expect_false(dir.exists(ckpt_dir(d)))
+})
+
+test_that("a new assembly replaces an older draws sidecar", {
+  d <- new_tempdir()
+  draws_task(d, c("psis", "brute"))
+  safe_saveRDS(list(old = TRUE), draws_sidecar_path(d, SPEC, 1L))
+  assemble3(d, c("psis", "brute"))
+  side <- readRDS(draws_sidecar_path(d, SPEC, 1L))
+  expect_null(side$old)
+  expect_equal(side$brute$log_lik, DRAWS_LL - 0.5)
+})
+
+test_that("a failed rewrite removes the older sidecar and the next assembly keeps the checkpoints", {
+  d <- new_tempdir()
+  draws_task(d, "psis", brute = FALSE)
+  safe_saveRDS(list(old = TRUE), draws_sidecar_path(d, SPEC, 1L))
+  p <- fold_ckpt_path(d, SPEC, 1L, 3L)
+  df <- readRDS(p)
+  attr(df, "draws") <- NULL
+  saveRDS(df, p)
+  assemble3(d, "psis")
+  expect_false(file.exists(draws_sidecar_path(d, SPEC, 1L)))
+  ## The second call takes the "already assembled" branch.
+  assemble3(d, "psis")
+  expect_false(file.exists(draws_sidecar_path(d, SPEC, 1L)))
+  expect_true(file.exists(p))
+})
+
+test_that("an assembled rep gets its missing sidecar before the prune", {
+  d <- new_tempdir()
+  draws_task(d, "psis", brute = FALSE)
+  assemble3(d, "psis", remove = FALSE)
+  unlink(draws_sidecar_path(d, SPEC, 1L))
+  ## The per-rep file exists, so this is the "already assembled" branch.
+  assemble3(d, "psis")
+  expect_equal(readRDS(draws_sidecar_path(d, SPEC, 1L))$log_lik_full, DRAWS_LL)
+  expect_false(dir.exists(ckpt_dir(d)))
+})
+
 test_that("a 24 h daemon runs a task whose folds are slow", {
   ## End to end through `run_task()`: nothing declines, every fold is
   ## computed, and the per-fold wall times of this task control the guard

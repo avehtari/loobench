@@ -16,6 +16,8 @@
 ##   IJ sidecar       <out_dir>/<cell>_rep<NNN>_ij.rds                1 list
 ##   fitdiag sidecar  <out_dir>/<cell>_rep<NNN>_fitdiag.rds           1 list
 ##   per-rep file     <out_dir>/<cell>_rep<NNN>.rds    (assemble_per_rep)
+##   draws sidecar    <out_dir>/<cell>_rep<NNN>_draws.rds  (assemble_per_rep,
+##                    only with runtime$keep_draws; R/draws.R)
 ##
 ## A fold in which any method failed persists nothing. A persisted error
 ## row would make the next attempt find the checkpoint and skip the
@@ -753,6 +755,9 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
 #'     \item{`config`}{named by method id; merged into the registry
 #'       `config` of that method. This is how a sweep turns
 #'       `cvbridge$ij_mcse` on without editing the registry.}
+#'     \item{`keep_draws`}{`TRUE` puts the per-draw values of each fold
+#'       on its checkpoint (attribute `"draws"`, `R/draws.R`), and
+#'       [assemble_per_rep()] writes them to [draws_sidecar_path()].}
 #'     \item{`adapter`}{Test only. Replaces `adapter_for(spec$class)`.}
 #'     \item{`estimators`}{Test only. Named by method id; replaces that
 #'       entry's `estimate` function.}
@@ -891,6 +896,20 @@ run_task <- function(spec, methods, rep_id, fold_set, out_dir, sampling,
       attr(df, "ij_terms") <- ij
       harvest[[as.character(fold)]] <- ij
     }
+    ## `keep_draws`: the per-draw values of the fold are stored as an
+    ## attribute of the checkpoint; `assemble_per_rep()` writes them to
+    ## the draws sidecar (`R/draws.R`). The memo still holds them here
+    ## (purged below). As for the fit-diagnostic sidecar, a failure gives
+    ## a log line and does not fail the fold.
+    if (isTRUE(runtime[["keep_draws"]])) {
+      dr <- tryCatch(.lb_fold_draws(ad, spec, full, fold, memo, n_chains_full),
+                     error = function(e) {
+                       lb_log("[task] %s: draws not kept (%s)", ctx,
+                              conditionMessage(e))
+                       NULL
+                     })
+      if (!is.null(dr)) attr(df, "draws") <- dr
+    }
     safe_saveRDS(df, ckpt)
     assert_schema(df, methods, ctx = ctx, out_dir = out_dir)
     walls <- c(walls, as.numeric(difftime(Sys.time(), t_fold, units = "secs")))
@@ -1003,13 +1022,19 @@ run_task <- function(spec, methods, rep_id, fold_set, out_dir, sampling,
 #'   why. This saves inodes on the cluster file system: the largest
 #'   cells write 1000 folds x 100 reps, and `/scratch` is capped at
 #'   about 1 M inodes. The prune never deletes the only copy of the
-#'   work. The sidecars `<cell>_rep<NNN>_ij.rds` and
-#'   `<cell>_rep<NNN>_fitdiag.rds` are next to the directory, not in it,
-#'   and stay after the prune.
+#'   work. The sidecars `<cell>_rep<NNN>_ij.rds`,
+#'   `<cell>_rep<NNN>_fitdiag.rds` and `<cell>_rep<NNN>_draws.rds` are
+#'   next to the directory, not in it, and stay after the prune.
+#' @param keep_draws Write the draws sidecar ([draws_sidecar_path()])
+#'   from the `"draws"` attributes of the fold checkpoints (a sweep with
+#'   `keep_draws = TRUE`). If the sidecar cannot be written (a fold has no
+#'   draws), the checkpoints are kept, with a log line. With `FALSE`, any
+#'   draws on the checkpoints are not kept.
 #' @return Invisibly, the path of the per-rep file.
 #' @export
 assemble_per_rep <- function(out_dir, spec, rep_id, n_folds,
-                             columns = NULL, remove_ckpts = FALSE) {
+                             columns = NULL, remove_ckpts = FALSE,
+                             keep_draws = FALSE) {
   spec <- resolve_model(spec)
   rep_id <- suppressWarnings(as.integer(rep_id))
   nf <- suppressWarnings(as.integer(n_folds))
@@ -1031,7 +1056,19 @@ assemble_per_rep <- function(out_dir, spec, rep_id, n_folds,
       ## still uses inodes on the cluster file system. Prune them here, but
       ## only when the directory is complete: a partial one means a task
       ## is writing into it now, and this function must not delete it.
-      if (isTRUE(remove_ckpts) && all(file.exists(paths)))
+      ## A rep assembled without its draws sidecar (an earlier write
+      ## failed): write it from the checkpoints first, and keep them if
+      ## that fails again.
+      drawn <- NA
+      if (isTRUE(keep_draws) && all(file.exists(paths)) &&
+            !file.exists(draws_sidecar_path(out_dir, spec, rep_id))) {
+        rd <- lapply(paths, function(p) tryCatch(readRDS(p), error = function(e) NULL))
+        drawn <- .lb_write_draws_sidecar(
+          lapply(rd, function(r) attr(r, "draws")),
+          as.integer(rd[[1L]]$S %||% NA_integer_), out_dir, spec, rep_id)
+      }
+      if (isTRUE(remove_ckpts) && all(file.exists(paths)) &&
+            !identical(drawn, FALSE))
         .lb_prune_ckpts(dirname(paths[[1L]]), out, spec, rep_id, nf)
       return(invisible(out))
     }
@@ -1049,6 +1086,14 @@ assemble_per_rep <- function(out_dir, spec, rep_id, n_folds,
       stop(sprintf("assemble_per_rep(%s rep %d): fold %d checkpoint is not a one-row data.frame",
                    spec$id, rep_id, f))
     rd
+  })
+  ## The `"draws"` records (`R/draws.R`), removed from the frames: the
+  ## column subset below drops attributes, but `rbind()` of the
+  ## unsubset frames would keep those of the first fold.
+  draws <- lapply(rows, function(r) attr(r, "draws"))
+  rows <- lapply(rows, function(r) {
+    attr(r, "draws") <- NULL
+    r
   })
 
   stored <- vapply(rows, function(r) as.integer(r$fold %||% NA_integer_),
@@ -1103,7 +1148,17 @@ assemble_per_rep <- function(out_dir, spec, rep_id, n_folds,
   safe_saveRDS(df, out)
   lb_log("[assemble] %s rep %d: %d fold(s) x %d column(s) -> %s", spec$id,
          rep_id, nrow(df), ncol(df), out)
-  if (isTRUE(remove_ckpts))
+  ## `keep_draws`: the draws sidecar is written again from the
+  ## checkpoints, and a failed write keeps the checkpoints. Without
+  ## `keep_draws` any draws on the checkpoints are not kept.
+  drawn <- if (isTRUE(keep_draws))
+             .lb_write_draws_sidecar(draws, as.integer(df$S[[1L]]), out_dir,
+                                     spec, rep_id)
+           else NA
+  if (!isTRUE(keep_draws) && any(!vapply(draws, is.null, logical(1))))
+    lb_log("[assemble] %s rep %d: the draws on the checkpoints are not kept (no keep_draws)",
+           spec$id, rep_id)
+  if (isTRUE(remove_ckpts) && !identical(drawn, FALSE))
     .lb_prune_ckpts(dirname(paths[[1L]]), out, spec, rep_id, nf)
   invisible(out)
 }

@@ -33,7 +33,9 @@ daemons.}
 \code{cancel_interval_sec}, \code{idletime_ms}, \code{daemon_walltime_min_ms},
 \code{task_wall_sample}, \code{poll_interval_sec}, \code{progress_interval_sec},
 \code{squeue_cmd}, \code{scancel_cmd}, \code{assemble}, \code{remove_ckpts},
-\code{assemble_max_tries}. Everything in it also reaches the daemons, so
+\code{keep_draws} (the assembly writes the draws sidecar; the daemons
+store the draws on the checkpoints), \code{assemble_max_tries}.
+Everything in it also reaches the daemons, so
 keep it small and serializable.}
 }
 \value{

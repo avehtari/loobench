@@ -492,7 +492,11 @@ the moment-matching tail rule, `METHODS.md` §4).  A launch that would
 resume a directory with another sampler setting, another method
 setting or another definition of a user method stops before it writes.
 The sweep deletes the checkpoint directory of each rep when it
-assembles the per-rep file, unless you give `--keep-ckpts`.
+assembles the per-rep file, unless you give `--keep-ckpts`.  With
+`--keep-draws` the sweep also keeps the per-draw held-out
+log-likelihood of every fold in one draws sidecar per rep
+(`<cell>_rep<NNN>_draws.rds`, `R/draws.R`); it needs
+`8 S n_folds` bytes per rep, twice that when `brute` runs.
 
 ## Build the audit
 

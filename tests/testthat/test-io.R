@@ -114,12 +114,15 @@ test_that("the sidecar paths sit next to the per-rep file", {
   ## The name rule of every reader of per-rep files: the file name ends
   ## at `.rds` right after the rep digits. A sidecar does not, so it is
   ## not read as a per-rep file.
+  expect_identical(draws_sidecar_path(dir, spec, 7),
+                   file.path(dir, "sleep_group_rep007_draws.rds"))
   side <- basename(c(ij_sidecar_path(dir, spec, 7),
-                     fitdiag_sidecar_path(dir, spec, 7)))
+                     fitdiag_sidecar_path(dir, spec, 7),
+                     draws_sidecar_path(dir, spec, 7)))
   expect_false(any(grepl("^.+_rep[0-9]+\\.rds$", side)))
   expect_false(any(grepl(LB_REP_OUTPUT_PATTERN, side)))
   ## The IJ reader takes the IJ sidecar alone.
-  expect_identical(grepl("^.+_rep[0-9]+_ij\\.rds$", side), c(TRUE, FALSE))
+  expect_identical(grepl("^.+_rep[0-9]+_ij\\.rds$", side), c(TRUE, FALSE, FALSE))
   expect_true(grepl("^.+_rep[0-9]+\\.rds$",
                     basename(per_rep_path(dir, spec, 7))))
 })

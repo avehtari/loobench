@@ -34,6 +34,9 @@ string of this job's end; read by \code{.lb_slurm_time_left()}.}
 \item{\code{config}}{named by method id; merged into the registry
 \code{config} of that method. This is how a sweep turns
 \code{cvbridge$ij_mcse} on without editing the registry.}
+\item{\code{keep_draws}}{\code{TRUE} puts the per-draw values of each fold
+on its checkpoint (attribute \code{"draws"}, \code{R/draws.R}), and
+\code{\link[=assemble_per_rep]{assemble_per_rep()}} writes them to \code{\link[=draws_sidecar_path]{draws_sidecar_path()}}.}
 \item{\code{adapter}}{Test only. Replaces \code{adapter_for(spec$class)}.}
 \item{\code{estimators}}{Test only. Named by method id; replaces that
 entry's \code{estimate} function.}

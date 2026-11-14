@@ -382,7 +382,8 @@
     ok <- tryCatch({
       assemble_per_rep(it$out_dir, spec, it$rep_id, it$n_folds,
                        columns = it$columns,
-                       remove_ckpts = isTRUE(st$REMOVE_CKPTS))
+                       remove_ckpts = isTRUE(st$REMOVE_CKPTS),
+                       keep_draws = isTRUE(st$KEEP_DRAWS))
       TRUE
     }, error = function(e) {
       lb_log("assemble %s rep %d: %s (checkpoints kept)", it$cell, it$rep_id,
@@ -1071,6 +1072,8 @@ compute_launch_args <- function(st) {
   ## it with `--keep-ckpts`.
   st$ASSEMBLE <- !identical(runtime$assemble, FALSE)
   st$REMOVE_CKPTS <- !identical(runtime$remove_ckpts, FALSE)
+  ## `--keep-draws`: the assembly writes the draws sidecar (R/draws.R).
+  st$KEEP_DRAWS <- isTRUE(runtime[["keep_draws"]])
   st$ASSEMBLE_MAX_TRIES <- as.integer(runtime$assemble_max_tries %||% 3L)
   st$assembled <- new.env(parent = emptyenv())
   st$assemble_fail <- new.env(parent = emptyenv())
@@ -1388,7 +1391,9 @@ run_task_on_daemon <- function(task_row, pkg_dir, runtime = list()) {
 #'   `cancel_interval_sec`, `idletime_ms`, `daemon_walltime_min_ms`,
 #'   `task_wall_sample`, `poll_interval_sec`, `progress_interval_sec`,
 #'   `squeue_cmd`, `scancel_cmd`, `assemble`, `remove_ckpts`,
-#'   `assemble_max_tries`. Everything in it also reaches the daemons, so
+#'   `keep_draws` (the assembly writes the draws sidecar; the daemons
+#'   store the draws on the checkpoints), `assemble_max_tries`.
+#'   Everything in it also reaches the daemons, so
 #'   keep it small and serializable.
 #' @return Invisibly, a list with `n_tasks`, `n_done`, `n_failed`,
 #'   `n_retired`, `n_requeued`, `n_attempts` and `n_assembled`.

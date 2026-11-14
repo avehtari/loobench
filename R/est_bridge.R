@@ -717,7 +717,10 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   ll_fold <- as.numeric(ad$log_lik_fold(fold_b, obs))
   n_chains <- .lb_n_chains(sampling, fold_b)
   bd <- .lb_bf_bounds(ad, spec, fold_b, obs, full, fold, memo, who)
-  c(list(obs = obs, bundle = fold_b, log_lik = ll_fold, n_chains = n_chains),
+  ## `p_max` and `p_max_full` stay in the memoized result, so that the
+  ## draws sidecar (`R/draws.R`) can store the bounds with the draws.
+  c(list(obs = obs, bundle = fold_b, log_lik = ll_fold, n_chains = n_chains,
+         p_max = bd$p_max, p_max_full = bd$p_max_full),
     .lb_bf_vector_stats(ll_fold, n_chains, p_max = bd$p_max,
                         p_max_full = bd$p_max_full))
 }

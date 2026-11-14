@@ -15,7 +15,8 @@ LB_SWEEP_VALUE_FLAGS <- c("--models", "--methods", "--S", "--reps",
                           "--config", "--cells-file", "--methods-file",
                           "--site-file")
 LB_SWEEP_SWITCHES    <- c("--test", "--dry-run", "--ij-mcse",
-                          "--allow-reduced-reps", "--keep-ckpts", "--help")
+                          "--allow-reduced-reps", "--keep-ckpts",
+                          "--keep-draws", "--help")
 ## `.lb_sweep_sites()` (the site names without a site file) is in R/site.R.
 
 ## Default worker cap of one master (see `--workers` above).
@@ -32,7 +33,7 @@ LB_SWEEP_USAGE <- paste(
   "         [--site cluster|local | --site-file site.R] [--controls-file F]",
   "         [--cmdstan PATH]",
   "         [--test] [--dry-run] [--manifest-row K]",
-  "         [--allow-reduced-reps] [--keep-ckpts] [--ij-mcse] [--sig-figs N]",
+  "         [--allow-reduced-reps] [--keep-ckpts] [--keep-draws] [--ij-mcse] [--sig-figs N]",
   "         [--config <method>.<key>=<value>[,...]] [--cells-file cells.R]",
   "         [--methods-file methods.R]",
   "--cells-file F registers the model_entry() cells of the R file F first.",
@@ -421,6 +422,7 @@ parse_sweep_args <- function(argv,
        ij_mcse = isTRUE(ij_mcse), sig_figs = sig_figs,
        config = lb_parse_config(if (given("--config")) val("--config") else NULL),
        allow_reduced_reps = allow_reduced, keep_ckpts = given("--keep-ckpts"),
+       keep_draws = given("--keep-draws"),
        test = test, dry_run = dry_run, help = help,
        warnings = warn, argv = argv)
 }
@@ -741,41 +743,45 @@ lb_plan_S_label <- function(args, plan) {
 ## @param rep_ids the rep ids of the launch.
 ## @return A named list for [write_sweep_manifest()].
 lb_sweep_manifest_entry <- function(args, plan, cl, rep_ids) {
-  list(cells = cl$id, methods = cl$methods, S = cl$S, reps = args$reps,
-       root = args$root, site = args$site,
-       selection = list(models = args$models, methods = args$methods),
-       reps_from = args$reps_from, rep_ids = range(rep_ids), tag = args$tag,
-       workers = plan$workers, batch_size = cl$batch_size,
-       n_folds = cl$n_folds, tasks = cl$tasks,
-       time = plan$time, mem = plan$mem, cpus = plan$cpus,
-       job_name = plan$job_name, claim_cpu_min = plan$claim_cpu_min,
-       test = args$test, dry_run = args$dry_run,
-       sig_figs = if (is.na(args$sig_figs)) NULL else args$sig_figs,
-       config = args$config,
-       cmdstan = if (is.na(args$cmdstan)) NULL else args$cmdstan,
-       ## The sampler of the cell's fits (`lb_cell_sampler()`); a
-       ## resume into this directory must use the same
-       ## (`lb_sampler_conflict()`).
-       sampler = lb_cell_sampler(args, cl),
-       ## The method settings of this cell that change the reported
-       ## values: the moment-matching tail rule. A resume with another
-       ## value stops (`lb_mm_tail_conflict()`). NULL when no method of
-       ## the cell has such a setting.
-       method_settings = lb_sweep_method_settings(cl$methods, args$config),
-       ## A user cell: its model_entry() and, when it came from a cells
-       ## file, the file and its md5, so that the definition of a
-       ## finished sweep can be read back. NULL for a built-in cell.
-       user_cell = lb_sweep_user_cell(args$user_cells, cl$id),
-       ## The user methods of this cell: the definition of each one, so
-       ## that a resume with another definition stops
-       ## (`lb_user_method_conflict()`). NULL when the cell runs
-       ## built-in methods only.
-       user_methods = lb_sweep_user_methods(args$user_methods, cl$methods),
-       ## A site of the user (`site_entry()`, `read_site()`): its fields
-       ## and, from a site file, the file and its md5. NULL for a site
-       ## name.
-       site_def = lb_sweep_site_record(args$site_def),
-       argv = args$argv)
+  e <- list(cells = cl$id, methods = cl$methods, S = cl$S, reps = args$reps,
+            root = args$root, site = args$site,
+            selection = list(models = args$models, methods = args$methods),
+            reps_from = args$reps_from, rep_ids = range(rep_ids), tag = args$tag,
+            workers = plan$workers, batch_size = cl$batch_size,
+            n_folds = cl$n_folds, tasks = cl$tasks,
+            time = plan$time, mem = plan$mem, cpus = plan$cpus,
+            job_name = plan$job_name, claim_cpu_min = plan$claim_cpu_min,
+            test = args$test, dry_run = args$dry_run,
+            sig_figs = if (is.na(args$sig_figs)) NULL else args$sig_figs,
+            config = args$config,
+            cmdstan = if (is.na(args$cmdstan)) NULL else args$cmdstan,
+            ## The sampler of the cell's fits (`lb_cell_sampler()`); a
+            ## resume into this directory must use the same
+            ## (`lb_sampler_conflict()`).
+            sampler = lb_cell_sampler(args, cl),
+            ## The method settings of this cell that change the reported
+            ## values: the moment-matching tail rule. A resume with another
+            ## value stops (`lb_mm_tail_conflict()`). NULL when no method of
+            ## the cell has such a setting.
+            method_settings = lb_sweep_method_settings(cl$methods, args$config),
+            ## A user cell: its model_entry() and, when it came from a cells
+            ## file, the file and its md5, so that the definition of a
+            ## finished sweep can be read back. NULL for a built-in cell.
+            user_cell = lb_sweep_user_cell(args$user_cells, cl$id),
+            ## The user methods of this cell: the definition of each one, so
+            ## that a resume with another definition stops
+            ## (`lb_user_method_conflict()`). NULL when the cell runs
+            ## built-in methods only.
+            user_methods = lb_sweep_user_methods(args$user_methods, cl$methods),
+            ## A site of the user (`site_entry()`, `read_site()`): its fields
+            ## and, from a site file, the file and its md5. NULL for a site
+            ## name.
+            site_def = lb_sweep_site_record(args$site_def),
+            argv = args$argv)
+  ## `--keep-draws`: the reps of this launch write a draws sidecar. The
+  ## field is absent without the flag, so other manifests do not change.
+  if (isTRUE(args$keep_draws)) e$keep_draws <- TRUE
+  e
 }
 
 ## The manifest record of a site entry, or NULL for a site name.

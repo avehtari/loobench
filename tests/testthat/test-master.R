@@ -1262,6 +1262,40 @@ test_that("runtime$remove_ckpts = FALSE assembles without pruning", {
   expect_false(file.exists(per_rep_path(d2, spec, 1L)))
 })
 
+test_that("runtime$keep_draws makes the master assembly write the draws sidecar", {
+  spec <- resolve_model("sleep")
+  ## Checkpoints with the `"draws"` record of `.lb_fold_draws()`; fold
+  ## `bare` has none.
+  ckpts_with_draws <- function(d, bare = integer(0)) {
+    for (f in 1:3) {
+      write_schema_ckpt(d, spec, 1L, f)
+      if (f %in% bare) next
+      p <- fold_ckpt_path(d, spec, 1L, f)
+      df <- readRDS(p)
+      attr(df, "draws") <- list(fold = f, n_chains = 4L,
+                                log_lik_full = rep(-f, 8L), brute = NULL)
+      saveRDS(df, p)
+    }
+  }
+  d <- new_tempdir()
+  ckpts_with_draws(d)
+  st <- .lb_master_state(2L, NULL, list(keep_draws = TRUE), "local", "j")
+  quiet <- capture.output(
+    expect_equal(.lb_assemble_ready(st, .lb_assembly_index(fake_task_frame(d, rep_ids = 1L))), 1L))
+  side <- readRDS(draws_sidecar_path(d, spec, 1L))
+  expect_equal(side$log_lik_full, matrix(rep(-(1:3), each = 8L), 8L, 3L))
+  expect_false(dir.exists(dirname(fold_ckpt_path(d, spec, 1L, 1L))))
+
+  ## A fold without draws: no sidecar, and the checkpoints stay.
+  d2 <- new_tempdir()
+  ckpts_with_draws(d2, bare = 2L)
+  st2 <- .lb_master_state(2L, NULL, list(keep_draws = TRUE), "local", "j")
+  quiet <- capture.output(
+    .lb_assemble_ready(st2, .lb_assembly_index(fake_task_frame(d2, rep_ids = 1L))))
+  expect_false(file.exists(draws_sidecar_path(d2, spec, 1L)))
+  expect_true(dir.exists(dirname(fold_ckpt_path(d2, spec, 1L, 1L))))
+})
+
 test_that("a cell that the registry does not know is logged once", {
   d <- new_tempdir()
   spec <- resolve_model("sleep")

@@ -44,7 +44,8 @@
                            sig_figs, extra, smoke, reps_from, tag, root, site,
                            workers, batch_size, time, mem, cpus, job_name,
                            ij_mcse, config, allow_reduced_reps,
-                           keep_ckpts = FALSE, cmdstan = NULL,
+                           keep_ckpts = FALSE, keep_draws = FALSE,
+                           cmdstan = NULL,
                            controls_file = NULL, dry_run = FALSE,
                            user_methods = list(),
                            given = list(), call_text = "") {
@@ -118,7 +119,8 @@
        manifest_row = NA_integer_, reps_source = if (smoke) "test" else "argument",
        ij_mcse = isTRUE(ij_mcse), sig_figs = NA_integer_, config = config,
        allow_reduced_reps = isTRUE(allow_reduced_reps),
-       keep_ckpts = isTRUE(keep_ckpts), test = smoke, dry_run = isTRUE(dry_run),
+       keep_ckpts = isTRUE(keep_ckpts), keep_draws = isTRUE(keep_draws),
+       test = smoke, dry_run = isTRUE(dry_run),
        help = FALSE, warnings = warn, argv = call_text, sampler_patch = patch)
 }
 
@@ -223,6 +225,9 @@ plan_sweep <- function(cells, methods = "headline", reps = 100L,
 #'
 #' @inheritParams plan_sweep
 #' @param keep_ckpts Keep the fold checkpoints after a rep is assembled.
+#' @param keep_draws Keep the per-draw held-out log-likelihood of every
+#'   fold (full fit, and fold refit where `brute` runs) in one draws
+#'   sidecar per rep ([draws_sidecar_path()]).
 #' @param cmdstan Path of a CmdStan installation.
 #' @param controls_file Path of the live controls file of a SLURM sweep.
 #' @param dry_run Plan, write the sweep manifest into a temporary root,
@@ -242,6 +247,7 @@ run_sweep <- function(cells, methods = "headline", reps = 100L,
                       mem = NULL, cpus = NULL, job_name = NULL,
                       ij_mcse = FALSE, config = NULL,
                       allow_reduced_reps = FALSE, keep_ckpts = FALSE,
+                      keep_draws = FALSE,
                       cmdstan = NULL, controls_file = NULL, dry_run = FALSE) {
   given <- list(reps = !missing(reps), chains = !missing(chains),
                 iter_warmup = !missing(iter_warmup),
@@ -254,7 +260,8 @@ run_sweep <- function(cells, methods = "headline", reps = 100L,
                          adapt_delta, max_treedepth, sig_figs, list(...), smoke,
                          reps_from, tag, root, site, workers, batch_size, time,
                          mem, cpus, job_name, ij_mcse, config, allow_reduced_reps,
-                         keep_ckpts = keep_ckpts, cmdstan = cmdstan,
+                         keep_ckpts = keep_ckpts, keep_draws = keep_draws,
+                         cmdstan = cmdstan,
                          controls_file = controls_file, dry_run = dry_run,
                          user_methods = ma$entries, given = given,
                          call_text = paste(deparse(match.call()), collapse = " "))

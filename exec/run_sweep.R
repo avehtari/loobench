@@ -13,7 +13,7 @@
 ##     [--workers N --batch-size B --time HH:MM:SS --mem 8G --cpus 4 --job-name J]
 ##     [--site cluster|local] [--controls-file F] [--cmdstan PATH]
 ##     [--test] [--dry-run] [--manifest-row K] [--allow-reduced-reps]
-##     [--keep-ckpts] [--ij-mcse] [--sig-figs N] [--cells-file cells.R]
+##     [--keep-ckpts] [--keep-draws] [--ij-mcse] [--sig-figs N] [--cells-file cells.R]
 ##     [--methods-file methods.R]
 ##
 ## Exit status:
@@ -120,6 +120,20 @@
 ##                        one inode per fold per rep for the whole
 ##                        sweep, and a large sweep can use up the
 ##                        `/scratch` inode quota.
+##   --keep-draws         keep the per-draw values: each rep also writes
+##                        `<cell>_rep<NNN>_draws.rds` (`R/draws.R`) with
+##                        the held-out log-likelihood of every fold at the
+##                        full-fit draws and, where `brute` runs, at the
+##                        fold-refit draws with its two bounds. One file
+##                        per rep of 8 S n_folds bytes, twice that with
+##                        `brute` (34 MB per matrix for 262 folds at
+##                        S = 16000). The fold checkpoints hold the same
+##                        values until the rep is assembled. A rep that
+##                        was assembled before the launch gets no
+##                        sidecar. A rep whose checkpoints have no draws
+##                        (resumed from a launch without the flag) gets
+##                        no sidecar, and its checkpoints stay; a launch
+##                        without the flag prunes them.
 ##   --allow-reduced-reps permits `--reps < 100`. Without it the sweep
 ##                        refuses to start. A reduced-rep sweep needs the
 ##                        user's explicit permission, because a 20-rep

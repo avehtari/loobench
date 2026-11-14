@@ -202,6 +202,30 @@ fitdiag_sidecar_path <- function(dir, spec, rep_id) {
                          as.integer(rep_id)))
 }
 
+#' Path of one rep's draws sidecar
+#'
+#' `<dir>/<cell>_rep<NNN>_draws.rds`, next to the per-rep file and the
+#' other sidecars. A sweep with `keep_draws = TRUE` (`--keep-draws`)
+#' writes it when it assembles the rep ([assemble_per_rep()]), before the
+#' pruning of the fold checkpoints. It holds, per fold, the held-out
+#' log-likelihood at the full-fit draws and, where `brute` ran, the
+#' held-out log-likelihood at the fold-refit draws with its two bounds.
+#' With these, a diagnostic of the per-draw values (for example another
+#' finite-sample cap of [truncgpd_mcse()]) needs no new fit.
+#'
+#' One definition of the name: the writer and the tests call this
+#' function.
+#'
+#' @inheritParams fold_ckpt_path
+#' @return A file path.
+#' @export
+#' @examples
+#' draws_sidecar_path("refs_loobench/sleep/S4000", list(id = "sleep"), 7)
+draws_sidecar_path <- function(dir, spec, rep_id) {
+  file.path(dir, sprintf("%s_rep%03d_draws.rds", spec$id,
+                         as.integer(rep_id)))
+}
+
 ## ── Stan sources ──────────────────────────────────────────────────────
 
 #' Copy a Stan file together with its `#include`s

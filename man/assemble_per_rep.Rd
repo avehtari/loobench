@@ -10,7 +10,8 @@ assemble_per_rep(
   rep_id,
   n_folds,
   columns = NULL,
-  remove_ckpts = FALSE
+  remove_ckpts = FALSE,
+  keep_draws = FALSE
 )
 }
 \arguments{
@@ -35,9 +36,15 @@ per-rep file has been read back from disk with \code{n_folds} rows
 why. This saves inodes on the cluster file system: the largest
 cells write 1000 folds x 100 reps, and \verb{/scratch} is capped at
 about 1 M inodes. The prune never deletes the only copy of the
-work. The sidecars \verb{<cell>_rep<NNN>_ij.rds} and
-\verb{<cell>_rep<NNN>_fitdiag.rds} are next to the directory, not in it,
-and stay after the prune.}
+work. The sidecars \verb{<cell>_rep<NNN>_ij.rds},
+\verb{<cell>_rep<NNN>_fitdiag.rds} and \verb{<cell>_rep<NNN>_draws.rds} are
+next to the directory, not in it, and stay after the prune.}
+
+\item{keep_draws}{Write the draws sidecar (\code{\link[=draws_sidecar_path]{draws_sidecar_path()}})
+from the \code{"draws"} attributes of the fold checkpoints (a sweep with
+\code{keep_draws = TRUE}). If the sidecar cannot be written (a fold has no
+draws), the checkpoints are kept, with a log line. With \code{FALSE}, any
+draws on the checkpoints are not kept.}
 }
 \value{
 Invisibly, the path of the per-rep file.

@@ -520,6 +520,36 @@ test_that("a fold that rule B does not fire on passes through to brute", {
                tolerance = 1e-12)
 })
 
+test_that("the memoized brute-force fold keeps its bounds for the draws sidecar", {
+  p <- lb_pair(S = 800L)
+  y <- 1.4
+  ll_fold <- matrix(lb_toy_loglik(p$fold$upars, y), ncol = 1L)
+  ll_full <- matrix(lb_toy_loglik(p$full$upars, y), ncol = 1L)
+  fold_b <- lb_norm_bundle(p$fold, target = 1L, log_lik = ll_fold)
+  full <- lb_norm_bundle(p$full, log_lik = ll_full)
+  ad <- adapter_base(list(
+    load_data = function(spec) list(data = data.frame(i = 1L)),
+    fit_fold = function(spec, rep_id, fold, sampling, data = NULL) fold_b,
+    p_bound = function(bundle, obs) 0.7))
+  spec <- resolve_model("sleep")
+  memo <- memo_new()
+  est_brute(ad, spec, full, 1L, list(), 1L, lb_sampling4, memo)
+  r <- get("brute_fold1", envir = memo)
+  expect_equal(r$p_max, 0.7)
+  expect_equal(r$p_max_full, exp(max(ll_full)))
+  d <- .lb_fold_draws(ad, spec, full, 1L, memo, 4L)
+  expect_equal(d$log_lik_full, as.numeric(ll_full))
+  expect_equal(d$brute$log_lik, as.numeric(ll_fold))
+  expect_equal(d$brute$p_max, 0.7)
+  expect_equal(d$brute$p_max_full, exp(max(ll_full)))
+  ## The hybrid bound of the stored values gives the stored predictor.
+  tg <- truncgpd_mcse(d$brute$log_lik, p_max = d$brute$p_max,
+                      p_max_alt = .lb_hybrid_bound(d$brute$p_max,
+                                                   d$brute$p_max_full))
+  expect_equal(tg$bias_jensen_truncgpd_hybrid,
+               r$bias_truncgpd_hybrid, tolerance = 1e-12)
+})
+
 test_that("the brute_mmraw trigger is rule B, on the two stored columns", {
   ## Rule B (`METHODS.md` §11.2):
   ##   fire <=> |bias_jensen_truncgpd_brute| > 1 OR k_brute > 1

@@ -466,6 +466,13 @@ test_that("--keep-ckpts is off by default", {
   expect_true(b$keep_ckpts)
 })
 
+test_that("--keep-draws is off by default", {
+  a <- parse_args(c("--models", "sleep", "--methods", "psis"))
+  expect_false(a$keep_draws)
+  b <- parse_args(c("--models", "sleep", "--methods", "psis", "--keep-draws"))
+  expect_true(b$keep_draws)
+})
+
 test_that("lb_ckpt_inodes counts fold checkpoints and warns above the threshold", {
   count <- lb_sweep_env$lb_ckpt_inodes
   d <- withr::local_tempdir()
