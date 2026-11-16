@@ -15,5 +15,7 @@ entry. \code{sleep_t}'s integrand is nested adaptive quadrature. With the
 generic \code{1e-6} outer tolerance, the bisection is so deep that a fold
 does not finish in 20 minutes (measured). The tuned pair takes
 seconds and keeps the per-fold integration error at 0.014 nat against
-a 1e-5/1e-6 reference.
+a 1e-5/1e-6 reference. \code{roaches} uses \code{1e-4}, the value of its
+\code{psis_marg} program, which has the same integrand: at \code{1e-6},
+\code{integrate_1d} reaches its iteration limit in some reps.
 }

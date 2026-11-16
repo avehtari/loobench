@@ -137,9 +137,9 @@ stan_log_lik_vars <- function(path) {
 ## ── Integration modes ─────────────────────────────────────────────────
 
 ## The mode of a cell whose integrate-loo program emits one unsuffixed
-## `log_lik_g`. The registry declares it (`spec$integration`). A LOO cell
-## declares nothing, because the registry labels only the LOGO side.
-## The function takes the label from the LOGO cell of the same data
+## `log_lik_g`. The registry declares it (`spec$integration`). For a LOO
+## cell without a declared mode, the function takes the label from the
+## LOGO cell of the same data
 ## (`sleep` -> `sleep_group` = "an", `sleep_t` -> `sleep_t_group` = "qu",
 ## `nabiximols` -> `nabiximols_group` = "qu"). This is the inverse of
 ## [basename_for_cell()]'s `_group` strip.
@@ -222,7 +222,9 @@ integration_modes <- function(spec, role = "int") {
 #' The generic defaults. Do not derive these numbers again: `1e-6` is the
 #' LOGO `int` 1-D value, `1e-4` the nested inner value,
 #' `tolerance`/`solver` the verbagg embedded-Laplace tuning, `n_gh = 64`
-#' the pupil_sigma node count of the stored results.
+#' the pupil_sigma node count of the stored results. `int_group = 0`
+#' computes every group; the GQ pass of a fold refit sets the held-out
+#' group in a program that declares `int_group` ([integrated_log_lik()]).
 #'
 #' @format A named list.
 #' @export
@@ -232,7 +234,8 @@ LB_INTEGRATE_CONTROLS <- list(
   integrate_1d_max_depth    = 15L,
   tolerance                 = 1e-6,
   solver                    = 1L,
-  n_gh                      = 64L)
+  n_gh                      = 64L,
+  int_group                 = 0L)
 
 #' Per-cell control overrides
 #'
@@ -241,14 +244,17 @@ LB_INTEGRATE_CONTROLS <- list(
 #' generic `1e-6` outer tolerance, the bisection is so deep that a fold
 #' does not finish in 20 minutes (measured). The tuned pair takes
 #' seconds and keeps the per-fold integration error at 0.014 nat against
-#' a 1e-5/1e-6 reference.
+#' a 1e-5/1e-6 reference. `roaches` uses `1e-4`, the value of its
+#' `psis_marg` program, which has the same integrand: at `1e-6`,
+#' `integrate_1d` reaches its iteration limit in some reps.
 #'
 #' @format A named list of named lists.
 #' @export
 LB_INTEGRATE_CONTROL_OVERRIDE <- list(
   sleep_t = list(integrate_1d_reltol       = 1e-4,
                  inner_integrate_1d_reltol = 1e-5,
-                 integrate_1d_max_depth    = 15L))
+                 integrate_1d_max_depth    = 15L),
+  roaches = list(integrate_1d_reltol       = 1e-4))
 
 ## Node count of the Gauss-Hermite rule in a cell's standata.
 #' @noRd
@@ -395,10 +401,25 @@ integration_resolve <- function(spec, mode = NULL,
   .lb_apply_controls(sd, res$controls)
 }
 
-## Run the integrate-loo program's generated quantities on a bundle's
-## draws and return the S x n_folds matrix.
+## The group that a GQ pass for one fold needs: the held-out group of a
+## LOGO fold, the group of the held-out observation of a LOO fold. Set
+## only in a program that declares `int_group`; there the other columns
+## of the matrix are NaN.
 #' @noRd
-.lb_integrated_gq <- function(ad, spec, bundle, res, seed = NULL) {
+.lb_int_select_group <- function(sd, res, fold) {
+  if (is.null(fold) || !("int_group" %in% stan_data_vars(res$stan))) return(sd)
+  f <- as.integer(fold)
+  sd$int_group <- as.integer(if (identical(res$per, "obs")) sd$J_1[f] else f)
+  sd
+}
+
+## Run the integrate-loo program's generated quantities on a bundle's
+## draws and return the S x n_folds matrix. `fold` (a fold refit) limits
+## the pass to the group of that fold where the program allows it
+## ([.lb_int_select_group()]); only column `fold` is then finite.
+#' @noRd
+.lb_integrated_gq <- function(ad, spec, bundle, res, seed = NULL,
+                              fold = NULL) {
   if (is.null(bundle$fit))
     stop(sprintf(paste0("integrated_log_lik(%s): the full-fit bundle has no ",
                         "CmdStanMCMC (fit is NULL). The integrated methods ",
@@ -407,7 +428,8 @@ integration_resolve <- function(spec, mode = NULL,
                         "stripped fixture cannot carry it."),
                  spec$id, basename(res$stan)))
   data <- ad$load_data(spec)
-  sd <- .lb_integrated_standata(ad, spec, data, res)
+  sd <- .lb_int_select_group(.lb_integrated_standata(ad, spec, data, res),
+                             res, fold)
   model <- compile_model(res$stan)
   seed <- as.integer(seed %||% seed_for(spec, bundle$meta$rep_id %||% 1L,
                                         "full"))

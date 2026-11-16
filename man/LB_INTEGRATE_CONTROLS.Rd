@@ -13,5 +13,7 @@ LB_INTEGRATE_CONTROLS
 The generic defaults. Do not derive these numbers again: \code{1e-6} is the
 LOGO \code{int} 1-D value, \code{1e-4} the nested inner value,
 \code{tolerance}/\code{solver} the verbagg embedded-Laplace tuning, \code{n_gh = 64}
-the pupil_sigma node count of the stored results.
+the pupil_sigma node count of the stored results. \code{int_group = 0}
+computes every group; the GQ pass of a fold refit sets the held-out
+group in a program that declares \code{int_group} (\code{\link[=integrated_log_lik]{integrated_log_lik()}}).
 }

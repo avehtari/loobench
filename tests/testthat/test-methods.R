@@ -269,9 +269,9 @@ test_that("the headline keyword EXCLUDES a method the cell has no program for", 
   ## `gcse_bb_group` ships the ISC shell, so it is included.
   expect_true("psis_int_la_isc" %in%
                 resolve_methods("headline", resolve_model("gcse_bb_group")))
-  ## roaches has `programs$marg` and no `programs$int`.
+  ## roaches has `programs$marg` and `programs$int` with the mode `qu`.
   hl_roaches <- resolve_methods("headline", resolve_model("roaches"))
-  expect_true("psis_marg" %in% hl_roaches)
+  expect_true(all(c("psis_marg", "psis_int_qu", "brute_int_qu") %in% hl_roaches))
   expect_false("psis_int_an" %in% hl_roaches)
   ## sleep has `int` and no `marg`; voice has no programs.
   hl_sleep <- resolve_methods("headline", resolve_model("sleep"))

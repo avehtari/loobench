@@ -112,11 +112,11 @@ test_that("each required programs role is declared by the cells that need it", {
       expect_identical(got, ok, info = sprintf("%s / %s (%s)", id, m, role))
     }
   }
-  ## The expected exceptions of the `int` role, listed by name: three
-  ## brms LOO cells ship an integrate-loo program, the other five do not.
+  ## The expected exceptions of the `int` role, listed by name: four
+  ## brms LOO cells ship an integrate-loo program, the others do not.
   has_intloo <- Filter(function(id) "int" %in% names(resolve_model(id)$programs),
                        cells_of_class("brms", "loo"))
-  expect_setequal(has_intloo, c("sleep", "sleep_t", "nabiximols"))
+  expect_setequal(has_intloo, c("sleep", "sleep_t", "nabiximols", "roaches"))
   ## `marg` is the fitted marginal model: roaches (LOO), the pupil cells
   ## (LOGO).
   expect_setequal(Filter(function(id) "marg" %in% names(resolve_model(id)$programs),

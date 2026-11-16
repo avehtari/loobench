@@ -175,6 +175,9 @@ data {
   real<lower=0> inner_integrate_1d_reltol;  // inner relative tolerance
   int<lower=0>  integrate_1d_max_depth;     // shared max bisection depth
                                             // (math default = 15)
+  // 0: every subject. g > 0: subject g only; the other entries of
+  // log_lik and log_lik_g are NaN. A fold refit needs one subject.
+  int<lower=0, upper=N_1> int_group;
 }
 
 transformed data {
@@ -287,6 +290,11 @@ generated quantities {
     vector[N] mu_fixed = Intercept + Xc * b;
     real rho = L_1[2, 1];
     for (g in 1:N_1) {
+      if (int_group > 0 && g != int_group) {
+        log_lik_g[g] = not_a_number();
+        for (i in 1:subj_size[g]) log_lik[subj_obs[g, i]] = not_a_number();
+        continue;
+      }
       int ng = subj_size[g];
       vector[ng] y_g;
       vector[ng] mu_g;

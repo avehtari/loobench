@@ -670,7 +670,8 @@ METHOD_REGISTRY <- .method_registry(
                 "bias_jensen_truncgpd_brute_int_an_hybrid",
                 "mcse_truncgpd_brute_int_an_hybrid",
                 "k_truncgpd_brute_int_an"),
-    needs = "fold_refit", requires_program = "int", fold_kinds = "logo",
+    needs = "fold_refit", requires_program = "int",
+    fold_kinds = c("loo", "logo"),
     config = list(mode = "an"), cost = "slow",
     description = "Integrated brute force (fold refit + analytic marginal)"),
 
@@ -683,7 +684,8 @@ METHOD_REGISTRY <- .method_registry(
                 "bias_jensen_truncgpd_brute_int_qu_hybrid",
                 "mcse_truncgpd_brute_int_qu_hybrid",
                 "k_truncgpd_brute_int_qu"),
-    needs = "fold_refit", requires_program = "int", fold_kinds = "logo",
+    needs = "fold_refit", requires_program = "int",
+    fold_kinds = c("loo", "logo"),
     config = list(mode = "qu"), cost = "slow",
     description = "Integrated brute force (fold refit + quadrature marginal)"),
 
@@ -696,7 +698,8 @@ METHOD_REGISTRY <- .method_registry(
                 "bias_jensen_truncgpd_brute_int_la_hybrid",
                 "mcse_truncgpd_brute_int_la_hybrid",
                 "k_truncgpd_brute_int_la"),
-    needs = "fold_refit", requires_program = "int", fold_kinds = "logo",
+    needs = "fold_refit", requires_program = "int",
+    fold_kinds = c("loo", "logo"),
     config = list(mode = "la"), cost = "slow",
     description = "Integrated brute force (fold refit + Laplace marginal)"),
 

@@ -288,8 +288,12 @@ MODEL_REGISTRY <- list(
   roaches = model_entry(
     id = "roaches", class = "brms", fold_kind = "loo", family = "poisson",
     data = "extdata/roaches_brms.rds", stan = "stan/roaches_brms_w.stan",
+    ## `int`: the per-observation varying intercept integrated out by
+    ## 1-D quadrature (`integrate_1d`), on the draws of this cell's fits.
+    integration = "qu",
     programs = list(mixis = "stan/roaches_brms_wm.stan",
-                    marg = "stan/poisson_vi_integrate.stan"),
+                    marg = "stan/poisson_vi_integrate.stan",
+                    int  = "stan/roaches_brms_integrate_loo.stan"),
     resources = RESOURCES_LARGE,
     ## The integrated-PSIS reference is fitted on a third data source
     ## (sqrt(roach1) covariate), stored in inst/extdata.

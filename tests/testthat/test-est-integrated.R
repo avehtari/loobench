@@ -179,10 +179,25 @@ test_that("roaches resolves to the integrated-PSIS program and its own data", {
   expect_identical(basename(r$stan), "poisson_vi_integrate.stan")
   expect_identical(r$variable, "log_lik")
   expect_setequal(names(r$controls), "integrate_1d_reltol")
-  ## roaches has no integrate-loo Stan: its varying intercept is
-  ## per-observation, so the error must name the roles it does have.
-  expect_error(integration_resolve("roaches", role = "int"),
-               "programs\\$int;")
+  ## The integrate-loo program of roaches runs on the draws of the cell's
+  ## own fits; its varying intercept is per-observation, so it emits
+  ## `log_lik` only, with 1-D quadrature.
+  ri <- integration_resolve("roaches", role = "int")
+  expect_identical(basename(ri$stan), "roaches_brms_integrate_loo.stan")
+  expect_identical(ri$variable, "log_lik")
+  expect_identical(ri$mode, "qu")
+  expect_setequal(names(ri$controls), "integrate_1d_reltol")
+  ## The `psis_marg` tolerance: the same integrand stops at 1e-6.
+  expect_equal(ri$controls$integrate_1d_reltol, 1e-4)
+  ## generate_quantities() pairs the fitted parameters by name, so the
+  ## parameters block must equal that of the fitted program.
+  pars <- function(f) {
+    l <- .lb_stan_block(.lb_stan_lines(lb_path("stan", f)), "parameters")
+    l <- trimws(sub("//.*$", "", l))
+    l[nzchar(l)]
+  }
+  expect_identical(pars("roaches_brms_integrate_loo.stan"),
+                   pars("roaches_brms_w.stan"))
   df <- readRDS(lb_path(resolve_model("roaches")$adapter_opts$marg_data))
   sd <- intpsis_standata(df, 1e-4)
   expect_identical(sd$N, 262L)
@@ -716,4 +731,22 @@ test_that("the rep-level fit cache keeps one entry per slot", {
   expect_equal(.lb_rep_fit("s", "rep1", mk()), 3L)     # and back again
   clear_rep_fit_cache()
   expect_equal(.lb_rep_fit("s", "rep1", mk()), 4L)
+})
+
+test_that("the GQ pass of a fold refit selects the group of the fold", {
+  ## sleep_t declares `int_group`: a LOO fold selects the subject of its
+  ## observation, a LOGO fold its own subject.
+  sd <- list(J_1 = c(1L, 1L, 2L, 2L, 3L), int_group = 0L)
+  r_t <- integration_resolve("sleep_t", role = "int")
+  expect_identical(.lb_int_select_group(sd, r_t, 4L)$int_group, 2L)
+  expect_identical(.lb_int_select_group(sd, r_t, NULL)$int_group, 0L)
+  r_tg <- integration_resolve("sleep_t_group", role = "int")
+  expect_identical(.lb_int_select_group(sd, r_tg, 3L)$int_group, 3L)
+  ## The default 0 (every subject) reaches the program through the
+  ## controls.
+  expect_identical(r_t$controls$int_group, 0L)
+  ## A program without `int_group` gets no such field.
+  r_s <- integration_resolve("sleep", role = "int")
+  expect_null(.lb_int_select_group(list(J_1 = 1:3), r_s, 2L)$int_group)
+  expect_null(r_s$controls$int_group)
 })

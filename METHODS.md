@@ -1,6 +1,6 @@
 # loobench methods
 
-Last updated: 2026-11-14
+Last updated: 2026-11-16
 
 This document defines every estimator of the R package `loobench`.
 For each method it gives the definition, the fit that the method
@@ -168,9 +168,9 @@ audit scores it from columns that an estimator writes, §7.3).  The
 | `psis_mm_int_an` | integrated | loo, logo | brms, stan | full + GQ | int | slow |
 | `psis_mm_int_qu` | integrated | loo, logo | brms, stan | full + GQ | int | slow |
 | `psis_mm_int_la` | integrated | loo, logo | brms, stan | full + GQ | int | slow |
-| `brute_int_an` | integrated | logo | brms, stan | refit + GQ | int | slow |
-| `brute_int_qu` | integrated | logo | brms, stan | refit + GQ | int | slow |
-| `brute_int_la` | integrated | logo | brms, stan | refit + GQ | int | slow |
+| `brute_int_an` | integrated | loo, logo | brms, stan | refit + GQ | int | slow |
+| `brute_int_qu` | integrated | loo, logo | brms, stan | refit + GQ | int | slow |
+| `brute_int_la` | integrated | loo, logo | brms, stan | refit + GQ | int | slow |
 | `brute_int_la_isc` | integrated | logo | brms | refit + GQ | isc | slow |
 | `brute_marg` | integrated | logo | brms | marginal refit | marg | slow |
 | `mixis_int_an` | integrated | logo | brms, stan | mixture + GQ | int | fast |
@@ -874,9 +874,22 @@ the draws of the conditional fold refit and read column `g`:
 The vector statistics are those of `brute` (§7.1).  The bounds of the
 truncated-GPD fit are the conditional bounds of `brute`:
 the physical bound of the held-out group under the refit draws, and
-the full-data bound of the conditional log-likelihood.  `M_g(θ)` is at
-most the supremum of the conditional likelihood, so both bounds stay
-valid.  Valid on LOGO cells.  Cost: slow.
+the full-data bound of the conditional log-likelihood.  The physical
+bound stays valid: `M_g(θ)` is at most the supremum of the conditional
+likelihood.  The full-data bound is a heuristic, as for `brute`: it is
+the largest conditional likelihood at the full-fit draws, not a
+supremum.  Valid on LOGO cells, and on LOO cells with an integrate-loo
+program (sleep, sleep_t, nabiximols, roaches).  On a LOO cell the GQ
+pass uses the full-data Stan data, so column `i` at the draws of the
+refit without observation `i` is `log p(y_i | y_{g(i)\i}, θ)`, the
+held-out score of `psis_int_<m>`:
+`elpd_i = log mean_s p(y_i | y_{g(i)\i}, θ_s)`.  In roaches each level
+holds one observation, so `y_{g(i)\i}` is empty and the score is
+`log p(y_i | θ)` with the observation's intercept integrated out.  The
+bounds are those of `brute` on the same fold.  Cost: slow; one fold
+refit and one GQ pass per fold.  The pass computes every group of the
+program unless the program declares `int_group` (sleep_t), which limits
+it to the group of the fold.
 
 For all three:
 

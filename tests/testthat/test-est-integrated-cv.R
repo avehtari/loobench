@@ -174,12 +174,14 @@ test_that("the integrated ids resolve only on cells with the mode", {
   gb <- resolve_methods("headline", resolve_model("gcse_bb_group"))
   expect_true(all(c("mixis_int_qu", "mixis_int_la", "brute_int_qu") %in% gb))
   expect_false("mixis_int_an" %in% gb)
-  ## LOO cells: the integrated MixIS and brute-force ids are LOGO only;
-  ## the integrated PSIS ids run with the mode of the cell.
+  ## LOO cells: the integrated MixIS ids and brute_marg are LOGO only;
+  ## the integrated PSIS and brute-force ids run with the mode of the
+  ## cell.
   hl <- resolve_methods("headline", resolve_model("sleep"))
-  expect_false(any(grepl("^(mixis|mixis_bal|brute)_int_(an|qu|la)$|^brute_marg$", hl)))
-  expect_true(all(c("psis_int_an", "psis_mm_int_an") %in% hl))
-  expect_false(any(c("psis_int_qu", "psis_int_la") %in% hl))
+  expect_false(any(grepl("^(mixis|mixis_bal)_int_(an|qu|la)$|^brute_marg$", hl)))
+  expect_true(all(c("psis_int_an", "psis_mm_int_an", "brute_int_an") %in% hl))
+  expect_false(any(c("psis_int_qu", "psis_int_la", "brute_int_qu") %in% hl))
+  expect_true("brute_int_qu" %in% resolve_methods("headline", resolve_model("roaches")))
 })
 
 ## ── The draws sidecar of the integrated methods ───────────────────────
@@ -296,4 +298,20 @@ test_that("the purge of fold 1 keeps the draws records of folds 10 and 11", {
   expect_false(memo_has(memo, "draws_brute_int_an_fold1"))
   expect_true(memo_has(memo, "draws_brute_int_an_fold10"))
   expect_true(memo_has(memo, "draws_brute_int_an_fold11"))
+})
+
+test_that("brute_int_<mode> on a LOO cell reads the column of the held-out observation", {
+  spec <- resolve_model("sleep")
+  m <- int_matrix(200L, 144L, 11)
+  memo <- memo_new()
+  inject(memo, "fold_refit_5", list(fit = "live", meta = list(rep_id = 1L)))
+  inject(memo, "int_gq_fold5_an", m)
+  out <- est_brute_int_an(adapter_for("brms"), spec, NULL, 5L, list(), 1L,
+                          SAMP_INT, memo)
+  expect_identical(names(out), method_columns("brute_int_an"))
+  expect_equal(out$elpd_brute_int_an, matrixStats::logSumExp(m[, 5]) - log(200))
+  st <- .lb_bf_vector_stats(m[, 5], 4L)
+  expect_equal(out$mcse_brute_int_an, st$mcse)
+  expect_equal(out$k_brute_int_an, st$k)
+  expect_equal(get("draws_brute_int_an_fold5", envir = memo)$log_lik, m[, 5])
 })

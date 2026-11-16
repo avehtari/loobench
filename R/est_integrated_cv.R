@@ -28,6 +28,12 @@
 ## `_la`: a cell supports the modes in `spec$integration`, and
 ## `integration_resolve()` refuses any other.
 ##
+## `brute_int_<mode>` also runs on a LOO cell with an integrate-loo
+## program. The GQ pass uses the full-data Stan data, so column i at the
+## draws of the refit without observation i is
+## `log p(y_i | y_{g(i)\i}, theta)`, the integrated held-out score of
+## `psis_int_<mode>`: `elpd_i = log mean_s p(y_i | y_{g(i)\i}, theta_s)`.
+##
 ## Three further methods replace the integrate-loo program by the cell's
 ## ISC shell (`R/est_isc.R`), which corrects the Laplace marginal of
 ## every draw by inner importance sampling:
@@ -46,13 +52,15 @@
 
 ## The integrated S x n_folds matrix of any bundle with a non-NULL fit,
 ## memoized under `<key>_<mode>`. One generated-quantities pass serves all
-## folds that read the same bundle.
+## folds that read the same bundle. `fold` (a fold refit, whose key holds
+## the fold) limits the pass to the group of that fold where the program
+## declares `int_group`; the other columns are then NaN.
 #' @noRd
-.lb_int_gq_bundle <- function(ad, spec, bundle, mode, memo, key) {
+.lb_int_gq_bundle <- function(ad, spec, bundle, mode, memo, key, fold = NULL) {
   spec <- resolve_model(spec)
   res <- integration_resolve(spec, mode, "int")
   memo_get(memo, sprintf("%s_%s", key, res$mode),
-           function() .lb_integrated_gq(ad, spec, bundle, res))
+           function() .lb_integrated_gq(ad, spec, bundle, res, fold = fold))
 }
 
 ## The `int_mode` value of the two ISC MixIS methods. It is NOT an
@@ -102,12 +110,14 @@ LB_MIXIS_INT_ISC <- "la_isc"
   refit <- .lb_fold_refit(ad, spec, fold, rep_id, sampling, memo)
   .lb_require_fit(refit, sprintf("fold-%s refit", format(fold)), who, spec$id)
   m <- .lb_int_gq_bundle(ad, spec, refit, mode, memo,
-                         sprintf("int_gq_fold%d", as.integer(fold)))
+                         sprintf("int_gq_fold%d", as.integer(fold)),
+                         fold = fold)
   ll <- as.numeric(m[, as.integer(fold)])
   ## The bounds are the conditional ones of `brute`: the physical
   ## bound of the held-out group under the refit draws and the full-data
-  ## bound of the conditional log-likelihood. The marginal `M_g(theta)` is at
-  ## most the supremum of the conditional likelihood, so both stay valid.
+  ## bound of the conditional log-likelihood. The physical bound stays
+  ## valid: `M_g(theta)` is at most the supremum of the conditional
+  ## likelihood. The full-data bound is a heuristic, as for `brute`.
   obs <- .lb_fold_obs(ad, spec, fold, memo)
   bd <- .lb_bf_bounds(ad, spec, refit, obs, full, fold, memo, who)
   n_ch <- .lb_n_chains(sampling, refit)
