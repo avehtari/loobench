@@ -81,7 +81,8 @@ memo_get <- function(memo, key, compute) {
 #' `bridge_fold<f>_ij<b>`, `brute_fold<f>`,
 #' `brute_mm_fold<f>_...`, `psis_mm_fold<f>_...`,
 #' `psis_mm_int_<mode>_fold<f>_...`, `marginal_fit_fold<f>`,
-#' `marginal_logml_fold<f>`, `marginal_logml_full_fold<f>`.
+#' `marginal_logml_fold<f>`, `marginal_logml_full_fold<f>`,
+#' `draws_<id>_fold<f>`.
 #' A fold refit at `S = 16000` is a `CmdStanMCMC` object with its
 #' draws, and the bridge intermediates of the same fold are of the same
 #' size. When kept for every fold of a 97-fold task, they use all memory

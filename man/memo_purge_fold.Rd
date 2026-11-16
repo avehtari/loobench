@@ -21,7 +21,8 @@ keys its intermediates by the fold id: \verb{fold_refit_<f>},
 \verb{bridge_fold<f>_ij<b>}, \verb{brute_fold<f>},
 \verb{brute_mm_fold<f>_...}, \verb{psis_mm_fold<f>_...},
 \verb{psis_mm_int_<mode>_fold<f>_...}, \verb{marginal_fit_fold<f>},
-\verb{marginal_logml_fold<f>}, \verb{marginal_logml_full_fold<f>}.
+\verb{marginal_logml_fold<f>}, \verb{marginal_logml_full_fold<f>},
+\verb{draws_<id>_fold<f>}.
 A fold refit at \code{S = 16000} is a \code{CmdStanMCMC} object with its
 draws, and the bridge intermediates of the same fold are of the same
 size. When kept for every fold of a 97-fold task, they use all memory

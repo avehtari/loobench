@@ -23,6 +23,9 @@ writes it when it assembles the rep (\code{\link[=assemble_per_rep]{assemble_per
 pruning of the fold checkpoints. It holds, per fold, the held-out
 log-likelihood at the full-fit draws and, where \code{brute} ran, the
 held-out log-likelihood at the fold-refit draws with its two bounds.
+Where integrated methods ran, it also holds the integrated held-out
+log-likelihood at the full-fit draws (per mode) and at the refit
+draws of each integrated brute-force method (with the bounds).
 With these, a diagnostic of the per-draw values (for example another
 finite-sample cap of \code{\link[=truncgpd_mcse]{truncgpd_mcse()}}) needs no new fit.
 }

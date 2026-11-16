@@ -117,7 +117,11 @@ An arm holds these files:
   with `--keep-draws` writes it.  It holds the per-draw held-out
   log-likelihood of every fold at the full-fit draws and, where `brute`
   ran, at the fold-refit draws with the two bounds of the truncGPD
-  MCSE (`R/draws.R`).  The audit does not read it.
+  MCSE.  Where integrated methods ran, it also holds the integrated
+  held-out log-likelihood: per mode at the full-fit draws (`int`, the
+  input of `psis_int_<mode>`), and per method at the refit draws with
+  the bounds (`brute_int`: `brute_int_<mode>`, `brute_int_la_isc`,
+  `brute_marg`) (`R/draws.R`).  The audit does not read it.
 - `<cell>_rep<NNN>_fitdiag.rds`: the fit-diagnostic sidecar, optional.
   A task that runs a mixture fit writes it.  It holds, per mixture fit
   (`mix` and `mix_bal`), the largest rhat and the smallest `ess_bulk`

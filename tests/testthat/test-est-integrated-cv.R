@@ -181,3 +181,111 @@ test_that("the integrated ids resolve only on cells with the mode", {
   expect_true(all(c("psis_int_an", "psis_mm_int_an") %in% hl))
   expect_false(any(c("psis_int_qu", "psis_int_la") %in% hl))
 })
+
+## ── The draws sidecar of the integrated methods ───────────────────────
+
+test_that("the integrated brute-force estimators keep their per-draw input", {
+  spec <- resolve_model("sleep_group")
+  m <- int_matrix(200L, 18L, 5)
+  memo <- memo_new()
+  inject(memo, "fold_refit_3", list(fit = "live", meta = list(rep_id = 1L)))
+  inject(memo, "int_gq_fold3_an", m)
+  out <- est_brute_int_an(adapter_for("brms"), spec, NULL, 3L, list(), 1L,
+                          SAMP_INT, memo)
+  r <- get("draws_brute_int_an_fold3", envir = memo)
+  expect_equal(r$log_lik, m[, 3])
+  expect_identical(r$n_chains, 4L)
+  ## The stored values give the stored columns again, with both bounds.
+  st <- .lb_bf_vector_stats(r$log_lik, r$n_chains, p_max = r$p_max,
+                            p_max_full = r$p_max_full)
+  expect_equal(out$bias_jensen_truncgpd_brute_int_an, st$bias_truncgpd)
+  expect_equal(out$mcse_truncgpd_brute_int_an, st$mcse_truncgpd)
+  expect_equal(out$bias_jensen_truncgpd_brute_int_an_hybrid,
+               st$bias_truncgpd_hybrid)
+  ## The record is a fold entry: the purge after the checkpoint drops it.
+  memo_purge_fold(memo, 3L)
+  expect_false(memo_has(memo, "draws_brute_int_an_fold3"))
+
+  memo2 <- memo_new()
+  m2 <- int_matrix(200L, 20L, 6)
+  inject(memo2, "marginal_fit_fold5", list(fit = "live", log_lik_g = m2))
+  est_brute_marg(adapter_for("brms"), resolve_model("pupil_group"), NULL, 5L,
+                 list(), 1L, SAMP_INT, memo2)
+  r2 <- get("draws_brute_marg_fold5", envir = memo2)
+  expect_equal(r2$log_lik, m2[, 5])
+  expect_identical(r2$p_max, Inf)
+  expect_true(is.na(r2$p_max_full))
+})
+
+test_that("the draws record and sidecar carry the integrated matrices", {
+  spec <- resolve_model("sleep_group")
+  S <- 200L
+  nf <- 3L
+  ll_full <- int_matrix(S, nf, 7)
+  m_an <- int_matrix(S, nf, 8)
+  m_bf <- int_matrix(S, nf, 9)
+  local_mocked_bindings(
+    .lb_fold_log_lik = function(ad, spec, full, fold, memo, who = NULL)
+      list(log_lik = ll_full[, fold]))
+  recs <- lapply(seq_len(nf), function(f) {
+    memo <- memo_new()
+    inject(memo, "integrated_log_lik_an", m_an)
+    .lb_memo_draws_record(memo, "brute_int_an", f, m_bf[, f], 4L, 2, 3)
+    ## The record of another fold is not this fold's.
+    .lb_memo_draws_record(memo, "brute_int_an", f + 10L, m_bf[, 1], 4L)
+    .lb_fold_draws(NULL, spec, NULL, f, memo, 4L)
+  })
+  expect_equal(recs[[2]]$int$an, m_an[, 2])
+  expect_equal(recs[[2]]$brute_int$brute_int_an$log_lik, m_bf[, 2])
+  expect_null(recs[[2]]$brute)
+  side <- .lb_draws_sidecar(recs, spec, 1L, S)
+  expect_equal(side$log_lik_full, ll_full)
+  expect_equal(side$int$an, m_an)
+  expect_equal(side$brute_int$brute_int_an$log_lik, m_bf)
+  expect_identical(side$brute_int$brute_int_an$n_chains, rep(4L, nf))
+  expect_equal(side$brute_int$brute_int_an$p_max, rep(2, nf))
+  expect_equal(side$brute_int$brute_int_an$p_max_full, rep(3, nf))
+
+  ## A record without the draws of the plain sweep keeps the old form.
+  plain <- lapply(seq_len(nf), function(f)
+    .lb_fold_draws(NULL, spec, NULL, f, memo_new(), 4L))
+  side0 <- .lb_draws_sidecar(plain, spec, 1L, S)
+  expect_null(side0$int)
+  expect_null(side0$brute_int)
+
+  ## An entry that is missing in one fold, or has another draw count, is
+  ## left out; the other blocks stay.
+  bad <- recs
+  bad[[2]]$int <- NULL
+  quiet <- capture.output(s1 <- .lb_draws_sidecar(bad, spec, 1L, S))
+  expect_null(s1$int)
+  expect_equal(s1$brute_int$brute_int_an$log_lik, m_bf)
+  expect_equal(s1$log_lik_full, ll_full)
+  bad <- recs
+  bad[[3]]$brute_int$brute_int_an$log_lik <- m_bf[1:150, 3]
+  quiet <- capture.output(s2 <- .lb_draws_sidecar(bad, spec, 1L, S))
+  expect_null(s2$brute_int)
+  expect_equal(s2$int$an, m_an)
+  bad <- recs
+  bad[[1]]$int$an <- m_an[1:150, 1]
+  quiet <- capture.output(s3 <- .lb_draws_sidecar(bad, spec, 1L, S))
+  expect_null(s3$int)
+  ## The strict blocks: another draw count of `brute` stops the sidecar.
+  bad <- lapply(recs, function(r) {
+    r$brute <- list(log_lik = m_bf[, r$fold], n_chains = 4L, p_max = 1,
+                    p_max_full = 1)
+    r
+  })
+  bad[[2]]$brute$log_lik <- m_bf[1:150, 2]
+  quiet <- capture.output(expect_null(.lb_draws_sidecar(bad, spec, 1L, S)))
+})
+
+test_that("the purge of fold 1 keeps the draws records of folds 10 and 11", {
+  memo <- memo_new()
+  for (f in c(1L, 10L, 11L))
+    .lb_memo_draws_record(memo, "brute_int_an", f, rnorm(5), 4L)
+  memo_purge_fold(memo, 1L)
+  expect_false(memo_has(memo, "draws_brute_int_an_fold1"))
+  expect_true(memo_has(memo, "draws_brute_int_an_fold10"))
+  expect_true(memo_has(memo, "draws_brute_int_an_fold11"))
+})

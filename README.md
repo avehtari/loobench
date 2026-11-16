@@ -495,8 +495,11 @@ The sweep deletes the checkpoint directory of each rep when it
 assembles the per-rep file, unless you give `--keep-ckpts`.  With
 `--keep-draws` the sweep also keeps the per-draw held-out
 log-likelihood of every fold in one draws sidecar per rep
-(`<cell>_rep<NNN>_draws.rds`, `R/draws.R`); it needs
-`8 S n_folds` bytes per rep, twice that when `brute` runs.
+(`<cell>_rep<NNN>_draws.rds`, `R/draws.R`).  Where `brute` or an
+integrated method runs, the sidecar also keeps its per-draw input.  It
+needs `8 S n_folds` bytes per rep for each stored matrix: one for the
+full fit, one more for `brute`, for each integration mode of
+`psis_int_<mode>` and for each integrated brute-force method.
 
 ## Build the audit
 

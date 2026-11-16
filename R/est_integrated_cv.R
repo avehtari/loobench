@@ -110,8 +110,9 @@ LB_MIXIS_INT_ISC <- "la_isc"
   ## most the supremum of the conditional likelihood, so both stay valid.
   obs <- .lb_fold_obs(ad, spec, fold, memo)
   bd <- .lb_bf_bounds(ad, spec, refit, obs, full, fold, memo, who)
-  .lb_bf_int_columns(.lb_bf_vector_stats(ll, .lb_n_chains(sampling, refit),
-                                         p_max = bd$p_max,
+  n_ch <- .lb_n_chains(sampling, refit)
+  .lb_memo_draws_record(memo, id, fold, ll, n_ch, bd$p_max, bd$p_max_full)
+  .lb_bf_int_columns(.lb_bf_vector_stats(ll, n_ch, p_max = bd$p_max,
                                          p_max_full = bd$p_max_full), id)
 }
 
@@ -190,8 +191,9 @@ est_brute_int_la <- function(ad, spec, full, fold, config, rep_id,
   ll <- as.numeric(m[, f])
   obs <- .lb_fold_obs(ad, spec, fold, memo)
   bd <- .lb_bf_bounds(ad, spec, refit, obs, full, fold, memo, who)
-  .lb_bf_int_columns(.lb_bf_vector_stats(ll, .lb_n_chains(sampling, refit),
-                                         p_max = bd$p_max,
+  n_ch <- .lb_n_chains(sampling, refit)
+  .lb_memo_draws_record(memo, id, f, ll, n_ch, bd$p_max, bd$p_max_full)
+  .lb_bf_int_columns(.lb_bf_vector_stats(ll, n_ch, p_max = bd$p_max,
                                          p_max_full = bd$p_max_full), id)
 }
 
@@ -227,8 +229,9 @@ est_brute_marg <- function(ad, spec, full, fold, config, rep_id,
     stop(sprintf("est_brute_marg(%s): the fold-%d marginal fit has no log_lik_g column %d",
                  spec$id, f, f))
   ll <- as.numeric(b$log_lik_g[, f])
-  .lb_bf_int_columns(.lb_bf_vector_stats(ll, .lb_n_chains(sampling, b)),
-                     "brute_marg")
+  n_ch <- .lb_n_chains(sampling, b)
+  .lb_memo_draws_record(memo, "brute_marg", f, ll, n_ch)
+  .lb_bf_int_columns(.lb_bf_vector_stats(ll, n_ch), "brute_marg")
 }
 
 # ── Integrated MixIS ───────────────────────────────────────────────────

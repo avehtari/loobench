@@ -210,6 +210,9 @@ fitdiag_sidecar_path <- function(dir, spec, rep_id) {
 #' pruning of the fold checkpoints. It holds, per fold, the held-out
 #' log-likelihood at the full-fit draws and, where `brute` ran, the
 #' held-out log-likelihood at the fold-refit draws with its two bounds.
+#' Where integrated methods ran, it also holds the integrated held-out
+#' log-likelihood at the full-fit draws (per mode) and at the refit
+#' draws of each integrated brute-force method (with the bounds).
 #' With these, a diagnostic of the per-draw values (for example another
 #' finite-sample cap of [truncgpd_mcse()]) needs no new fit.
 #'
