@@ -262,22 +262,30 @@ test_that("the draws record and sidecar carry the integrated matrices", {
   expect_equal(s1$brute_int$brute_int_an$log_lik, m_bf)
   expect_equal(s1$log_lik_full, ll_full)
   bad <- recs
-  bad[[3]]$brute_int$brute_int_an$log_lik <- m_bf[1:150, 3]
-  quiet <- capture.output(s2 <- .lb_draws_sidecar(bad, spec, 1L, S))
-  expect_null(s2$brute_int)
-  expect_equal(s2$int$an, m_an)
-  bad <- recs
   bad[[1]]$int$an <- m_an[1:150, 1]
   quiet <- capture.output(s3 <- .lb_draws_sidecar(bad, spec, 1L, S))
   expect_null(s3$int)
-  ## The strict blocks: another draw count of `brute` stops the sidecar.
+  expect_equal(s3$brute_int$brute_int_an$log_lik, m_bf)
+  ## A refit with fewer draws (a failed chain): padded with NA, not
+  ## recycled, and `n_draws` gives the count.
+  bad <- recs
+  bad[[3]]$brute_int$brute_int_an$log_lik <- m_bf[1:150, 3]
+  quiet <- capture.output(s2 <- .lb_draws_sidecar(bad, spec, 1L, S))
+  b2 <- s2$brute_int$brute_int_an
+  expect_identical(b2$n_draws, c(S, S, 150L))
+  expect_equal(b2$log_lik[1:150, 3], m_bf[1:150, 3])
+  expect_true(all(is.na(b2$log_lik[151:S, 3])))
+  expect_equal(b2$log_lik[, 1:2], m_bf[, 1:2])
+  expect_equal(s2$int$an, m_an)
   bad <- lapply(recs, function(r) {
     r$brute <- list(log_lik = m_bf[, r$fold], n_chains = 4L, p_max = 1,
                     p_max_full = 1)
     r
   })
   bad[[2]]$brute$log_lik <- m_bf[1:150, 2]
-  quiet <- capture.output(expect_null(.lb_draws_sidecar(bad, spec, 1L, S)))
+  s4 <- .lb_draws_sidecar(bad, spec, 1L, S)
+  expect_identical(s4$brute$n_draws, c(S, 150L, S))
+  expect_true(all(is.na(s4$brute$log_lik[151:S, 2])))
 })
 
 test_that("the purge of fold 1 keeps the draws records of folds 10 and 11", {

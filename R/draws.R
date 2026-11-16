@@ -23,8 +23,11 @@
 ##                               observation; LOGO: the group sum)
 ##   brute                       NULL, or the `brute` values of each fold:
 ##     log_lik                   S x n_folds: the held-out log-likelihood
-##                               at the fold-refit draws
-##     n_chains                  the fold-refit chain counts
+##                               at the fold-refit draws; a refit with
+##                               fewer draws is padded with NA
+##     n_draws                   the draw count of each fold refit (the
+##                               first n_draws rows of its column)
+##     n_chains                  the fold-refit chain counts (requested)
 ##     p_max, p_max_full         the physical bound and the full-data
 ##                               bound of `truncgpd_mcse()`; the hybrid
 ##                               bound is `.lb_hybrid_bound(p_max, p_max_full)`
@@ -108,8 +111,9 @@
 ## The sidecar object from the per-fold records `recs` (fold order,
 ## `NULL` for a fold without draws). NULL and a log line when a record
 ## is missing, a fold id is out of order, or the draw counts of
-## `log_lik_full` or `brute` differ. An incomplete `int` or `brute_int`
-## entry is left out (log line) and does not stop the sidecar.
+## `log_lik_full` differ. An incomplete `int` or `brute_int` entry is
+## left out (log line) and does not stop the sidecar. The refit blocks
+## (`brute`, `brute_int`) are padded with NA; `n_draws` gives the count.
 #' @noRd
 .lb_draws_sidecar <- function(recs, spec, rep_id, S) {
   nf <- length(recs)
@@ -129,29 +133,36 @@
   len <- vapply(recs, function(r) length(r$log_lik_full), integer(1))
   if (length(unique(len)) != 1L)
     return(why("the draw counts differ between folds"))
-  ## One draw count per block: `cbind()` would recycle a shorter vector
-  ## with a warning only.
+  ## A refit can have fewer draws than the others (a chain that failed),
+  ## while `n_chains` is the requested count. `cbind()` would recycle the
+  ## shorter vector, so the refit blocks are padded with NA to the longest
+  ## vector, and `n_draws` holds the count of each fold. The draws of a
+  ## fold are its first `n_draws` rows.
   same_len <- function(vs, n = length(vs[[1L]]))
     all(vapply(vs, length, integer(1)) == n)
-  bind_bf <- function(parts) list(
-    log_lik = do.call(cbind, lapply(parts, function(b) b$log_lik)),
-    n_chains = vapply(parts, function(b) as.integer(b$n_chains), integer(1)),
-    p_max = vapply(parts, function(b) as.numeric(b$p_max), numeric(1)),
-    p_max_full = vapply(parts, function(b) as.numeric(b$p_max_full), numeric(1)))
+  bind_bf <- function(parts) {
+    vs <- lapply(parts, function(b) as.numeric(b$log_lik))
+    n <- vapply(vs, length, integer(1))
+    list(log_lik = vapply(vs, function(v) c(v, rep(NA_real_, max(n) - length(v))),
+                          numeric(max(n))),
+         n_draws = n,
+         n_chains = vapply(parts, function(b) as.integer(b$n_chains), integer(1)),
+         p_max = vapply(parts, function(b) as.numeric(b$p_max), numeric(1)),
+         p_max_full = vapply(parts, function(b) as.numeric(b$p_max_full), numeric(1)))
+  }
   has_bf <- vapply(recs, function(r) !is.null(r$brute), logical(1))
   brute <- NULL
   if (any(has_bf)) {
     if (!all(has_bf))
       return(why(sprintf("%d of %d fold(s) have no brute-force draws",
                          sum(!has_bf), nf)))
-    if (!same_len(lapply(recs, function(r) r$brute$log_lik)))
-      return(why("the brute-force draw counts differ between folds"))
     brute <- bind_bf(lapply(recs, function(r) r$brute))
   }
-  ## `int` and `brute_int`: an entry that is not in every fold, or whose
-  ## draw counts differ, is left out with a log line; the other blocks are
-  ## kept. Such an entry comes from a resume over checkpoints of an
-  ## earlier launch that did not keep it.
+  ## `int` and `brute_int`: an entry that is not in every fold is left out
+  ## with a log line; the other blocks are kept. Such an entry comes from
+  ## a resume over checkpoints of an earlier launch that did not keep it.
+  ## An `int` matrix comes from the full fit, so its draw count is that of
+  ## `log_lik_full`; an entry with another count is left out too.
   entry <- function(part, id, n = NULL) {
     vs <- lapply(recs, function(r) {
       e <- r[[part]][[id]]
@@ -163,7 +174,7 @@
              spec$id, rep_id, nm, sum(vapply(vs, is.null, logical(1))), nf)
       return(NULL)
     }
-    if (!same_len(vs, n %||% length(vs[[1L]]))) {
+    if (!is.null(n) && !same_len(vs, n)) {
       lb_log("[assemble] %s rep %d: draws sidecar without %s (draw counts differ)",
              spec$id, rep_id, nm)
       return(NULL)
