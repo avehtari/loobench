@@ -52,7 +52,8 @@ queue_proc <- function(pid, state = NULL, eq = FALSE, comm = "R",
 ## stub records its arguments and signals nothing.
 queue_launch_with_stubs <- function(queue_args = character(0),
                                     queue_dir = NA, procs = list(),
-                                    mode = character(0)) {
+                                    mode = character(0),
+                                    daemon_log_dir = NA) {
   d <- withr::local_tempdir()
   bin <- file.path(d, "bin")
   dir.create(bin)
@@ -124,7 +125,8 @@ queue_launch_with_stubs <- function(queue_args = character(0),
                       STUB_DIR = d, LOOBENCH_DIR = pkg,
                       LOOBENCH_SKIP_MODULES = "1",
                       LOOBENCH_QUEUE_SESSION = "lbqtest",
-                      LOOBENCH_QUEUE_DIR = queue_dir)
+                      LOOBENCH_QUEUE_DIR = queue_dir,
+                      LOOBENCH_DAEMON_LOG_DIR = daemon_log_dir)
   out <- suppressWarnings(system2(
     "bash", c(QUEUE_LAUNCHER, mode,
               if (length(queue_args)) c("--", queue_args)),
@@ -148,6 +150,20 @@ test_that("the queue launcher is valid bash", {
                                   stdout = TRUE, stderr = TRUE))
   expect_equal(attr(out, "status") %||% 0L, 0L,
                info = paste(out, collapse = "\n"))
+})
+
+test_that("the queue launcher passes LOOBENCH_DAEMON_LOG_DIR to the session", {
+  skip_queue_launcher()
+  ## The child sweep launchers read the variable from the queue session.
+  r <- queue_launch_with_stubs(daemon_log_dir = "/a b/daemons")
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(grepl("export LOOBENCH_DAEMON_LOG_DIR=/a\\ b/daemons;",
+                    r$inner, fixed = TRUE))
+  r <- queue_launch_with_stubs(daemon_log_dir = "")
+  expect_true(grepl("export LOOBENCH_DAEMON_LOG_DIR='';", r$inner, fixed = TRUE))
+  r <- queue_launch_with_stubs()
+  expect_true(grepl("unset LOOBENCH_DAEMON_LOG_DIR;", r$inner, fixed = TRUE))
+  expect_false(grepl("export LOOBENCH_DAEMON_LOG_DIR", r$inner, fixed = TRUE))
 })
 
 test_that("a launch with the default arguments names the state file", {

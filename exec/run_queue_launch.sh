@@ -326,14 +326,20 @@ ARGS_Q=""
 LOG_Q=$(printf %q "$LOG")
 # A session of a running tmux server gets the environment of the server,
 # not of this shell. The launcher therefore passes the write guard
-# explicitly (lb_config(): directories that loobench must not write into).
-PROTECT_EXPORT=""
+# (lb_config(): directories that loobench must not write into) and the
+# daemon log directory explicitly.
+ENV_EXPORT=""
 if [ -n "${LOOBENCH_PROTECTED_ROOTS:-}" ]; then
-  PROTECT_EXPORT="export LOOBENCH_PROTECTED_ROOTS=$(printf %q "$LOOBENCH_PROTECTED_ROOTS"); "
+  ENV_EXPORT="export LOOBENCH_PROTECTED_ROOTS=$(printf %q "$LOOBENCH_PROTECTED_ROOTS"); "
+fi
+if [ -n "${LOOBENCH_DAEMON_LOG_DIR+set}" ]; then
+  ENV_EXPORT="${ENV_EXPORT}export LOOBENCH_DAEMON_LOG_DIR=$(printf %q "$LOOBENCH_DAEMON_LOG_DIR"); "
+else
+  ENV_EXPORT="${ENV_EXPORT}unset LOOBENCH_DAEMON_LOG_DIR; "
 fi
 INNER="set -o pipefail; source /etc/profile; module --ignore_cache load $MODULES; \
 cd $(printf %q "$LOOBENCH_DIR") || exit 1; \
-${PROTECT_EXPORT}export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1; \
+${ENV_EXPORT}export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1; \
 echo \"== run_queue $SESSION on \$(hostname) \$(date)\" | tee -a $LOG_Q; \
 Rscript exec/run_queue.R$ARGS_Q 2>&1 | tee -a $LOG_Q; rc=\$?; \
 echo \"EXIT=\$rc\" | tee -a $LOG_Q"

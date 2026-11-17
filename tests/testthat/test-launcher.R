@@ -14,7 +14,8 @@ LAUNCHER <- normalizePath(testthat::test_path("..", "..", "exec", "run_sweep_lau
 ## Run the launcher with `sweep_args`; return its exit status, its output
 ## and the command line that the tmux session would run.
 launch_with_stubs <- function(sweep_args, site = NA, site_file = NA,
-                              manifest = NULL, master = NULL) {
+                              manifest = NULL, master = NULL,
+                              daemon_log_dir = NA) {
   d <- withr::local_tempdir()
   bin <- file.path(d, "bin")
   dir.create(bin)
@@ -51,7 +52,8 @@ launch_with_stubs <- function(sweep_args, site = NA, site_file = NA,
                       STUB_DIR = d, LOOBENCH_DIR = pkg,
                       LOOBENCH_SKIP_MODULES = "1",
                       CLUSTER_AUDIT = file.path(d, "no_audit"),
-                      LOOBENCH_SITE = site, LOOBENCH_SITE_FILE = site_file)
+                      LOOBENCH_SITE = site, LOOBENCH_SITE_FILE = site_file,
+                      LOOBENCH_DAEMON_LOG_DIR = daemon_log_dir)
   out <- suppressWarnings(system2("bash", c(LAUNCHER, "lbtest", "--", sweep_args),
                                   stdout = TRUE, stderr = TRUE))
   args_file <- file.path(d, "args")
@@ -65,6 +67,22 @@ skip_launcher <- function() {
   skip_if(!nzchar(Sys.which("bash")), "bash not found")
   skip_if_not(file.exists(LAUNCHER))
 }
+
+test_that("the launcher passes LOOBENCH_DAEMON_LOG_DIR to the session", {
+  skip_launcher()
+  args <- c("--models", "sleep", "--methods", "psis")
+  ## A session of a running tmux server gets the server environment, so
+  ## the launcher sets the variable, keeps "" (logs off), and unsets it.
+  r <- launch_with_stubs(args, daemon_log_dir = "/a b/daemons")
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(grepl("export LOOBENCH_DAEMON_LOG_DIR=/a\\ b/daemons;",
+                    r$inner, fixed = TRUE))
+  r <- launch_with_stubs(args, daemon_log_dir = "")
+  expect_true(grepl("export LOOBENCH_DAEMON_LOG_DIR='';", r$inner, fixed = TRUE))
+  r <- launch_with_stubs(args)
+  expect_true(grepl("unset LOOBENCH_DAEMON_LOG_DIR;", r$inner, fixed = TRUE))
+  expect_false(grepl("export LOOBENCH_DAEMON_LOG_DIR", r$inner, fixed = TRUE))
+})
 
 test_that("the launcher adds --site cluster when no site is given", {
   skip_launcher()

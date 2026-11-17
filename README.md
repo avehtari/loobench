@@ -470,9 +470,16 @@ In mode 1 each SLURM daemon writes its stdout and stderr to
 failed task try, with the first 200 characters of the error.  The
 daemon log has the full output, for example the compiler messages of
 a failed Stan compile.  Find the job id of a task with `sacct`, or
-search the directory with `grep -l`.  The directories stay on `/home`,
-because `/scratch` has a file-count quota.  `make prune-daemon-logs`
-lists the directories older than 30 days; `CONFIRM=1` deletes them.
+search the directory with `grep -l`.  The logs of a large sweep use
+up to about 700 MB.  On Cluster, set `LOOBENCH_DAEMON_LOG_DIR` to a
+directory on `/scratch/$USER`; then the logs do not count against
+the `/home` space quota.  They use one inode for each daemon job.  Set
+the variable in `~/.zshenv`, because the `make` targets run a
+non-interactive zsh over ssh.  A relative value is relative to the
+package root.  The launchers pass the variable to the tmux session.
+`make prune-daemon-logs` lists the directories older than 30 days;
+`CONFIRM=1` deletes them.  It refuses a directory whose name is not
+`daemons`.
 In mode 2, and with `--site local`, the daemons write to the master's
 output instead, so the sbatch log holds both.
 

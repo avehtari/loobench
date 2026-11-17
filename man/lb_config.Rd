@@ -33,8 +33,10 @@ the SLURM daemons, from \code{LOOBENCH_DAEMON_LOG_DIR}, default
 the package root). Each daemon writes
 \verb{<daemon_log_dir>/<job_name>/<jobid>.out}. \code{""} turns the logs
 off: SLURM then writes \verb{slurm-<jobid>.out} in the working
-directory, and the daemon's own output is discarded. Keep it
-on \verb{/home} on Cluster: \verb{/scratch} has a file-count quota.}
+directory, and the daemon's own output is discarded. On
+Cluster, a directory on \verb{/scratch/$USER} keeps the logs
+out of the \verb{/home} space quota; they use one inode for each
+daemon job.}
 }
 }
 \description{

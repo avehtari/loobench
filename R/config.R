@@ -40,8 +40,10 @@
 #'       the package root). Each daemon writes
 #'       `<daemon_log_dir>/<job_name>/<jobid>.out`. `""` turns the logs
 #'       off: SLURM then writes `slurm-<jobid>.out` in the working
-#'       directory, and the daemon's own output is discarded. Keep it
-#'       on `/home` on Cluster: `/scratch` has a file-count quota.}
+#'       directory, and the daemon's own output is discarded. On
+#'       Cluster, a directory on `/scratch/$USER` keeps the logs
+#'       out of the `/home` space quota; they use one inode for each
+#'       daemon job.}
 #'   }
 #' @export
 #' @examples

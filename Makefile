@@ -12,7 +12,7 @@
 #
 # ── Storage layout on Cluster (/home space, /scratch inodes) ──────────
 #
-# /home is 20 GB and is backed up. It holds code and logs only.
+# /home is 20 GB and is backed up. It holds code and master logs.
 # /scratch/$USER is 200+ GB and holds all calculation data.
 #
 #   ~/$(CLUSTER_DIR)/              code, deployed by `make deploy`
@@ -20,13 +20,19 @@
 #                                 a few MB of text. The log stays after
 #                                 the sweep to explain it, so it is on
 #                                 the backed-up filesystem.
-#   ~/$(CLUSTER_DIR)/logs/daemons/<job_name>/<jobid>.out
+#   $LOOBENCH_DAEMON_LOG_DIR/<job_name>/<jobid>.out
 #                                 stdout + stderr of each SLURM daemon
-#                                 (R/cluster.R .lb_daemon_log_path()).
+#                                 (R/cluster.R .lb_daemon_log_path());
+#                                 default ~/$(CLUSTER_DIR)/logs/daemons.
 #                                 One file per daemon; a large sweep
-#                                 has 2000-4000. On /home because
-#                                 /scratch has the inode quota. Delete
-#                                 old ones with `make prune-daemon-logs`.
+#                                 has 2000-4000 files and up to about
+#                                 700 MB. Set the variable in
+#                                 ~/.zshenv (the ssh commands run a
+#                                 non-interactive zsh) to a directory
+#                                 on /scratch/$USER; then the logs
+#                                 do not count against the /home quota.
+#                                 Delete old ones with
+#                                 `make prune-daemon-logs`.
 #   ~/$(CLUSTER_DIR)/$(REFS_ROOT)  symlink to $(SCRATCH_BASE)/$(REFS_ROOT)
 #
 # `make setup-remote` creates the scratch directory and the symlink. It
@@ -40,6 +46,8 @@
 #     other work. One fold checkpoint is one inode. The largest cells
 #     write 1000 folds x 100 reps, so `exec/run_sweep.R` assembles each
 #     rep and deletes its `_folds/` directory during the sweep.
+#     Daemon logs on /scratch use one inode per daemon job;
+#     `make prune-daemon-logs` removes the old ones.
 #     Check both dimensions before a launch:
 #       ssh $(CLUSTER) 'quota -s; lfs quota -u $$USER /scratch'
 #
@@ -350,13 +358,16 @@ runs-status-all: runs-status ## running plus recently finished, in two sections
 runs-status-tsv: RUNS_ARGS = --tsv
 runs-status-tsv: runs-status ## the running section as TSV, for parsing
 
-# Daemon logs: one job-name directory per sweep under logs/daemons/. A
+# Daemon logs: one job-name directory per sweep under
+# $LOOBENCH_DAEMON_LOG_DIR (Cluster environment); if it is unset or empty,
+# logs/daemons/. The target refuses a directory whose name is not
+# `daemons`, because it deletes every old subdirectory there. A
 # directory's mtime changes when a daemon adds its file, so a running
 # sweep's directory is never older than its newest daemon. Without
 # CONFIRM=1 the target only lists what it would delete.
 DAYS_LOGS ?= 30
 prune-daemon-logs: ## [DAYS_LOGS=30] [CONFIRM=1]: list (delete) Cluster daemon-log dirs unchanged for DAYS_LOGS days
-	ssh $(CLUSTER) 'cd ~/$(CLUSTER_DIR)/logs/daemons 2>/dev/null || exit 0; find . -mindepth 1 -maxdepth 1 -type d -mtime +$(DAYS_LOGS) -printf "%TY-%Tm-%Td  %p\n" | sort; $(if $(filter 1,$(CONFIRM)),find . -mindepth 1 -maxdepth 1 -type d -mtime +$(DAYS_LOGS) -exec rm -rf {} + && echo deleted,echo "(list only; CONFIRM=1 deletes)")'
+	ssh $(CLUSTER) 'cd ~/$(CLUSTER_DIR) 2>/dev/null && cd "$${LOOBENCH_DAEMON_LOG_DIR:-logs/daemons}" 2>/dev/null || exit 0; echo "daemon log dir: $$PWD"; case $$PWD in */daemons) ;; *) echo "refuse: the directory name is not daemons" >&2; exit 1;; esac; find . -mindepth 1 -maxdepth 1 -type d -mtime +$(DAYS_LOGS) -printf "%TY-%Tm-%Td  %p\n" | sort; $(if $(filter 1,$(CONFIRM)),find . -mindepth 1 -maxdepth 1 -type d -mtime +$(DAYS_LOGS) -exec rm -rf {} + && echo deleted,echo "(list only; CONFIRM=1 deletes)")'
 
 # Requested vs measured memory per job name (tools/cluster_mem_audit.sh),
 # the number that sizes `resources$mem` in R/registry_models.R. SINCE is a

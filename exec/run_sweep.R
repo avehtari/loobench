@@ -28,7 +28,7 @@
 ##
 ## Storage (the `/home` space quota and the `/scratch` inode quota). The
 ## results root is on `/scratch/$USER`, through the symlink that
-## `make setup-remote` creates. `/home` holds code and logs only. The
+## `make setup-remote` creates. `/home` holds code and master logs. The
 ## sweep prunes fold checkpoints when it assembles each rep, during
 ## dispatch and again after it. The largest cells write 1000 folds x 100
 ## reps of one-row files, and the `/scratch` quota limits inodes, not bytes.
