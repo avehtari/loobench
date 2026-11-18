@@ -1,6 +1,6 @@
 # loobench audit
 
-Last updated: 2026-11-14
+Last updated: 2026-11-18
 
 This document defines how `loobench` scores a cross-validation
 estimator against the reference of a cell.  It covers the inputs and
@@ -614,7 +614,7 @@ upper bound.
   `min(physical bound, max_s exp(ll_full_s))`.
 - `brute_marg` has no bound (METHODS.md §8.9).  Its hybrid column is
   `NA`, so the audit reads the physical column, which has only the
-  `S^k` cap.
+  `tau_M` cap.
 - For `psis_mm`, the MM side has no valid predictor.  The audit uses 0
   on the folds where MM runs.  This row needs the `psis` columns in
   the same arm.

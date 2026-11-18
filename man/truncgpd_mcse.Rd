@@ -17,13 +17,13 @@ unbounded support.}
 non-finite leaves every \verb{_hybrid} field \code{NA}.}
 
 \item{caps}{optional character vector of additional finite-sample cap
-rules: \code{"s_pow_k"} (the cap \code{S^k} of the main fields) or
-\code{"q<digits>"}.  \code{"q95"} caps the standardized tail variable at the
-0.95 quantile of the largest of the \code{M} tail draws,
-\code{(1 - 0.95^(1/M))^(-k)}, with the tail length
-\verb{M = min(floor(0.2 S), floor(3 sqrt(S)))}, at least 5.  Each rule uses
-the same GPD fit and the same bounds, and adds eight fields with the
-suffix \verb{_<rule>}.  \code{NULL} (the default) adds no field.}
+rules: \code{"q<digits>"} or \code{"s_pow_k"}.  \code{"q95"} caps the standardized
+tail variable at the 0.95 quantile of the largest of the \code{M} tail
+draws, \code{(1 - 0.95^(1/M))^(-k)}, with the tail length
+\verb{M = min(floor(0.2 S), floor(3 sqrt(S)))}, at least 5; this is the
+cap \code{tau_M} of the main fields.  \code{"s_pow_k"} is the cap \code{S^k}.  Each
+rule uses the same GPD fit and the same bounds, and adds eight fields
+with the suffix \verb{_<rule>}.  \code{NULL} (the default) adds no field.}
 }
 \value{
 list of 17 fields, plus eight fields per rule of \code{caps}.  The
@@ -40,10 +40,13 @@ of a rule \code{r} are \verb{mcse_truncgpd_<r>}, \verb{bias_jensen_truncgpd_<r>}
 \description{
 The estimand is \verb{elpd_i = log(mean_s exp(log_lik_s))}.  The heavy tail
 of the summand \code{X = exp(log_lik - max(log_lik))} is fitted with a GPD
-on the top-M exceedances, truncated at \code{tau_eff = min(tau_phys, S^k)},
+on the top-M exceedances, truncated at \code{tau_eff = min(tau_phys, tau_M)},
 and combined with the empirical bulk into
 \code{mcse_log = sqrt(v_total / S) / mu_total}.  The leading-order Jensen
-bias is \code{-mcse_log^2 / 2}.
+bias is \code{-mcse_log^2 / 2}.  The finite-sample bound
+\code{tau_M = (1 - 0.95^(1/M))^(-k)}, about \verb{(19.5 M)^k}, is the 0.95
+quantile of the largest of the \code{M} tail draws on the standardized
+Pareto scale.
 }
 \details{
 Two invariants:
@@ -61,15 +64,15 @@ also has the leverage-aware hybrid bound
 }
 \section{Large k}{
 With \code{p_max = Inf} the truncation point is the finite-sample cap
-\code{tau_eff = S^k}, and \code{tau_eff^2} is above the largest double at about
-\code{k = 43} for \code{S = 4000}.  The tail moments are therefore computed on
+\code{tau_eff = tau_M}, and \code{tau_eff^2} is above the largest double at
+about \code{k = 43} for \code{S = 4000}.  The tail moments are therefore computed on
 the log scale, in units of \verb{c = (sigma / k) tau_eff}
 (\code{trunc_gpd_mean_var()}), and the bulk takes the same units.
 \code{mcse_log} and the Jensen terms are ratios of one degree in \code{X}, so
 they stay finite for every \code{k} whose \code{mcse_log} is representable.
 \code{tau_eff} and \code{tau_eff_hybrid} are the truncation points themselves
-and are \code{Inf} where \code{S^k} is above the largest double (\code{k} above about
-85.6 at \code{S = 4000}); they are reported diagnostics, and no field is
+and are \code{Inf} where \code{tau_M} is above the largest double (\code{k} above
+about 86.4 at \code{S = 4000}); they are reported diagnostics, and no field is
 derived from them.  The predictor is not validated for \code{k} above
 about 1.
 }

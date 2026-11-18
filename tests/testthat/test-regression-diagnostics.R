@@ -48,6 +48,25 @@ test_that("truncgpd_mcse gives the stored truncGPD block", {
   }
 })
 
+test_that("truncgpd_mcse gives the stored fields of the s_pow_k rule", {
+  ## The rule `s_pow_k` caps at `S^k`. Its eight fields keep the values
+  ## of the main fields under that cap.
+  ll <- rg_diag_ll()
+  cases <- list(
+    list(p_max = Inf, p_max_alt = NULL),
+    list(p_max = 1, p_max_alt = 0.05),
+    list(p_max = Inf, p_max_alt = 0.5))
+  for (i in seq_len(ncol(ll))) {
+    for (j in seq_along(cases)) {
+      cs <- cases[[j]]
+      out <- truncgpd_mcse(ll[, i], p_max = cs$p_max, p_max_alt = cs$p_max_alt,
+                           caps = "s_pow_k")
+      expect_regression(out[grep("_s_pow_k$", names(out))], REG_MODULE,
+                        sprintf("truncgpd_spowk_fold%d_case%d", i, j))
+    }
+  }
+})
+
 test_that("truncgpd_mcse gives the stored block on the PSIS ratios", {
   ## The PSIS-LOO caller fits the truncGPD to the raw importance
   ## log-ratios, `-log_lik`, with `p_max = Inf`.

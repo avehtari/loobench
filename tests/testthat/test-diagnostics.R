@@ -126,12 +126,16 @@ test_that("truncgpd_mcse keeps its values at a moderate k", {
   set.seed(777L)
   ll <- as.numeric(stats::rnorm(2000L, -1.5, 1.0))
   phys <- truncgpd_mcse(ll, p_max = 1)
-  hyb <- truncgpd_mcse(ll, p_max = Inf, p_max_alt = 0.25)
+  hyb <- truncgpd_mcse(ll, p_max = Inf, p_max_alt = 0.25, caps = "s_pow_k")
   expect_equal(phys$k_truncgpd, 0.46038313660700997, tolerance = 1e-10)
   expect_equal(phys$mcse_truncgpd, 0.018767940506896369, tolerance = 1e-10)
   expect_equal(phys$bias_jensen_higher_truncgpd, -0.00017609862350774898,
                tolerance = 1e-10)
-  expect_equal(hyb$mcse_truncgpd_hybrid, 0.036001388681549604,
+  ## The cap sets the hybrid value: `tau_M` for the main field, `S^k` for
+  ## the `s_pow_k` rule.
+  expect_equal(hyb$mcse_truncgpd_hybrid, 0.036482538258488212,
+               tolerance = 1e-10)
+  expect_equal(hyb$mcse_truncgpd_hybrid_s_pow_k, 0.036001388681549604,
                tolerance = 1e-10)
 })
 
@@ -146,12 +150,15 @@ test_that("truncgpd_mcse with cap rules keeps the default fields", {
     expect_length(base, 17L)
     expect_length(all4, 17L + 8L * 4L)
     expect_identical(all4[names(base)], base)
-    ## The `s_pow_k` rule repeats the main fields.
-    for (f in c("mcse_truncgpd", "bias_jensen_truncgpd", "truncation_source",
-                "tau_eff", "mcse_truncgpd_hybrid",
-                "bias_jensen_truncgpd_hybrid", "truncation_source_hybrid",
+    ## The `q95` rule repeats the main fields, whose cap is `tau_M`; only
+    ## the cap name in `truncation_source` differs.
+    for (f in c("mcse_truncgpd", "bias_jensen_truncgpd", "tau_eff",
+                "mcse_truncgpd_hybrid", "bias_jensen_truncgpd_hybrid",
                 "tau_eff_hybrid"))
-      expect_identical(all4[[paste0(f, "_s_pow_k")]], base[[f]], info = f)
+      expect_identical(all4[[paste0(f, "_q95")]], base[[f]], info = f)
+    for (f in c("truncation_source", "truncation_source_hybrid"))
+      expect_identical(all4[[paste0(f, "_q95")]], sub("^tau_M", "q95", base[[f]]),
+                       info = f)
   }
   ## The all-NA row has the same names.
   expect_named(truncgpd_mcse(rnorm(20), caps = LB_TRUNCGPD_CAPS), names(all4))
@@ -178,6 +185,13 @@ test_that("the q95 cap is the 0.95 quantile of the largest tail draw", {
   expect_identical(d$truncation_source_q95, "q95 (no physical bound)")
   expect_equal(d$bias_jensen_truncgpd_q95, -d$mcse_truncgpd_q95^2 / 2,
                tolerance = 1e-12)
+  ## The main fields use the same cap, `tau_M`.
+  expect_equal(d$tau_eff, 3685.19^d$k_truncgpd, tolerance = 1e-5)
+  expect_identical(d$truncation_source, "tau_M (no physical bound)")
+  ## The `s_pow_k` rule caps at `S^k`.
+  d_s <- truncgpd_mcse(ll, p_max = Inf, caps = "s_pow_k")
+  expect_equal(d_s$tau_eff_s_pow_k, 4000^d_s$k_truncgpd, tolerance = 1e-12)
+  expect_identical(d_s$truncation_source_s_pow_k, "S^k (no physical bound)")
 })
 
 test_that("a cap rule uses the same bounds as the main fields", {
@@ -189,7 +203,8 @@ test_that("a cap rule uses the same bounds as the main fields", {
   ## The bound on `exp(log_lik)` that gives the truncation point `tau`.
   p_at <- function(tau)
     d0$threshold_u + exp(max(ll)) * (tau - 1) * d0$sigma_truncgpd / k
-  tau_mid <- sqrt(n90^k * 4000^k)    # between the q90 cap and S^k
+  n95 <- exp(truncgpd_cap_log_n("q95", 4000, 189L))
+  tau_mid <- sqrt(n90^k * n95^k)     # between the q90 and the q95 cap
   tau_low <- 0.5 * n90^k             # below both caps
   ## Physical bound `tau_mid`, hybrid bound `tau_low`.
   d <- truncgpd_mcse(ll, p_max = p_at(tau_mid), p_max_alt = p_at(tau_low),
@@ -220,7 +235,7 @@ test_that("psis_truncgpd_bias with cap rules keeps the default value", {
   all4 <- psis_truncgpd_bias(ll, n_chains = 4L, caps = LB_TRUNCGPD_CAPS)
   expect_length(base, 1L)
   expect_named(all4, LB_TRUNCGPD_CAPS)
-  expect_identical(all4[["s_pow_k"]], base)
+  expect_identical(all4[["q95"]], base)
   expect_true(all(is.finite(all4)))
   expect_identical(psis_truncgpd_bias(c(NA, ll), caps = "q95"),
                    c(q95 = NA_real_))
@@ -228,8 +243,9 @@ test_that("psis_truncgpd_bias with cap rules keeps the default value", {
 
 test_that("truncgpd_mcse is finite at a large k with no physical bound", {
   ## With `p_max = Inf` the truncation point is the finite-sample cap
-  ## `tau_eff = S^k`. At `S = 4000` and `k` above about 43, `S^(2k)` is
-  ## above the largest double, and above about `k = 85.6` so is `S^k`.
+  ## `tau_eff = tau_M = n^k`, `n = 1 / (1 - 0.95^(1/M))` (3685 at
+  ## `S = 4000`). Above about `k = 43`, `n^(2k)` is above the largest
+  ## double, and above about `k = 86.4` so is `n^k`.
   ## `mcse_log` is a ratio of one degree in the summand, so it stays
   ## moderate and must be finite.
   set.seed(99L)
@@ -249,19 +265,20 @@ test_that("truncgpd_mcse is finite at a large k with no physical bound", {
     expect_true(is.finite(d$skew_corr_truncgpd))
     expect_true(is.finite(d$kurt_corr_truncgpd))
   }
-  ## `tau_eff = S^k` is above the largest double at `k = 103` and is
+  ## `tau_eff = n^k` is above the largest double at `k = 103` and is
   ## reported as `Inf`; no field is derived from it.
   expect_true(is.finite(out[[1L]]$tau_eff))
   expect_identical(out[[2L]]$tau_eff, Inf)
   ## The value follows the closed form of the cap. For `k > 1` and
-  ## `tau_eff = S^k` the truncated tail has
-  ## `var / mean^2 = (k-1)^2 S (1 - 1/S) / (2k-1) - 1` up to a term of
-  ## order `S^(1-k)`, and the tail-dominated total gives
+  ## `tau_eff = n^k` the truncated tail has
+  ## `var / mean^2 = (k-1)^2 n (1 - 1/n) / (2k-1) - 1` up to a term of
+  ## order `n^(1-k)`, and the tail-dominated total gives
   ## `mcse_log = sqrt((ratio + 1 - p) / (p S))` with `p = M / S`.
   cap_mcse <- function(k, S = 4000) {
     m <- max(as.integer(min(floor(0.2 * S), floor(3 * sqrt(S)))), 5L)
     p <- m / S
-    ratio <- (k - 1)^2 * S * (1 - 1 / S) / (2 * k - 1) - 1
+    n <- 1 / (1 - 0.95^(1 / m))
+    ratio <- (k - 1)^2 * n * (1 - 1 / n) / (2 * k - 1) - 1
     sqrt((ratio + 1 - p) / (p * S))
   }
   for (i in seq_along(out))

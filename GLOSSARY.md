@@ -1,6 +1,6 @@
 # loobench glossary
 
-Last updated: 2026-11-14
+Last updated: 2026-11-18
 
 This document defines the terms of the `loobench` package and every
 column of its per-fold result frames and of its audit table.  The
@@ -94,7 +94,7 @@ Conventions:
 | **rule B** | The `brute_mm` trigger: MM runs on a fold when `abs(bias_jensen_truncgpd_brute_hybrid) > 1` or `k_brute > 1`. `brute_mm` keeps the result only when the post-MM check passes. | `R/est_bridge.R` |
 | **S** | Total post-warmup draws of a fit, over all chains. Methods run at `S = 4000`; references at `S = 16000`. | `R/registry_models.R`, `R/worker.R` |
 | **`tail_reff`** | Config key of `psis_mm` and `psis_mm_int_<m>`: the relative efficiency that sets the PSIS tail length inside moment matching. `"one"` (default) is the `r_eff = 1` rule of every other PSIS value of the package; `"ess"` is the ESS-based `r_eff` of the fold, the rule of `loo::loo_moment_match()`. It changes the reported values, so the sweep manifest records it in `method_settings` and a resume with another value stops. | `R/est_mm.R`, `R/est_mm_loo_copy.R`, `R/sweep_cli.R` |
-| **truncated GPD** (truncGPD) | A generalized Pareto tail fit, truncated at `tau_eff = min(tau_phys, S^k)` and combined with the empirical bulk. It gives a Pareto-corrected MCSE and a Jensen bias predictor for `log(mean(exp(x)))`. | `R/diagnostics.R` |
+| **truncated GPD** (truncGPD) | A generalized Pareto tail fit, truncated at `tau_eff = min(tau_phys, tau_M)` (`tau_M = (1 - 0.95^(1/M))^(-k)`, the 0.95 quantile of the largest of the `M` tail draws) and combined with the empirical bulk. It gives a Pareto-corrected MCSE and a Jensen bias predictor for `log(mean(exp(x)))`. | `R/diagnostics.R` |
 | **user method** | An estimator that the caller defines with `method_entry()` outside the package, usually in a methods file. Its `family` is `"user"` and its `kind` is `"estimator"` or `"derived"` (a derived audit row of one of its estimators; no sweep runs that row). Its columns carry its id (`elpd_<id>`, `mcse_<id>`, and a diagnostic such as `k_<id>`). The caller gives the entry in the `methods` argument of `run_sweep()`, `plan_sweep()`, `check_cell()` or `build_audit()`. loobench registers the entry for that call, and a sweep sends it to its daemons in the task runtime. The keyword `"headline"` never selects it; the caller names its id. The audit scores it together with the built-in methods: it applies the `%flag` rule of the `flag` field (§4.1, `AUDIT.md` §3.2), gives the method no bias predictor, and takes the per-fold RSS as the cell-total MCSE, or the column that the entry names in `mcse_total` (`AUDIT.md` §2.4). The sweep manifest records the definition and an md5 of it. A launch into a sweep directory stops in three cases: another recorded definition of the id, output with `elpd_<id>` and no recorded definition, or a column that another method of the manifest also writes. | `R/registry_user_methods.R` |
 
 ## 2. Infrastructure terms

@@ -357,50 +357,59 @@ trunc_pareto_log_scaled_moments <- function(k, log_y, m_max = 4L) {
 #' The effective truncation point of the standardized Pareto, with its
 #' log and the name of the bound that sets it.
 #'
-#' `tau_eff = min(tau_phys, S^k)` with `tau_phys = 1 + k T / sigma`.
-#' `tau_eff` is `Inf` when `S^k` is above the largest double; `log_tau`
-#' stays finite, and the moment helpers read it.  The function is for
-#' `k > 0`: the exponential limit and a negative `k` do not truncate at
-#' a Pareto bound.
+#' `tau_eff = min(tau_phys, n_cap^k)` with `tau_phys = 1 + k T / sigma`.
+#' The finite-sample cap `n_cap^k` is `tau_M` for the default rule
+#' (`n_cap = 1 / (1 - 0.95^(1/M))`, [truncgpd_cap_log_n()]).
+#' `tau_eff` is `Inf` when the cap is above the largest double; `log_tau`
+#' stays finite, and the moment helpers read it.  `cap_label` names the
+#' cap in `src`.  The function is for `k > 0`: the exponential limit and
+#' a negative `k` do not truncate at a Pareto bound.
 #' @noRd
-trunc_gpd_tau_eff <- function(k, sigma, t_physical, S) {
+trunc_gpd_tau_eff <- function(k, sigma, t_physical, n_cap, cap_label = "tau_M") {
   no_phys <- !is.finite(t_physical) || t_physical <= 0
-  tau_sk <- S^k
-  log_tau_sk <- k * log(S)
+  tau_cap <- n_cap^k
+  log_tau_cap <- k * log(n_cap)
   if (no_phys) {
     tau_phys <- Inf
     log_tau_phys <- Inf
-    src_base <- "S^k (no physical bound)"
+    src_base <- paste(cap_label, "(no physical bound)")
   } else {
     a <- k * t_physical / sigma
     tau_phys <- 1 + a
     ## `log1p()` of an argument at or below -1 is not a number, and a
-    ## `tau_phys` at or below 1 takes the `S^k` branch below, so the log
+    ## `tau_phys` at or below 1 takes the cap branch below, so the log
     ## of the physical bound is only needed above 1.
     log_tau_phys <- if (is.finite(tau_phys) && tau_phys > 1) log1p(a) else Inf
     src_base <- NA_character_
   }
   if (!is.finite(tau_phys) || tau_phys <= 1)
-    return(list(tau_eff = tau_sk, log_tau = log_tau_sk,
-                src = if (no_phys) src_base else "S^k (tau_phys not usable)"))
-  if (tau_phys <= tau_sk)
+    return(list(tau_eff = tau_cap, log_tau = log_tau_cap,
+                src = if (no_phys) src_base
+                      else paste(cap_label, "(tau_phys not usable)")))
+  if (tau_phys <= tau_cap)
     return(list(tau_eff = tau_phys, log_tau = log_tau_phys,
                 src = "physical (p_max informative)"))
-  list(tau_eff = tau_sk, log_tau = log_tau_sk,
-       src = "S^k (p_max too loose)")
+  list(tau_eff = tau_cap, log_tau = log_tau_cap,
+       src = paste(cap_label, "(p_max too loose)"))
 }
 
 ## The finite-sample cap rules of [truncgpd_mcse()]. A rule caps the
 ## standardized tail variable `tau` at `n^k`; `truncgpd_cap_log_n()`
 ## gives `log n` for `S` draws and the tail length `M`.
 ##
-##   s_pow_k   `n = S`, the cap `S^k`. It is the quantile
-##             `(1 - 1/S)^M` (about `1 - M/S`) of the largest of the `M`
-##             tail draws, so its level changes with `S`.
 ##   q<digits> `n = 1 / (1 - q^(1/M))` with `q = 0.<digits>` (`q95`:
 ##             `q = 0.95`). The cap is the quantile `q` of the largest of
 ##             the `M` tail draws, a level that does not change with `S`.
+##   s_pow_k   `n = S`, the cap `S^k`. It is the quantile
+##             `(1 - 1/S)^M` (about `1 - M/S`) of the largest of the `M`
+##             tail draws, so its level changes with `S`.
+##
+## The main fields use LB_TRUNCGPD_DEFAULT_CAP; its cap is `tau_M`
+## (about `(19.5 M)^k` for `q95`). The default `cap_label = "tau_M"` of
+## the moment helpers and the documents assume `q95`; change them with
+## the constant.
 LB_TRUNCGPD_CAPS <- c("s_pow_k", "q90", "q95", "q99")
+LB_TRUNCGPD_DEFAULT_CAP <- "q95"
 
 ## The level `q` of a rule `q<digits>`, or an error. The digits must give
 ## `0 < q < 1`. There are at least two digits, and a digit after the
@@ -463,32 +472,38 @@ trunc_gpd_scaled_mean_var <- function(k, log_tau) {
 #'
 #' `tau = 1 + k Y / sigma` is standardized Pareto with `alpha = 1/k`, so
 #' `Y <= T` is `tau <= tau_T = 1 + k T / sigma`.  The effective truncation
-#' is `tau_eff = min(tau_phys, S^k)`: the smaller of the physical bound
-#' and the bound of the largest of S draws sets the truncation.  Then
+#' is `tau_eff = min(tau_phys, n_cap^k)`: the smaller of the physical
+#' bound and the finite-sample cap sets the truncation.  The default cap
+#' is `tau_M`, the 0.95 quantile of the largest of the `M` tail draws
+#' ([truncgpd_cap_log_n()]).  Then
 #' `E(Y | Y <= T) = sigma/k (mu_tau - 1)` and
 #' `Var(Y | Y <= T) = (sigma/k)^2 var_tau`.
 #'
 #' `mu` and `var` are in units of `exp(log_scale)` and
 #' `exp(2 log_scale)`.  `log_scale` is 0 while the moments themselves are
-#' representable, and `mu` and `var` are then the moments.  Above about
-#' `k = 43` at `S = 4000`, `tau_eff^2 = S^(2k)` is larger than the
-#' largest double, and the function returns the moments of `Y / c` with
+#' representable, and `mu` and `var` are then the moments.  At a large
+#' `k` (about 43 at `S = 4000` with the default cap), `tau_eff^2` is
+#' larger than the largest double, and the function returns the moments
+#' of `Y / c` with
 #' `c = (sigma / k) tau_eff` and `log_scale = log(sigma/k) + log(tau_eff)`
 #' ([trunc_gpd_scaled_mean_var()]).  A ratio of one degree in `Y`
 #' (`sqrt(var) / mu`, the MCSE over the mean) divides the scale out, so
 #' a caller of that form needs no branch.
 #'
-#' `tau_eff` is the truncation point, `Inf` when `S^k` is larger than the
-#' largest double.  It is a reported diagnostic, and the moments do not
-#' read it back.
+#' `tau_eff` is the truncation point, `Inf` when the cap is larger than
+#' the largest double.  It is a reported diagnostic, and the moments do
+#' not read it back.
+#'
+#' `n_cap` is the base of the cap `n_cap^k`, and `cap_label` names the
+#' cap in `truncation_source` ([trunc_gpd_tau_eff()]).
 #'
 #' Two details: `tau_phys` has no `^(1/k)`, and a negative `k` (finite
 #' upper endpoint, mapping to `alpha > 0` invalid) falls back to the
 #' untruncated GPD moments.  Both match `loo::mcse_truncgpd`.
 #' @noRd
-trunc_gpd_mean_var <- function(k, sigma, t_physical, S) {
-  if (!is.finite(k) || !is.finite(sigma) || !is.finite(S) ||
-        sigma <= 0 || S <= 1)
+trunc_gpd_mean_var <- function(k, sigma, t_physical, n_cap, cap_label = "tau_M") {
+  if (!is.finite(k) || !is.finite(sigma) || !is.finite(n_cap) ||
+        sigma <= 0 || n_cap <= 1)
     return(list(mu = NA_real_, var = NA_real_, tau_eff = NA_real_,
                 log_scale = 0, truncation_source = NA_character_))
   no_phys <- !is.finite(t_physical) || t_physical <= 0
@@ -497,7 +512,7 @@ trunc_gpd_mean_var <- function(k, sigma, t_physical, S) {
     if (no_phys) {
       return(list(mu = sigma, var = sigma^2, tau_eff = NA_real_,
                   log_scale = 0,
-                  truncation_source = "S^k (no physical bound)"))
+                  truncation_source = paste(cap_label, "(no physical bound)")))
     }
     a <- t_physical / sigma
     if (a > 700) {
@@ -516,7 +531,7 @@ trunc_gpd_mean_var <- function(k, sigma, t_physical, S) {
                 tau_eff = Inf, log_scale = 0,
                 truncation_source = "none (bounded tail)"))
   }
-  te <- trunc_gpd_tau_eff(k, sigma, t_physical, S)
+  te <- trunc_gpd_tau_eff(k, sigma, t_physical, n_cap, cap_label)
   tau_eff <- te$tau_eff
   log_tau_eff <- te$log_tau
   src <- te$src
@@ -553,21 +568,22 @@ trunc_gpd_mean_var <- function(k, sigma, t_physical, S) {
 #' `c = (sigma / k) tau_eff`, `log_scale = log(sigma/k) + log(tau_eff)`.
 #' The caller scales the bulk moments and the threshold by the same
 #' factor; the Jensen terms of [higher_order_jensen()] are ratios of one
-#' degree and do not change.
+#' degree and do not change.  `n_cap` and `cap_label` are as in
+#' [trunc_gpd_mean_var()].
 #' @noRd
-trunc_gpd_raw_moments <- function(k, sigma, t_physical, S) {
+trunc_gpd_raw_moments <- function(k, sigma, t_physical, n_cap, cap_label = "tau_M") {
   na_ret <- list(mu = NA_real_, m2 = NA_real_, m3 = NA_real_, m4 = NA_real_,
                  tau_eff = NA_real_, log_scale = 0,
                  truncation_source = NA_character_)
-  if (!is.finite(k) || !is.finite(sigma) || !is.finite(S) ||
-        sigma <= 0 || S <= 1)
+  if (!is.finite(k) || !is.finite(sigma) || !is.finite(n_cap) ||
+        sigma <= 0 || n_cap <= 1)
     return(na_ret)
   no_phys <- !is.finite(t_physical) || t_physical <= 0
   if (abs(k) < 1e-3) {
     if (no_phys) {
       return(list(mu = sigma, m2 = 2 * sigma^2, m3 = 6 * sigma^3,
                   m4 = 24 * sigma^4, tau_eff = NA_real_, log_scale = 0,
-                  truncation_source = "S^k (no physical bound)"))
+                  truncation_source = paste(cap_label, "(no physical bound)")))
     }
     a <- t_physical / sigma
     denom_exp <- 1 - exp(-a)
@@ -580,7 +596,7 @@ trunc_gpd_raw_moments <- function(k, sigma, t_physical, S) {
                 tau_eff = NA_real_, log_scale = 0,
                 truncation_source = "exponential_limit"))
   }
-  te <- trunc_gpd_tau_eff(k, sigma, t_physical, S)
+  te <- trunc_gpd_tau_eff(k, sigma, t_physical, n_cap, cap_label)
   tau_eff <- te$tau_eff
   src <- te$src
   na_src <- list(mu = NA_real_, m2 = NA_real_, m3 = NA_real_, m4 = NA_real_,
@@ -640,10 +656,13 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #'
 #' The estimand is `elpd_i = log(mean_s exp(log_lik_s))`.  The heavy tail
 #' of the summand `X = exp(log_lik - max(log_lik))` is fitted with a GPD
-#' on the top-M exceedances, truncated at `tau_eff = min(tau_phys, S^k)`,
+#' on the top-M exceedances, truncated at `tau_eff = min(tau_phys, tau_M)`,
 #' and combined with the empirical bulk into
 #' `mcse_log = sqrt(v_total / S) / mu_total`.  The leading-order Jensen
-#' bias is `-mcse_log^2 / 2`.
+#' bias is `-mcse_log^2 / 2`.  The finite-sample bound
+#' `tau_M = (1 - 0.95^(1/M))^(-k)`, about `(19.5 M)^k`, is the 0.95
+#' quantile of the largest of the `M` tail draws on the standardized
+#' Pareto scale.
 #'
 #' Two invariants:
 #'
@@ -660,15 +679,15 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #' # Large k
 #'
 #' With `p_max = Inf` the truncation point is the finite-sample cap
-#' `tau_eff = S^k`, and `tau_eff^2` is above the largest double at about
-#' `k = 43` for `S = 4000`.  The tail moments are therefore computed on
+#' `tau_eff = tau_M`, and `tau_eff^2` is above the largest double at
+#' about `k = 43` for `S = 4000`.  The tail moments are therefore computed on
 #' the log scale, in units of `c = (sigma / k) tau_eff`
 #' (`trunc_gpd_mean_var()`), and the bulk takes the same units.
 #' `mcse_log` and the Jensen terms are ratios of one degree in `X`, so
 #' they stay finite for every `k` whose `mcse_log` is representable.
 #' `tau_eff` and `tau_eff_hybrid` are the truncation points themselves
-#' and are `Inf` where `S^k` is above the largest double (`k` above about
-#' 85.6 at `S = 4000`); they are reported diagnostics, and no field is
+#' and are `Inf` where `tau_M` is above the largest double (`k` above
+#' about 86.4 at `S = 4000`); they are reported diagnostics, and no field is
 #' derived from them.  The predictor is not validated for `k` above
 #' about 1.
 #'
@@ -679,13 +698,13 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #' @param p_max_alt optional second bound (the hybrid); `NULL` or
 #'   non-finite leaves every `_hybrid` field `NA`.
 #' @param caps optional character vector of additional finite-sample cap
-#'   rules: `"s_pow_k"` (the cap `S^k` of the main fields) or
-#'   `"q<digits>"`.  `"q95"` caps the standardized tail variable at the
-#'   0.95 quantile of the largest of the `M` tail draws,
-#'   `(1 - 0.95^(1/M))^(-k)`, with the tail length
-#'   `M = min(floor(0.2 S), floor(3 sqrt(S)))`, at least 5.  Each rule uses
-#'   the same GPD fit and the same bounds, and adds eight fields with the
-#'   suffix `_<rule>`.  `NULL` (the default) adds no field.
+#'   rules: `"q<digits>"` or `"s_pow_k"`.  `"q95"` caps the standardized
+#'   tail variable at the 0.95 quantile of the largest of the `M` tail
+#'   draws, `(1 - 0.95^(1/M))^(-k)`, with the tail length
+#'   `M = min(floor(0.2 S), floor(3 sqrt(S)))`, at least 5; this is the
+#'   cap `tau_M` of the main fields.  `"s_pow_k"` is the cap `S^k`.  Each
+#'   rule uses the same GPD fit and the same bounds, and adds eight fields
+#'   with the suffix `_<rule>`.  `NULL` (the default) adds no field.
 #' @return list of 17 fields, plus eight fields per rule of `caps`.  The
 #'   estimator module adds its own `_<id>` suffix to each name
 #'   (`mcse_truncgpd_brute` and so on).  Fields: `mcse_truncgpd`,
@@ -723,12 +742,10 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
     skew_corr_truncgpd_hybrid = NA_real_,
     kurt_corr_truncgpd_hybrid = NA_real_)
   cap_fields <- function(r, m_p, mv_p, m_a, mv_a) {
-    lab <- function(src) if (identical(r, "s_pow_k") || is.na(src)) src
-                         else sub("^S\\^k", r, src)
     stats::setNames(
-      list(m_p$mcse_log, m_p$bias_pred, lab(mv_p$truncation_source),
+      list(m_p$mcse_log, m_p$bias_pred, mv_p$truncation_source,
            mv_p$tau_eff, m_a$mcse_log, m_a$bias_pred,
-           lab(mv_a$truncation_source), mv_a$tau_eff),
+           mv_a$truncation_source, mv_a$tau_eff),
       sprintf(c("mcse_truncgpd_%s", "bias_jensen_truncgpd_%s",
                 "truncation_source_%s", "tau_eff_%s",
                 "mcse_truncgpd_hybrid_%s", "bias_jensen_truncgpd_hybrid_%s",
@@ -754,8 +771,9 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
   fit <- tryCatch(loo::gpdfit(exc, wip = TRUE), error = function(e) NULL)
   if (is.null(fit) || !is.finite(fit$k) || !is.finite(fit$sigma))
     return(na_row)
-  ## Both bounds share the GPD fit; only `t_physical` differs.  The S^k
-  ## cap is applied per bound inside `trunc_gpd_mean_var()`.
+  ## Both bounds share the GPD fit; only `t_physical` differs.  The cap
+  ## `tau_M = n_main^k` is applied per bound inside `trunc_gpd_mean_var()`.
+  n_main <- exp(truncgpd_cap_log_n(LB_TRUNCGPD_DEFAULT_CAP, s_draws, m))
   p_max_norm <- p_max / scale
   t_physical <- p_max_norm - u_thr
   x_bulk <- x_sorted[1:(s_draws - m)]
@@ -816,17 +834,17 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
     higher_order_jensen(m1_x, m2_x, m3_x, m4_x, s_draws)
   }
   ## ---- Physical bound branch ----
-  mv_phys <- trunc_gpd_mean_var(fit$k, fit$sigma, t_physical, S = s_draws)
+  mv_phys <- trunc_gpd_mean_var(fit$k, fit$sigma, t_physical, n_main)
   m_phys <- combine_to_mcse(mv_phys)
-  mv_phys_raw <- trunc_gpd_raw_moments(fit$k, fit$sigma, t_physical, S = s_draws)
+  mv_phys_raw <- trunc_gpd_raw_moments(fit$k, fit$sigma, t_physical, n_main)
   h_phys <- combine_to_higher_jensen(mv_phys_raw)
   ## ---- Hybrid bound branch (optional, shares the GPD fit) ----
   use_alt <- !is.null(p_max_alt) && is.finite(p_max_alt) && p_max_alt > 0
   if (use_alt) {
     t_alt <- p_max_alt / scale - u_thr
-    mv_alt <- trunc_gpd_mean_var(fit$k, fit$sigma, t_alt, S = s_draws)
+    mv_alt <- trunc_gpd_mean_var(fit$k, fit$sigma, t_alt, n_main)
     m_alt <- combine_to_mcse(mv_alt)
-    mv_alt_raw <- trunc_gpd_raw_moments(fit$k, fit$sigma, t_alt, S = s_draws)
+    mv_alt_raw <- trunc_gpd_raw_moments(fit$k, fit$sigma, t_alt, n_main)
     h_alt <- combine_to_higher_jensen(mv_alt_raw)
   } else {
     mv_alt <- list(tau_eff = NA_real_, truncation_source = NA_character_)
@@ -834,15 +852,16 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
     h_alt <- higher_order_jensen(NA, NA, NA, NA, s_draws)
   }
   ## ---- More cap rules (same fit, same bounds) ----
-  ## A rule replaces `S` in the cap `S^k` by its `n`
-  ## ([truncgpd_cap_log_n()]); the moments use `S` only for the cap.
+  ## A rule replaces `n_main` in the cap by its `n`
+  ## ([truncgpd_cap_log_n()]) and names the cap in `truncation_source`.
   extra <- list()
   for (r in caps) {
     n_cap <- if (identical(r, "s_pow_k")) s_draws
              else exp(truncgpd_cap_log_n(r, s_draws, m))
-    mv_p <- trunc_gpd_mean_var(fit$k, fit$sigma, t_physical, S = n_cap)
+    lab <- if (identical(r, "s_pow_k")) "S^k" else r
+    mv_p <- trunc_gpd_mean_var(fit$k, fit$sigma, t_physical, n_cap, lab)
     if (use_alt) {
-      mv_a <- trunc_gpd_mean_var(fit$k, fit$sigma, t_alt, S = n_cap)
+      mv_a <- trunc_gpd_mean_var(fit$k, fit$sigma, t_alt, n_cap, lab)
       m_a <- combine_to_mcse(mv_a)
     } else {
       mv_a <- na_mv
@@ -872,10 +891,10 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
 
 # ── Bounds of the brute-force summand ─────────────────────────────────
 ##
-## With `p_max = Inf`, `tau_eff` is always the `S^k` cap. The brute-force
+## With `p_max = Inf`, `tau_eff` is always the `tau_M` cap. The brute-force
 ## predictors use the hybrid bound instead: the smallest of the
 ## physical/soft bound, the full-data bound and the finite-sample bound
-## `S^k`.
+## `tau_M`.
 
 ## Family-aware upper bound on `exp(log_lik)` of ONE held-out
 ## observation. `Inf` for a NULL family, a non-finite `y_i` and an
@@ -955,7 +974,7 @@ brute_p_max <- function(family_name, y_i, sigma_min = NULL, n_g = 1L) {
 ## A non-finite log-likelihood gives NA.
 ##
 ## `caps` (NULL or cap rules of [truncgpd_cap_log_n()]): NULL gives the
-## scalar of the cap `S^k`; a rule vector gives a numeric vector named
+## scalar of the default cap `tau_M`; a rule vector gives a numeric vector named
 ## by the rules, one predictor per rule from the same GPD fit.
 #' @noRd
 psis_truncgpd_bias <- function(log_lik, n_chains = 1L, caps = NULL) {

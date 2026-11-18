@@ -1,6 +1,6 @@
 # loobench methods
 
-Last updated: 2026-11-16
+Last updated: 2026-11-18
 
 This document defines every estimator of the R package `loobench`.
 For each method it gives the definition, the fit that the method
@@ -935,7 +935,7 @@ Mode `la`.  Config: `mode = "la"`.  Columns as above with
   on LOGO cells, class `brms`, only where the cell has a `marg`
   program.
 - MCSE, diagnostics: as §8.8.  The method passes no bound to the
-  truncated-GPD fit, so the physical pair uses only the `S^k̂` cap and
+  truncated-GPD fit, so the physical pair uses only the `τ_M` cap and
   the hybrid pair is `NA`.  The adapter bound reads the conditional
   model, not the marginal fit.  The full-data bound needs the full
   marginal fit, and this method does not make that fit.
@@ -1200,9 +1200,12 @@ generalized Pareto distribution (GPD), truncated at a finite point
    weakly informative prior) to the `M` exceedances: shape `k̂`, scale
    `σ`.
 3. Truncate in the standardized Pareto coordinate
-   `τ = 1 + k̂ Y / σ` at `τ_eff = min(τ_phys, S^k̂)`, with
-   `τ_phys = 1 + k̂ T / σ` and `T = p_max / scale − u`.  `S^k̂` is the
-   finite-sample cap: the largest of S draws.  Special cases: `k̂ < 0`
+   `τ = 1 + k̂ Y / σ` at `τ_eff = min(τ_phys, τ_M)`, with
+   `τ_phys = 1 + k̂ T / σ` and `T = p_max / scale − u`.  `τ_M` is the
+   finite-sample bound: the 0.95 quantile of the largest of the `M`
+   tail draws on the standardized Pareto scale,
+   `τ_M = (1 − 0.95^(1/M))^(−k̂) ≈ (19.5 M)^k̂` (`3685^k̂` at
+   `S = 4000`, `M = 189`).  Special cases: `k̂ < 0`
    (bounded tail) uses the untruncated GPD moments; `|k̂| < 1e-3` uses
    the exponential limit.
 4. Combine the empirical bulk (the `S − M` smallest values) and the
@@ -1213,18 +1216,24 @@ Where `τ_eff²` is above the largest double (`k̂` above about 43 at
 `S = 4000`), the tail moments are computed on the log scale, in units
 of `c = (σ / k̂) τ_eff`.  `mcse` and `bias` are ratios of one degree in
 the summand, so the unit divides out and both stay finite where their
-own value is representable; the reported `τ_eff` is `Inf` where `S^k̂` is above the
-largest double (`k̂` above about 85.6 at `S = 4000`).
+own value is representable; the reported `τ_eff` is `Inf` where `τ_M` is above the
+largest double (`k̂` above about 86.4 at `S = 4000`).  `truncation_source`
+names the bound that sets `τ_eff`: `physical (p_max informative)`,
+`tau_M (p_max too loose)`, `tau_M (no physical bound)`,
+`tau_M (tau_phys not usable)`, `exponential_limit` or
+`none (bounded tail)`.
 
 **Other cap rules.**  The argument `caps` of `truncgpd_mcse()` adds
 the outputs for other finite-sample caps, from the same GPD fit and
 the same bounds.  A rule `q<digits>` caps `τ` at the quantile
 `q = 0.<digits>` of the largest of the `M` tail draws,
-`(1 − q^(1/M))^(−k̂)`.  At `S = 4000` (`M = 189`) the `q95` cap is
-`3685^k̂`.  The `S^k̂` cap is the quantile `(1 − 1/S)^M` (about
-`1 − M/S`) of the same largest value, so its level changes with `S`.
-Each rule adds eight fields with the suffix `_<rule>`
-(`mcse_truncgpd_q95`, `bias_jensen_truncgpd_hybrid_q95`, ...).
+`(1 − q^(1/M))^(−k̂)`; `q95` is the cap `τ_M` of the main fields.  The
+rule `s_pow_k` caps at `S^k̂`.  `S^k̂` is the quantile `(1 − 1/S)^M` (about `1 − M/S`) of the same
+largest value, so its level changes with `S` (91 % at `S = 1000`,
+95.4 % at 4000, 97.7 % at 16000).  Each rule adds eight fields with
+the suffix `_<rule>` (`mcse_truncgpd_q95`,
+`bias_jensen_truncgpd_hybrid_q95`, ...), and its `truncation_source`
+names the rule (`S^k (...)`, `q90 (...)`).
 
 The GPD fit must run on the raw summand.  Pareto smoothing replaces
 the top order statistics by their expected values and biases `k̂`
@@ -1240,7 +1249,7 @@ down.
   | bernoulli, binomial, beta_binomial, cumulative | 1 |
   | poisson, negbinomial | `dpois(y_i, y_i)`; 1 at `y_i = 0` |
   | gaussian, student | `(σ_min √(2π))^−1`; `σ_min` = 5 % quantile of the residual SD draws |
-  | other | `Inf` (only the `S^k̂` cap applies) |
+  | other | `Inf` (only the `τ_M` cap applies) |
 
   A cell with the field `p_max` (a function of one response value)
   uses `prod_i p_max(y_i)` instead of the table.  A brms cell on the
@@ -1301,21 +1310,24 @@ against a reference at S = 16000:
   predictor.
 
 **Property of the predictor.**  At `k̂ > 1` the truncated-GPD bias
-predictor grows with S, while the realized bias falls.  Both
-truncation points grow with S.  The `S^k̂` cap grows by definition.
-The hybrid `p_max` is a maximum over S full-fit draws, so it grows
-too.  For `k̂ > 0.5` the truncated-GPD variance grows with the
-truncation point, so the prediction grows.  On one measured cell,
-between S = 4000 and S = 16000, the cell-total prediction moves from
-−15.91 to −25.68 nat, while the realized bias moves from −17.12 to
-−12.57 nat.  At `k̂ > 1`, use the predictor as a flag for the S at
-which the method computed it.  Do not extrapolate it to another S.
+predictor depends on the truncation points, and both grow with S.
+The cap `τ_M ≈ (19.5 M)^k̂` grows with the tail length `M`
+(`M = ⌊3 √S⌋` above `S = 225`), so more slowly than `S^k̂`.  `τ_M` is
+above `S^k̂` for S below about 3400 and below it for a larger S.  The
+hybrid `p_max` is a maximum over S full-fit draws, so it grows too.
+For `k̂ > 0.5` the truncated-GPD variance grows with the truncation
+point.  roaches_p, brute force, 100 reps at S = 1000, 4000 and 16000:
+the realized bias is −22.7, −17.1 and −13.4 nat.  The cell-total
+prediction with `τ_M` is −24.9, −20.2 and −16.5 nat, so it falls with
+S as the realized bias does.  With `S^k̂` it is −13.8, −21.9 and −35.6
+nat.  At `k̂ > 1`, use the predictor as a flag for the S at which the
+method computed it.  Do not extrapolate it to another S.
 
 ### 10.4 Truncated-GPD bias predictor of PSIS
 
 `bias_jensen_truncgpd_<id>` of `psis`, `psis_int_{an,la,qu}`,
 `psis_int_la_isc` and `psis_marg` applies §10.2 to the raw importance
-ratios `r_s = exp(−ll_fold[s])`, with `p_max = Inf` (only the `S^k̂`
+ratios `r_s = exp(−ll_fold[s])`, with `p_max = Inf` (only the `τ_M`
 cap).  The PSIS estimate is `−log mean(r)`, so its Jensen bias is
 upward:
 

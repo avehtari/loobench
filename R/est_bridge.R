@@ -736,7 +736,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## and both are read by `est_brute_mm()`.
 ##
 ## `p_max` and `p_max_full` are the two bounds of [.lb_bf_bounds()]; the
-## defaults (`Inf`, NA) give the finite-sample `S^k` cap and an NA
+## defaults (`Inf`, NA) give the finite-sample `tau_M` cap and an NA
 ## `_hybrid` pair.
 #' @noRd
 .lb_bf_vector_stats <- function(ll, n_chains = 1L, p_max = Inf,

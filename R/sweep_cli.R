@@ -764,6 +764,9 @@ lb_sweep_manifest_entry <- function(args, plan, cl, rep_ids) {
             ## value stops (`lb_mm_tail_conflict()`). NULL when no method of
             ## the cell has such a setting.
             method_settings = lb_sweep_method_settings(cl$methods, args$config),
+            ## The finite-sample cap of the truncGPD fields; a resume into
+            ## output of another cap stops (`lb_truncgpd_cap_conflict()`).
+            truncgpd_cap = LB_TRUNCGPD_DEFAULT_CAP,
             ## A user cell: its model_entry() and, when it came from a cells
             ## file, the file and its md5, so that the definition of a
             ## finished sweep can be read back. NULL for a built-in cell.
@@ -915,6 +918,37 @@ lb_mm_tail_conflict <- function(dir, cell, methods, config = NULL) {
            "%s. Use another tag, or give config \"%s\" ",
            "(--config %s) to keep the rule of the directory."),
     cell, dir, shown, fix, fix)
+  none
+}
+
+## Compare the finite-sample cap of the truncGPD fields of this code
+## (`LB_TRUNCGPD_DEFAULT_CAP`) with the cap that made the output of a
+## sweep directory. Returns `list(error)` with NULL or one message.
+##
+## The cap changes every `mcse_truncgpd_*` and `bias_jensen_truncgpd_*`
+## column and the folds that rule B of `brute_mm` selects, and the
+## per-fold rows do not name the cap. So one directory holds the output
+## of one cap. The manifest field `truncgpd_cap` records it; a manifest
+## without the field belongs to output of the cap `S^k` (`"s_pow_k"`).
+## A directory without truncGPD columns does not stop the launch.
+lb_truncgpd_cap_conflict <- function(dir, cell) {
+  none <- list(error = NULL)
+  if (!dir.exists(dir)) return(none)
+  if (!length(list.files(dir, pattern = LB_REP_OUTPUT_PATTERN))) return(none)
+  have <- .lb_arm_columns(dir)
+  if (!any(grepl("^(mcse|bias_jensen)_truncgpd_", have))) return(none)
+  mf <- file.path(dir, "_sweep_manifest.json")
+  old <- if (file.exists(mf))
+           tryCatch(jsonlite::read_json(mf, simplifyVector = TRUE),
+                    error = function(e) NULL)
+  was <- old$truncgpd_cap
+  was <- if (is.null(was) || !length(was) || is.na(was[[1L]])) "s_pow_k"
+         else as.character(was[[1L]])
+  if (identical(was, LB_TRUNCGPD_DEFAULT_CAP)) return(none)
+  none$error <- sprintf(
+    paste0("%s: %s already holds truncGPD output of the cap rule %s; this ",
+           "code uses %s. Use another tag."),
+    cell, dir, was, LB_TRUNCGPD_DEFAULT_CAP)
   none
 }
 

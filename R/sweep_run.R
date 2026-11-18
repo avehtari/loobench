@@ -166,6 +166,17 @@
                         "moment-matching tail rule; nothing was written or ",
                         "dispatched"), length(mm_errors)), call. = FALSE)
   }
+  ## The same rule for the finite-sample cap of the truncGPD fields
+  ## (`lb_truncgpd_cap_conflict()`).
+  cap_errors <- unlist(lapply(plan$cells, function(cl)
+    lb_truncgpd_cap_conflict(resume_dir_for(cl$spec, cl$S, args$tag,
+                                            root = args$root), cl$id)$error))
+  if (length(cap_errors)) {
+    for (m in cap_errors) lb_log("ERROR truncgpd_cap: %s", m)
+    stop(sprintf(paste0("run_sweep: %d cell(s) would resume truncGPD output of ",
+                        "another cap rule; nothing was written or dispatched"),
+                 length(cap_errors)), call. = FALSE)
+  }
 
   dirs <- list()
   ## `dirs` is where this launch writes; `read_dirs` is what it reads.

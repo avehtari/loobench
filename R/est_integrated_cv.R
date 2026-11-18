@@ -224,7 +224,7 @@ est_brute_int_la_isc <- function(ad, spec, full, fold, config, rep_id,
 ## No bound. The adapter's `p_bound()` reads the conditional model and
 ## not the marginal fit. The full-data bound needs the full marginal fit,
 ## which this method does not make. So the physical pair has `p_max =
-## Inf` (the `S^k` cap) and the `_hybrid` pair is NA. The audit bias
+## Inf` (the `tau_M` cap) and the `_hybrid` pair is NA. The audit bias
 ## predictor of this method is the physical column.
 #' @noRd
 est_brute_marg <- function(ad, spec, full, fold, config, rep_id,

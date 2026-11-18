@@ -505,7 +505,7 @@ adapter_base <- function(overrides = list()) {
 
   ## The physical bound of the brute-force summand (`R/diagnostics.R`
   ## `brute_p_max()`). The base knows no family, so it returns the
-  ## fallback `Inf`; the truncGPD tail is then capped by `S^k` and by the
+  ## fallback `Inf`; the truncGPD tail is then capped by `tau_M` and by the
   ## full-data bound only. [adapter_brms()] and [adapter_stan()] override
   ## it with per-family bounds.
   self$p_bound <- function(bundle, obs_idx) Inf
