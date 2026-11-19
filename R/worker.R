@@ -664,6 +664,41 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
           length(folds) - max_n)
 }
 
+# ── CmdStan temporary files ────────────────────────────────────────────
+
+## cmdstanr writes the CSV output of every fit and generated-quantities
+## pass (`<model>-<YYYYMMDDHHMM>-<chain>-<hex>.csv`, also `-diagnostic`,
+## `-profile` and `fittedParams`), the data, init and metric files
+## (`standata-*.json`, `init-*.json`, `inv_metric-*.json`,
+## `*_metric.json`, `*_config.json`) and, in some versions, console logs
+## (`-stdout.txt`) to `tempdir()`. Nothing removes them while the R
+## process lives, so a daemon that runs many tasks fills `$TMPDIR`.
+## Compiled models are in subdirectories and do not match. With the
+## option `cmdstanr_output_dir` set, the CSV files go there and stay.
+.LB_CMDSTAN_TMP_PATTERN <- paste0(
+  "(^(standata|init|inv_metric)-.*\\.json$)|",
+  "(-[0-9]{12}-[0-9]+-[0-9a-f]{6,}",
+  "(\\.csv|-stdout\\.txt|_config\\.json|_metric\\.json)$)")
+
+## The CmdStan temporary files in `dir` (full paths).
+#' @noRd
+.lb_cmdstan_tmp_files <- function(dir = tempdir())
+  list.files(dir, pattern = .LB_CMDSTAN_TMP_PATTERN, full.names = TRUE)
+
+## Remove the CmdStan temporary files that are not in `before`, and log
+## their count and size. Files from before the call stay. Returns the
+## number of removed files.
+#' @noRd
+.lb_cmdstan_tmp_cleanup <- function(before, dir = tempdir()) {
+  new_files <- setdiff(.lb_cmdstan_tmp_files(dir), before)
+  if (!length(new_files)) return(invisible(0L))
+  mb <- sum(file.size(new_files), na.rm = TRUE) / 2^20
+  unlink(new_files)
+  lb_log("[task] removed %d CmdStan temporary file(s), %.0f MB",
+         length(new_files), mb)
+  invisible(length(new_files))
+}
+
 # ── The task ───────────────────────────────────────────────────────────
 
 #' Run one task: one rep, one batch of folds, every selected method
@@ -783,6 +818,14 @@ run_task <- function(spec, methods, rep_id, fold_set, out_dir, sampling,
   ## no longer needed (`clear_rep_fit_cache()`, up to four CmdStanMCMC
   ## objects in memory, 250 MB at S = 16000).
   clear_rep_fit_cache()
+  ## When the task ends, also by an error, the rep-level fits and the
+  ## CmdStan files of this task's fits are dropped together, so no fit
+  ## object outlives its CSV files (`.lb_cmdstan_tmp_cleanup()`).
+  tmp_before <- .lb_cmdstan_tmp_files()
+  on.exit({
+    clear_rep_fit_cache()
+    .lb_cmdstan_tmp_cleanup(tmp_before)
+  }, add = TRUE)
 
   methods <- resolve_methods(methods, spec)
   if (!length(methods))
