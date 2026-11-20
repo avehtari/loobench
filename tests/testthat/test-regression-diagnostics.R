@@ -81,14 +81,22 @@ test_that("truncgpd_mcse gives the stored block on the PSIS ratios", {
 
 test_that("psis_elpd_fold gives the stored values, per fold and per matrix", {
   ll <- rg_diag_ll()
-  fields <- c("elpd", "k", "mcse_reff1", "mcse", "r_eff")
+  ## The `psis_fold<i>` and `psis_matrix` keys hold the loo variant
+  ## (`mcse_loopkg`, `r_eff_lik`) under the names `mcse`, `r_eff`; the
+  ## `_infl` keys hold the default.
+  loo_fields <- function(d)
+    list(elpd = d$elpd, k = d$k, mcse_reff1 = d$mcse_reff1,
+         mcse = d$mcse_loopkg, r_eff = d$r_eff_lik)
   for (i in seq_len(ncol(ll))) {
     out <- psis_elpd_fold(ll[, i], n_chains = 4L)
-    expect_regression(out[fields], REG_MODULE, sprintf("psis_fold%d", i))
+    expect_regression(loo_fields(out), REG_MODULE, sprintf("psis_fold%d", i))
+    expect_regression(out[c("mcse", "r_eff")], REG_MODULE,
+                      sprintf("psis_fold%d_infl", i))
   }
   ## The matrix form returns the same vectors in one call.
   all_f <- psis_elpd_fold(ll, n_chains = 4L)
-  expect_regression(all_f[fields], REG_MODULE, "psis_matrix")
+  expect_regression(loo_fields(all_f), REG_MODULE, "psis_matrix")
+  expect_regression(all_f[c("mcse", "r_eff")], REG_MODULE, "psis_matrix_infl")
   per <- vapply(seq_len(ncol(ll)), function(i)
     psis_elpd_fold(ll[, i], n_chains = 4L)$elpd, numeric(1))
   expect_equal(all_f$elpd, per, tolerance = 1e-12)

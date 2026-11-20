@@ -93,7 +93,9 @@ test_that(".lb_bb_core gives the stored bridge estimate and influences", {
   l2 <- stats::rnorm(2500, -0.4, 1.1)
   out <- .lb_bb_core(l1, l2, return_influence = TRUE)
   expect_regression(out$elpd, REG_MODULE, "core_elpd")
-  expect_regression(out$mcse, REG_MODULE, "core_mcse")
+  ## `core_mcse` holds the log-normal form; `core_mcse_delta` the default.
+  expect_regression(out$mcse_lognormal, REG_MODULE, "core_mcse")
+  expect_regression(out$mcse, REG_MODULE, "core_mcse_delta")
   expect_regression(out$gap, REG_MODULE, "core_gap")
   expect_regression(out$tier_gap, REG_MODULE, "core_tier_gap")
   expect_regression(as.integer(out$n_iter), REG_MODULE, "core_n_iter")
@@ -203,11 +205,16 @@ test_that(".lb_mcse_log_mean_exp gives the stored MCSEs", {
   lls <- list(stats::rnorm(2000, -3, 0.4),
               stats::rnorm(2000, -1, 1.5),
               -abs(stats::rt(2000, df = 2.5)) - 2)
+  ## The `mcse_lme_*` keys hold the log-normal form, the
+  ## `mcse_lme_delta_*` keys the default delta form.
   for (i in seq_along(lls)) {
-    expect_regression(.lb_mcse_log_mean_exp(lls[[i]], 4L), REG_MODULE,
-                      sprintf("mcse_lme_case%d_chains4", i))
-    expect_regression(.lb_mcse_log_mean_exp(lls[[i]], 1L), REG_MODULE,
-                      sprintf("mcse_lme_case%d_chains1", i))
+    for (n_ch in c(4L, 1L)) {
+      expect_regression(.lb_mcse_log_mean_exp(lls[[i]], n_ch,
+                                              form = "lognormal"),
+                        REG_MODULE, sprintf("mcse_lme_case%d_chains%d", i, n_ch))
+      expect_regression(.lb_mcse_log_mean_exp(lls[[i]], n_ch), REG_MODULE,
+                        sprintf("mcse_lme_delta_case%d_chains%d", i, n_ch))
+    }
   }
   expect_true(is.na(.lb_mcse_log_mean_exp(c(1, NA, 3), 1L)))
   expect_true(is.na(.lb_mcse_log_mean_exp(numeric(0), 1L)))
@@ -229,7 +236,10 @@ test_that(".lb_mcse_iwmm and .lb_iwmm_k give the stored values", {
     expectation_fun = function(draws, ...) matrix(ll_at(draws), ncol = 1L),
     log_expectation_fun = TRUE, k_threshold = 0.5, cov_transform = TRUE,
     split = TRUE)
-  expect_regression(.lb_mcse_iwmm(res, ll_at, 4L), REG_MODULE, "mcse_iwmm")
+  expect_regression(.lb_mcse_iwmm(res, ll_at, 4L, form = "lognormal"),
+                    REG_MODULE, "mcse_iwmm")
+  expect_regression(.lb_mcse_iwmm(res, ll_at, 4L), REG_MODULE,
+                    "mcse_iwmm_delta")
   expect_regression(.lb_iwmm_k(res, "pareto_k"), REG_MODULE, "iwmm_k")
   expect_regression(.lb_iwmm_k(res, "pareto_kf"), REG_MODULE, "iwmm_kf")
   expect_regression(log(as.numeric(res$expectation)), REG_MODULE,

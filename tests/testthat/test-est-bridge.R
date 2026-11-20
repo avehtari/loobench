@@ -168,8 +168,15 @@ test_that("the log-scale core equals the linear-scale core on finite cases", {
       n_conv <- n_conv + 1L
       ## A common shift c of both log-ratios moves elpd by -c, in both cores.
       expect_equal(new$elpd, old$elpd, tolerance = 1e-12)
-      ## The MCSE differs by the rounding of log(1 + x) against log1p(x).
-      expect_equal(new$mcse, old$mcse, tolerance = 1e-9)
+      ## The copy of the linear-scale core has the log-normal MCSE
+      ## form. It differs from
+      ## `mcse_lognormal` by the rounding of log(1 + x) against log1p(x).
+      expect_equal(new$mcse_lognormal, old$mcse, tolerance = 1e-9)
+      ## The default MCSE is the delta form of the same relative
+      ## variance: mcse^2 = expm1(mcse_lognormal^2).
+      expect_equal(new$mcse, sqrt(expm1(new$mcse_lognormal^2)),
+                   tolerance = 1e-12)
+      expect_gte(new$mcse, new$mcse_lognormal)
       expect_identical(as.integer(new$n_iter), as.integer(old$n_iter))
     } else {
       ## The linear core reported a value without convergence; the
@@ -291,6 +298,28 @@ test_that("the rescue gate is the {mcse, gap} pair of REFERENCES.md §2.3", {
   expect_true(.lb_bridge_suspect(.lb_bridge_err("boom"), cfg))
 })
 
+test_that("the bridge trust rule reads the delta MCSE, not the log-normal one", {
+  ## A fold whose delta MCSE is at or above 0.3 and whose log-normal MCSE
+  ## is below 0.3: the estimator rule and the audit rule both flag it.
+  set.seed(4L)
+  l1 <- stats::rnorm(70, 4, 2)
+  l2 <- stats::rnorm(70, -4, 2)
+  bb <- suppressWarnings(.lb_bb_core(l1, l2))
+  expect_gte(bb$mcse, 0.3)
+  expect_lt(bb$mcse_lognormal, 0.3)
+  expect_lte(bb$gap, 50)
+  expect_true(is.finite(bb$elpd))
+  expect_true(.lb_bridge_suspect(bb, LB_BRIDGE_DEFAULTS))
+  df <- data.frame(elpd_cvbridge = bb$elpd, mcse_cvbridge = bb$mcse,
+                   mcse_cvbridge_lognormal = bb$mcse_lognormal,
+                   gap_cvbridge = bb$gap)
+  expect_true(.lb_cvbridge_mm_suspect(df, gate = 0.3, gap_wide = 50))
+  ## With the log-normal value in the MCSE column the audit rule would
+  ## not fire.
+  df$mcse_cvbridge <- bb$mcse_lognormal
+  expect_false(.lb_cvbridge_mm_suspect(df, gate = 0.3, gap_wide = 50))
+})
+
 # ── 3b. The bridge entry points that R/est_integrated.R calls ──────────
 
 test_that("the cvbridge_marg seam gets the same numbers as est_cvbridge", {
@@ -321,6 +350,12 @@ test_that("the cvbridge_marg seam gets the same numbers as est_cvbridge", {
   expect_equal(a$gap, bb$gap_cvbridge, tolerance = 1e-12)
   expect_equal(b$elpd, bm$elpd_cvbridge_mmall, tolerance = 1e-12)
   expect_equal(b$mcse, bm$mcse_cvbridge_mmall, tolerance = 1e-12)
+  ## The log-normal variant columns, and the delta relation of the pair.
+  expect_equal(a$mcse_lognormal, bb$mcse_cvbridge_lognormal, tolerance = 1e-12)
+  expect_equal(b$mcse_lognormal, bm$mcse_cvbridge_mmall_lognormal,
+               tolerance = 1e-12)
+  expect_equal(bb$mcse_cvbridge, sqrt(expm1(bb$mcse_cvbridge_lognormal^2)),
+               tolerance = 1e-12)
   expect_error(.lb_cvbridge_mmall_run(full, fold, ad, mm_mode = "cov"),
                "is not implemented")
 })

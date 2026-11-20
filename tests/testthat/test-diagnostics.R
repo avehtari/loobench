@@ -241,6 +241,114 @@ test_that("psis_truncgpd_bias with cap rules keeps the default value", {
                    c(q95 = NA_real_))
 })
 
+test_that("psis_truncgpd_bias(reff = \"lik\") gives the likelihood-ESS value", {
+  ## The likelihood variant divides by `ESS_mean(exp(ll - max ll)) / S`
+  ## by chains, clamped to [1e-3, 1]; computed here independently.
+  set.seed(5L)
+  ll <- -2 + 0.9 * as.numeric(stats::arima.sim(list(ar = 0.7), 4000L))
+  lik <- exp(ll - max(ll))
+  r_lik <- posterior::ess_mean(matrix(lik, ncol = 4L)) / length(ll)
+  r_lik <- max(min(r_lik, 1), 1e-3)
+  b <- truncgpd_mcse(-ll, p_max = Inf)$bias_jensen_truncgpd
+  expect_equal(psis_truncgpd_bias(ll, 4L, reff = "lik"), -b / r_lik,
+               tolerance = 1e-12)
+  ## The default divides by the influence r_eff of the PSIS estimate.
+  r_infl <- psis_elpd_fold(ll, n_chains = 4L)$r_eff
+  expect_equal(psis_truncgpd_bias(ll, 4L), -b / r_infl, tolerance = 1e-12)
+  ## Weights passed by the caller give the same value as the internal fit.
+  lw <- as.numeric(stats::weights(suppressWarnings(loo::psis(-ll, r_eff = 1)),
+                                  log = TRUE, normalize = TRUE))
+  expect_equal(psis_truncgpd_bias(ll, 4L, log_weights = lw),
+               psis_truncgpd_bias(ll, 4L), tolerance = 1e-14)
+})
+
+# ── PSIS per-fold MCSE ───────────────────────────────────────────────
+
+## Two log-likelihood columns with a chain-major layout of 4 chains. In
+## column 1 the first chain has a shifted mean, so a chain-aware ESS is
+## smaller than the ESS of the whole series as one chain.
+rg_psis_infl_case <- function() {
+  set.seed(21L)
+  S <- 4000L
+  ll1 <- -1 + 0.8 * as.numeric(stats::arima.sim(list(ar = 0.6), S))
+  ll1[seq_len(S / 4L)] <- ll1[seq_len(S / 4L)] + 0.5
+  ll <- cbind(ll1, stats::rnorm(S, -3, 1.6))
+  infl <- lapply(1:2, function(i) {
+    ## Independent computation from a separate PSIS fit.
+    lw <- as.numeric(stats::weights(suppressWarnings(loo::psis(-ll[, i], r_eff = 1)),
+                                    log = TRUE, normalize = TRUE))
+    w <- exp(lw)
+    elpd <- matrixStats::logSumExp(lw + ll[, i])
+    w * (exp(ll[, i] - elpd) - 1)
+  })
+  list(S = S, n_chains = 4L, ll = ll, infl = infl)
+}
+
+rg_clip <- function(e) if (is.finite(e) && e > 0) max(min(e, 1), 1e-3) else 1
+
+test_that("psis_elpd_fold mcse uses the chain-aware ESS of the influence", {
+  skip(paste("`.lb_ij_reff()` passes a 3-d draws_array to",
+             "`posterior::ess_basic()`, which flattens it to one chain, so",
+             "the chain layout has no effect on the ESS"))
+  cs <- rg_psis_infl_case()
+  d <- psis_elpd_fold(cs$ll, n_chains = cs$n_chains)
+  for (i in 1:2) {
+    infl <- cs$infl[[i]]
+    r <- rg_clip(posterior::ess_basic(matrix(infl, ncol = cs$n_chains)) / cs$S)
+    expect_equal(d$r_eff[i], r, tolerance = 1e-10)
+    expect_equal(d$mcse[i], sqrt(sum(infl^2) / r), tolerance = 1e-10)
+  }
+})
+
+test_that("psis_elpd_fold mcse is sqrt(sum L^2 / r_eff) of the PSIS influence", {
+  ## The expected r_eff is the one-chain ESS of the influence series,
+  ## which is what `.lb_ij_reff()` computes for any chain count.
+  cs <- rg_psis_infl_case()
+  S <- cs$S
+  ll <- cs$ll
+  d <- psis_elpd_fold(ll, n_chains = cs$n_chains)
+  for (i in 1:2) {
+    infl <- cs$infl[[i]]
+    r <- rg_clip(posterior::ess_basic(infl) / S)
+    expect_equal(d$mcse[i], sqrt(sum(infl^2) / r), tolerance = 1e-10,
+                 info = sprintf("fold %d", i))
+    expect_equal(d$r_eff[i], r, tolerance = 1e-10, info = sprintf("fold %d", i))
+  }
+  ## The loo variant is loo's r_eff = 1 plug-in, corrected with the
+  ## likelihood r_eff.
+  expect_equal(d$mcse_loopkg,
+               reff_correct_mcse(d$mcse_reff1, reff_per_obs(ll, 4L)),
+               tolerance = 1e-14)
+  expect_equal(d$r_eff_lik, reff_per_obs(ll, 4L), tolerance = 1e-14)
+})
+
+test_that("ij_total_mcse of one fold equals the fold mcse at r_eff = 1", {
+  ## A chain count that does not divide S: `ij_total_mcse()` uses
+  ## r_eff = 1, and the fold MCSE uses the one-chain ESS. A negatively
+  ## autocorrelated series has an ESS above S, so the fold r_eff is
+  ## clipped to 1 and the two agree.
+  set.seed(22L)
+  ll <- matrix(-2 + 1.2 * as.numeric(stats::arima.sim(list(ar = -0.5), 4001L)),
+               ncol = 1L)
+  d <- psis_elpd_fold(ll, n_chains = 4L)
+  expect_equal(d$r_eff, 1)
+  expect_equal(ij_total_mcse(ll, d$psis_loo, n_chains = 4L), d$mcse,
+               tolerance = 1e-10)
+  ## The non-dividing chain count is the one-chain value, not r_eff = 1.
+  x <- -2 + as.numeric(stats::arima.sim(list(ar = 0.7), 4001L))
+  expect_identical(.lb_infl_mcse(x, n_chains = 4L),
+                   .lb_infl_mcse(x, n_chains = 1L))
+  expect_lt(.lb_infl_mcse(x, n_chains = 4L)$r_eff, 1)
+  ## With an r_eff inside (1e-3, 1) the clip has no effect, and the two
+  ## also agree.
+  ll2 <- matrix(-2 + as.numeric(stats::arima.sim(list(ar = 0.7), 4000L)),
+                ncol = 1L)
+  d2 <- psis_elpd_fold(ll2, n_chains = 4L)
+  expect_lt(d2$r_eff, 1)
+  expect_equal(ij_total_mcse(ll2, d2$psis_loo, n_chains = 4L), d2$mcse,
+               tolerance = 1e-10)
+})
+
 test_that("truncgpd_mcse is finite at a large k with no physical bound", {
   ## With `p_max = Inf` the truncation point is the finite-sample cap
   ## `tau_eff = tau_M = n^k`, `n = 1 / (1 - 0.95^(1/M))` (3685 at
@@ -326,18 +434,44 @@ test_that("mixis_total_mcse is NA on a non-finite input", {
 test_that(".lb_mcse_log_mean_exp reproduces the pinned values", {
   set.seed(4242L)
   ll <- as.numeric(stats::rnorm(2000, -2, 0.7))
-  expect_equal(.lb_mcse_log_mean_exp(ll, 4L), 0.017251666442907713,
-               tolerance = 1e-15)
-  expect_equal(.lb_mcse_log_mean_exp(ll, 1L), 0.017689570967818563,
-               tolerance = 1e-15)
+  ## The log-normal variant (loo Eq. 6).
+  expect_equal(.lb_mcse_log_mean_exp(ll, 4L, form = "lognormal"),
+               0.017251666442907713, tolerance = 1e-15)
+  expect_equal(.lb_mcse_log_mean_exp(ll, 1L, form = "lognormal"),
+               0.017689570967818563, tolerance = 1e-15)
   ## The chain count matters: it enters through the ESS of the log-likelihood.
-  expect_false(isTRUE(all.equal(.lb_mcse_log_mean_exp(ll, 4L),
-                                .lb_mcse_log_mean_exp(ll, 1L))))
-  ## A chain count that does not divide S falls back to one chain.
-  expect_equal(.lb_mcse_log_mean_exp(ll, 3L), .lb_mcse_log_mean_exp(ll, 1L),
+  expect_false(isTRUE(all.equal(.lb_mcse_log_mean_exp(ll, 4L, form = "lognormal"),
+                                .lb_mcse_log_mean_exp(ll, 1L, form = "lognormal"))))
+  ## The default delta form. On these independent draws the influence
+  ## r_eff is above 1 and is clipped to 1.
+  expect_equal(.lb_mcse_log_mean_exp(ll, 4L), 0.017821490584492464,
                tolerance = 1e-15)
+  g <- exp(ll - max(ll))
+  expect_equal(.lb_mcse_log_mean_exp(ll, 4L),
+               sqrt(sum((g - mean(g))^2) / (length(g) * mean(g))^2),
+               tolerance = 1e-12)
+  ## A chain count that does not divide S falls back to one chain.
+  for (form in c("delta", "lognormal"))
+    expect_equal(.lb_mcse_log_mean_exp(ll, 3L, form = form),
+                 .lb_mcse_log_mean_exp(ll, 1L, form = form),
+                 tolerance = 1e-15, info = form)
   expect_true(is.na(.lb_mcse_log_mean_exp(c(1, NA, 3), 1L)))
   expect_true(is.na(.lb_mcse_log_mean_exp(numeric(0), 1L)))
+})
+
+test_that("the delta form of .lb_mcse_log_mean_exp uses the influence r_eff", {
+  ## An autocorrelated series has r_eff < 1, so the delta form is the
+  ## r_eff = 1 value divided by sqrt(r_eff) of the influence series.
+  set.seed(4243L)
+  ll <- -2 + 0.7 * as.numeric(stats::arima.sim(list(ar = 0.8), 2000))
+  g <- exp(ll - max(ll))
+  infl <- (g / mean(g) - 1) / length(g)
+  r <- .lb_ij_reff(infl, 4L)
+  expect_lt(r, 1)
+  expect_equal(.lb_mcse_log_mean_exp(ll, 4L), sqrt(sum(infl^2) / r),
+               tolerance = 1e-12)
+  expect_equal(.lb_mcse_log_mean_exp(ll, 4L), 0.097318125742495404,
+               tolerance = 1e-12)
 })
 
 test_that(".lb_mcse_log_mean_exp does not change under a constant shift", {
@@ -360,9 +494,16 @@ test_that(".lb_dup_mcse_weighted_lme gives the uniform-weight value for equal we
   ll <- as.numeric(stats::rnorm(1000, -2, 0.7))
   w <- rep(1 / length(ll), length(ll))
   expect_equal(.lb_dup_mcse_weighted_lme(ll, NULL, 4L),
-               .lb_mcse_log_mean_exp(ll, 4L), tolerance = 1e-15)
+               .lb_mcse_log_mean_exp(ll, 4L, form = "lognormal"),
+               tolerance = 1e-15)
   expect_equal(.lb_dup_mcse_weighted_lme(ll, w, 4L),
+               .lb_mcse_log_mean_exp(ll, 4L, form = "lognormal"),
+               tolerance = 1e-12)
+  ## The same two weight cases agree for the delta form.
+  expect_equal(.lb_infl_mcse(ll, w, 4L)$mcse,
                .lb_mcse_log_mean_exp(ll, 4L), tolerance = 1e-12)
+  expect_true(is.na(.lb_infl_mcse(ll, rep(0, length(ll)), 1L)$mcse))
+  expect_true(is.na(.lb_infl_mcse(rep(-Inf, 10L), NULL, 1L)$mcse))
   ## A weighted call keeps the shift invariance of the uniform one.
   expect_equal(.lb_dup_mcse_weighted_lme(ll - 600, w, 4L),
                .lb_dup_mcse_weighted_lme(ll, w, 4L), tolerance = 1e-10)

@@ -26,13 +26,18 @@ test_that(".lb_int_psis_fold gives the stored per-fold PSIS values", {
   m <- rg_int_matrix(S = 800L, n = 6L)
   for (g in seq_len(ncol(m))) {
     got <- .lb_int_psis_fold(m[, g], n_chains = 4L)
-    expect_regression(got[c("elpd", "k", "mcse_reff1", "mcse")], REG_MODULE,
-                      sprintf("int_psis_fold%d", g))
-    ## The reported MCSE is the r_eff-corrected one, so it is not smaller
-    ## than the plug-in when the ESS is below S. With `r_eff = 1` the two
-    ## are the same quantity from two loo calls, which can differ in the
-    ## last bit, hence the relative 1e-12.
+    ## The `int_psis_fold<g>` key holds the loo variant under the name
+    ## `mcse`; the `_infl` key holds the default.
+    expect_regression(list(elpd = got$elpd, k = got$k,
+                           mcse_reff1 = got$mcse_reff1, mcse = got$mcse_loopkg),
+                      REG_MODULE, sprintf("int_psis_fold%d", g))
+    expect_regression(got[c("mcse", "r_eff")], REG_MODULE,
+                      sprintf("int_psis_fold%d_infl", g))
+    ## Both MCSEs divide a relative variance by r_eff <= 1, and
+    ## log1p(x) <= x, so neither is smaller than the r_eff = 1 plug-in.
+    ## The relative 1e-12 allows for the last bit.
     expect_gte(got$mcse, got$mcse_reff1 * (1 - 1e-12))
+    expect_gte(got$mcse_loopkg, got$mcse_reff1 * (1 - 1e-12))
   }
   ## With `r_eff = 1` the elpd and k are the ones of `loo::loo()`.
   lo <- suppressWarnings(loo::loo(m, r_eff = 1))

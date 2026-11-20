@@ -20,7 +20,10 @@
 ## `tail_reff = "one"`, and it runs serially. The reported values are:
 ##
 ##   elpd   `pointwise[, "elpd_loo"]` of the moment-matched loo object
-##   mcse   `pointwise[, "mcse_elpd_loo"]` as loo returns it; loo has
+##   mcse   the delta-form MCSE of the influence series of the post-MM
+##          weights and the paired log-likelihood (the convention of the
+##          pre-MM `mcse`, [psis_elpd_fold()])
+##   mcse_loopkg  `pointwise[, "mcse_elpd_loo"]` as loo returns it; loo has
 ##          already corrected it with the fold's r_eff
 ##   k_w    `diagnostics$pareto_k` of the moment-matched loo object
 ##   k_F    the Pareto-k of the integrand `lw_post + log_lik` on the
@@ -37,8 +40,9 @@
 ## `adapter_stan()` implements it with `generate_quantities()`. Every
 ## diagnostic comes from `R/diagnostics.R`: [psis_elpd_fold()] for the
 ## pre-MM values, [mm_gate_diagnostics()] for `k_w` / `k_F`,
-## [truncgpd_mcse()] for the `k_F` fallback. The post-MM MCSE comes from
-## loo as returned. This file adds no diagnostic of its own.
+## [truncgpd_mcse()] for the `k_F` fallback, `.lb_infl_mcse()` for the
+## post-MM MCSE. The `_loopkg` variant of the post-MM MCSE comes from loo as
+## returned. This file adds no diagnostic of its own.
 ##
 ## THE METHOD
 ##
@@ -540,8 +544,9 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 
 ## Returns
 ##   status "not_fired" | "fired" | "failed"
-##   base   list(elpd, mcse, k)  pre-MM PSIS values of this fold
-##   mm     list(elpd, mcse)     post-MM values, NULL unless "fired"
+##   base   list(elpd, mcse, mcse_loopkg, k)  pre-MM PSIS values of this fold
+##   mm     list(elpd, mcse, mcse_loopkg)     post-MM values, NULL unless
+##                                         "fired"
 ##   k_w, k_F                    post-MM diagnostics, NA unless "fired"
 ##   bias_tg                     truncated-GPD Jensen term of the post-MM
 ##                               summand, NA unless "fired"
@@ -581,7 +586,7 @@ LB_MM_TAIL_REFF <- c("one", "ess")
   n_chains <- .lb_n_chains(sampling, full)
   psis <- psis_elpd_fold(ll_fold, n_chains = n_chains)
   base <- list(elpd = as.numeric(psis$elpd), mcse = as.numeric(psis$mcse),
-               k = as.numeric(psis$k))
+               mcse_loopkg = as.numeric(psis$mcse_loopkg), k = as.numeric(psis$k))
   out <- list(status = "not_fired", base = base, mm = NULL,
               k_w = NA_real_, k_F = NA_real_, bias_tg = NA_real_,
               n_lp_inf = 0L)
@@ -647,13 +652,20 @@ LB_MM_TAIL_REFF <- c("one", "ess")
   out$k_w <- run$k_w
   out$k_F <- run$k_F
   out$bias_tg <- run$bias_tg
-  ## loo already corrects this MCSE with its own r_eff of the fold
-  ## (`mcse_elpd(..., r_eff = r_eff_i)` inside `loo_moment_match_i`), so
-  ## it is reported as returned. A second correction with
-  ## `reff_correct_mcse()` would inflate it by about 1 / sqrt(r_eff).
+  ## `mcse` is the delta form of the influence series of the post-MM
+  ## weights and the paired log-likelihood (`.lb_infl_mcse()`), the
+  ## convention of the pre-MM `mcse`. The shift does not change it. It
+  ## is NA when no log-likelihood pairs with the weights.
+  ## `mcse_loopkg` is loo's value as returned: loo already corrects it with
+  ## its own r_eff of the fold (`mcse_elpd(..., r_eff = r_eff_i)` inside
+  ## `loo_moment_match_i`).
+  mcse_infl <- if (is.null(run$ll_post)) NA_real_
+    else .lb_infl_mcse(run$ll_post, n_chains = n_chains,
+                       log_w = run$lw_post)$mcse
   out$mm <- list(
     elpd = as.numeric(mm$pointwise[1L, "elpd_loo"]) + shift,
-    mcse = as.numeric(mm$pointwise[1L, "mcse_elpd_loo"]))
+    mcse = as.numeric(mcse_infl),
+    mcse_loopkg = as.numeric(mm$pointwise[1L, "mcse_elpd_loo"]))
   out
 }
 
@@ -678,6 +690,7 @@ est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
   .lb_assert_columns(list(
     elpd_psis_mm = as.numeric(use$elpd),
     mcse_psis_mm = as.numeric(use$mcse),
+    mcse_psis_mm_loopkg = as.numeric(use$mcse_loopkg %||% NA_real_),
     k_psis_mm = .lb_mm_reported_k(r),
     k_w_psis_mm = as.numeric(r$k_w),
     k_F_psis_mm = as.numeric(r$k_F),
@@ -690,8 +703,9 @@ est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
 ## `psis_mm` on the integrated fold log-likelihood. The semantics are
 ## those of [est_psis_mm()]: MM is reported whenever it fired, there is
 ## no post-MM check, a failed MM passes through to the plain integrated
-## PSIS value with `applied = FALSE`, and the MCSE is loo's MCSE as
-## returned. `config$mode` selects the integration mode; the default is
+## PSIS value with `applied = FALSE`, and the MCSE pair is that of
+## `psis_mm` (`mcse_<id>`, `mcse_<id>_loopkg`). `config$mode` selects the
+## integration mode; the default is
 ## the mode in the method id.
 #' @noRd
 .lb_est_mm_int <- function(ad, spec, full, fold, config, sampling, memo,
@@ -706,10 +720,12 @@ est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
   applied <- identical(r$status, "fired")
   use <- if (applied) r$mm else r$base
   out <- list(as.numeric(use$elpd), as.numeric(use$mcse),
+              as.numeric(use$mcse_loopkg %||% NA_real_),
               .lb_mm_reported_k(r), as.numeric(r$k_w), as.numeric(r$k_F),
               as.numeric(r$bias_tg %||% NA_real_), applied,
               as.integer(r$n_lp_inf %||% 0L))
-  names(out) <- sprintf(c("elpd_%s", "mcse_%s", "k_%s", "k_w_%s", "k_F_%s",
+  names(out) <- sprintf(c("elpd_%s", "mcse_%s", "mcse_%s_loopkg", "k_%s",
+                          "k_w_%s", "k_F_%s",
                           "bias_jensen_truncgpd_%s", "mm_%s_applied",
                           "n_lp_inf_%s"), id)
   .lb_assert_columns(out, id)

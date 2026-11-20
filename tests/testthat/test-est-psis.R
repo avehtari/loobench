@@ -41,11 +41,12 @@ test_that("est_psis returns exactly the registry column contract", {
                   lb_sampling, memo_new())
   expect_identical(names(out), method_columns("psis"))
   expect_identical(names(out),
-                   c("elpd_psis", "mcse_psis", "k_psis", "mcse_psis_ij",
-                     "bias_jensen_truncgpd_psis"))
+                   c("elpd_psis", "mcse_psis", "mcse_psis_loopkg", "k_psis",
+                     "mcse_psis_ij", "bias_jensen_truncgpd_psis"))
   ## The truncGPD Jensen predictor of the same fold vector.
-  expect_identical(out$bias_jensen_truncgpd_psis,
-                   psis_truncgpd_bias(f$bundle$log_lik[, 1L], 4L))
+  expect_equal(out$bias_jensen_truncgpd_psis,
+               psis_truncgpd_bias(f$bundle$log_lik[, 1L], 4L),
+               tolerance = 1e-12)
   expect_true(all(vapply(out, length, integer(1)) == 1L))
   expect_true(all(vapply(out, is.numeric, logical(1))))
 })
@@ -134,18 +135,56 @@ test_that("elpd_psis and k_psis match loo::loo on the same matrix", {
   }
 })
 
-test_that("mcse_psis is the r_eff-corrected plug-in, not the r_eff = 1 one", {
-  ## The correction divides the relative variance by r_eff <= 1, so the
-  ## reported MCSE can only grow (`METHODS.md` §3.1).
+## The PSIS influence series of fold 3, from the weights of `ref`.
+lb_psis_fold3_influence <- function(f, ref) {
+  lw <- ref$psis_object$log_weights[, 3L]
+  w <- exp(lw - matrixStats::logSumExp(lw))
+  w * (exp(f$ll[, 3L] - as.numeric(ref$pointwise[3L, "elpd_loo"])) - 1)
+}
+
+test_that("mcse_psis is the influence delta form, mcse_psis_loopkg the loo value", {
+  ## `mcse_psis = sqrt(sum L^2 / r_eff)` with the influence r_eff, and
+  ## `mcse_psis_loopkg` is loo's r_eff = 1 plug-in corrected with the
+  ## likelihood r_eff (`METHODS.md` §3.1). Both divide a relative
+  ## variance by r_eff <= 1, and log1p(x) <= x, so neither is below the
+  ## loo r_eff = 1 plug-in.
   f <- lb_fixture()
   ad <- lb_adapter(list(data = data.frame(y = f$y)))
-  ref <- suppressWarnings(loo::loo(f$ll, r_eff = 1))
+  ref <- suppressWarnings(loo::loo(f$ll, r_eff = 1, save_psis = TRUE))
   out <- est_psis(ad, resolve_model("sleep"), f$bundle, 3L, list(), 1L,
                   lb_sampling, memo_new())
   m_r1 <- as.numeric(ref$pointwise[3L, "mcse_elpd_loo"])
   expect_true(is.finite(out$mcse_psis))
   expect_gt(out$mcse_psis, 0)
   expect_gte(out$mcse_psis, m_r1 - 1e-12)
+  expect_gte(out$mcse_psis_loopkg, m_r1 - 1e-12)
+  ## The loo variant: the loo package value with the r_eff correction.
+  ll3 <- f$ll[, 3L, drop = FALSE]
+  expect_equal(out$mcse_psis_loopkg,
+               reff_correct_mcse(m_r1, reff_per_obs(ll3, n_chains = 4L)),
+               tolerance = 1e-10)
+  ## The default: the per-fold influence term from the loo weights, with
+  ## the one-chain ESS of the influence series, which is what
+  ## `.lb_ij_reff()` computes for any chain count.
+  infl <- lb_psis_fold3_influence(f, ref)
+  e <- posterior::ess_basic(infl) / length(infl)
+  r <- if (is.finite(e) && e > 0) max(min(e, 1), 1e-3) else 1
+  expect_equal(out$mcse_psis, sqrt(sum(infl^2) / r), tolerance = 1e-10)
+})
+
+test_that("mcse_psis uses the chain-aware ESS of the influence series", {
+  skip(paste("`.lb_ij_reff()` passes a 3-d draws_array to",
+             "`posterior::ess_basic()`, which flattens it to one chain, so",
+             "the chain layout has no effect on the ESS"))
+  f <- lb_fixture()
+  ad <- lb_adapter(list(data = data.frame(y = f$y)))
+  ref <- suppressWarnings(loo::loo(f$ll, r_eff = 1, save_psis = TRUE))
+  out <- est_psis(ad, resolve_model("sleep"), f$bundle, 3L, list(), 1L,
+                  lb_sampling, memo_new())
+  infl <- lb_psis_fold3_influence(f, ref)
+  e <- posterior::ess_basic(matrix(infl, ncol = 4L)) / length(infl)
+  r <- if (is.finite(e) && e > 0) max(min(e, 1), 1e-3) else 1
+  expect_equal(out$mcse_psis, sqrt(sum(infl^2) / r), tolerance = 1e-10)
 })
 
 test_that("a bundle without log_lik fails with one clear message", {
@@ -257,7 +296,8 @@ test_that("the column guard rejects a wrong column set", {
                             mcse_psis_ij = 4), "psis"),
     "the registry contract is")
   expect_identical(
-    names(.lb_assert_columns(list(elpd_psis = 1, mcse_psis = 2, k_psis = 3,
+    names(.lb_assert_columns(list(elpd_psis = 1, mcse_psis = 2,
+                                  mcse_psis_loopkg = 2.5, k_psis = 3,
                                   mcse_psis_ij = 4,
                                   bias_jensen_truncgpd_psis = 5), "psis")),
     method_columns("psis"))

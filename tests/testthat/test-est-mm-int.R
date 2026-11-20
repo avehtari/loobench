@@ -322,7 +322,26 @@ test_that("psis_mm maps a Stan exception of the log density to -Inf too", {
   expect_identical(r$status, "failed")
 })
 
-test_that("the MCSE is loo's mcse_elpd_loo, with no second r_eff correction", {
+test_that("the post-MM mcse is NA when no log-likelihood pairs with the weights", {
+  ## Without a paired log-likelihood the influence series is not known.
+  ## The default MCSE is then NA, and the loo variant stays finite.
+  mu <- lbmi_draws()
+  m <- lbmi_matrix(mu)
+  rec <- new.env()
+  rec$calls <- list()
+  local_mocked_bindings(integrated_log_lik_upars = lbmi_ll_upars_mock(rec, mu),
+                        .lb_mm_select_loglik = function(...) NULL)
+  out <- suppressWarnings(est_psis_mm_int_an(
+    lbmi_adapter(mu), resolve_model("pupil_group"), lbmi_bundle(length(mu)),
+    6L, LBMI_CFG, 1L, lbmi_sampling, lbmi_memo(m)))
+  expect_true(out$mm_psis_mm_int_an_applied)
+  expect_true(is.finite(out$elpd_psis_mm_int_an))
+  expect_true(is.na(out$mcse_psis_mm_int_an))
+  expect_true(is.finite(out$mcse_psis_mm_int_an_loopkg))
+  expect_true(is.na(out$k_F_psis_mm_int_an))
+})
+
+test_that("the _loopkg MCSE is loo's mcse_elpd_loo, the default the influence form", {
   mu <- lbmi_draws()
   m <- lbmi_matrix(mu)
   rec <- new.env()
@@ -339,23 +358,40 @@ test_that("the MCSE is loo's mcse_elpd_loo, with no second r_eff correction", {
   ## to the elpd (see `.lb_mm_source()`).
   p <- psis_elpd_fold(m[, 6L], n_chains = 4L)
   shift <- max(m[is.finite(m[, 6L]), 6L])
+  seen <- list()
   mm_by_hand <- function(sh) {
     cl <- .lb_mm_int_closures(ad, NULL, mock(ad, NULL, NULL, 6L))
+    seen <<- list(m[, 6L] - sh)
     suppressWarnings(loo::loo_moment_match.default(
       x = NULL, loo = p$psis_loo,
       post_draws = function(x, ...) cbind(mu = mu),
       log_lik_i = function(x, i, ...) m[, 6L] - sh,
       unconstrain_pars = function(x, pars, ...) cbind(mu = mu),
       log_prob_upars = function(x, upars, ...) cl$log_prob(upars),
-      log_lik_i_upars = function(x, upars, i, ...) cl$ll_upars(upars) - sh,
+      log_lik_i_upars = function(x, upars, i, ...) {
+        ll <- cl$ll_upars(upars) - sh
+        seen[[length(seen) + 1L]] <<- ll
+        ll
+      },
       max_iters = 30L, k_threshold = LBMI_CFG$k_threshold, split = TRUE,
       cov = TRUE, cores = 1L))
   }
   mm <- mm_by_hand(shift)
   expect_identical(out$elpd_psis_mm_int_an,
                    unname(mm$pointwise[1L, "elpd_loo"]) + shift)
-  expect_identical(out$mcse_psis_mm_int_an,
+  expect_identical(out$mcse_psis_mm_int_an_loopkg,
                    unname(mm$pointwise[1L, "mcse_elpd_loo"]))
+  ## The default: the delta form of the influence series of the post-MM
+  ## weights and the log-likelihood at the same draws.
+  lw_post <- .lb_mm_log_weights(mm, 1L)
+  ll_post <- .lb_mm_select_loglik(seen, lw_post,
+                                  unname(mm$pointwise[1L, "elpd_loo"]))
+  expect_false(is.null(ll_post))
+  n_ch <- .lb_n_chains(lbmi_sampling, lbmi_bundle(length(mu)))
+  expect_equal(out$mcse_psis_mm_int_an,
+               .lb_infl_mcse(ll_post, n_chains = n_ch, log_w = lw_post)$mcse,
+               tolerance = 1e-12)
+  expect_true(is.finite(out$mcse_psis_mm_int_an))
   expect_identical(out$k_w_psis_mm_int_an,
                    as.numeric(mm$diagnostics$pareto_k[1L]))
   ## The shift changes nothing beyond rounding: the unshifted call gives
@@ -363,7 +399,7 @@ test_that("the MCSE is loo's mcse_elpd_loo, with no second r_eff correction", {
   mm0 <- mm_by_hand(0)
   expect_equal(out$elpd_psis_mm_int_an, unname(mm0$pointwise[1L, "elpd_loo"]),
                tolerance = 1e-8)
-  expect_equal(out$mcse_psis_mm_int_an,
+  expect_equal(out$mcse_psis_mm_int_an_loopkg,
                unname(mm0$pointwise[1L, "mcse_elpd_loo"]), tolerance = 1e-3)
 })
 

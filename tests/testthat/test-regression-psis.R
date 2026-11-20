@@ -53,8 +53,14 @@ test_that("psis_elpd_fold on one column equals the whole-matrix call (sleep)", {
                      as.numeric(whole$pointwise[f, "elpd_loo"]))
     expect_identical(as.numeric(one$k),
                      as.numeric(whole$diagnostics$pareto_k[f]))
-    expect_regression(one[c("elpd", "k", "mcse_reff1", "mcse", "r_eff")],
-                      REG_MODULE, sprintf("psis_elpd_fold_sleep_fold%d", f))
+    ## The stored key holds the loo variant (`mcse_loopkg`, `r_eff_lik`)
+    ## under the names `mcse`, `r_eff`; the `_infl` key the default.
+    loo_vals <- list(elpd = one$elpd, k = one$k, mcse_reff1 = one$mcse_reff1,
+                     mcse = one$mcse_loopkg, r_eff = one$r_eff_lik)
+    expect_regression(loo_vals, REG_MODULE,
+                      sprintf("psis_elpd_fold_sleep_fold%d", f))
+    expect_regression(one[c("mcse", "r_eff")], REG_MODULE,
+                      sprintf("psis_elpd_fold_sleep_fold%d_infl", f))
   }
 })
 

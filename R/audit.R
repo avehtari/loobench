@@ -365,6 +365,30 @@
   df
 }
 
+## The MCSE-form marker of a sweep directory. A registry method with a
+## variant column (`mcse_<id>_loopkg` or `mcse_<id>_lognormal`) writes
+## the delta-form fold MCSE to `mcse_<id>` and the comparison form to the
+## variant column. A frame that has `mcse_<id>` and lacks the variant
+## column has the log-normal fold MCSE form (with the `r_eff` of the
+## likelihood for the PSIS family) in `mcse_<id>`. The function logs one
+## line per directory that names these columns, and returns them.
+#' @noRd
+.lb_mcse_form_marker <- function(nm, dir) {
+  ids <- intersect(method_ids("estimator"), names(METHOD_REGISTRY))
+  vars <- unlist(lapply(ids, function(id)
+    grep("^mcse_.+_(loopkg|lognormal)$", method_columns(id), value = TRUE)),
+    use.names = FALSE)
+  base <- sub("_(loopkg|lognormal)$", "", vars)
+  old <- unique(base[base %in% nm & !(vars %in% nm)])
+  if (length(old))
+    lb_log(paste0("load_sweep(%s): the per-rep files have %s without the ",
+                  "variant column, so these columns hold the log-normal fold ",
+                  "MCSE form; do not pool them with delta-form sweeps in an ",
+                  "MCSE calibration"),
+           dir, paste(old, collapse = ", "))
+  invisible(old)
+}
+
 #' Read every per-rep file of one sweep directory
 #'
 #' Reads `<cell>_rep<NNN>.rds` (the files [assemble_per_rep()] writes,
@@ -397,10 +421,20 @@
 #' finite or are 0 in the per-rep files, for example values recomputed
 #' later from refits with the same seeds. A finite stored value stays.
 #'
+#' # The fold MCSE form
+#'
+#' A per-rep file with `mcse_<id>` of a PSIS, bridge or brute-force method
+#' and without its variant column (`mcse_<id>_loopkg`,
+#' `mcse_<id>_lognormal`) holds the log-normal fold MCSE form in
+#' `mcse_<id>`; the current estimators write the delta form there. The
+#' loader logs one line per directory that names these columns, and
+#' returns them in the attribute `mcse_lognormal_cols`.
+#'
 #' @param dir A sweep directory, normally from [resume_dir_for()].
 #' @return A data.frame of every fold row of every rep, with attributes
-#'   `ij` (named list of sidecars), `dir`, `cell`, `S`, `n_files` and
-#'   `mcse_patched` (the number of patched values).
+#'   `ij` (named list of sidecars), `dir`, `cell`, `S`, `n_files`,
+#'   `mcse_patched` (the number of patched values) and
+#'   `mcse_lognormal_cols` (see above).
 #' @export
 #' @examples
 #' d <- file.path(tempdir(), "sleep", "S400")
@@ -466,6 +500,9 @@ load_sweep <- function(dir) {
                  paste(setdiff(ref_nm, names(parts[[i]])), collapse = ", ")))
   }
 
+  ## All files have one column set, so one check covers the directory.
+  mcse_lognormal_cols <- .lb_mcse_form_marker(ref_nm, dir)
+
   parts <- lapply(parts, function(d) d[, ref_nm, drop = FALSE])
   df <- do.call(rbind, parts)
   df <- df[order(df$rep_id, df$fold), , drop = FALSE]
@@ -496,6 +533,7 @@ load_sweep <- function(dir) {
   attr(df, "cell") <- .lb_first(as.character(df$cell), NA_character_)
   attr(df, "S") <- .lb_first(suppressWarnings(as.integer(df$S)), NA_integer_)
   attr(df, "n_files") <- length(files)
+  attr(df, "mcse_lognormal_cols") <- mcse_lognormal_cols
   df
 }
 

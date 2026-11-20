@@ -262,9 +262,9 @@ test_that("marginal_standata leaves one group out through subj_w", {
 test_that("the integrated PSIS columns ARE psis_elpd_fold, exactly", {
   ## The integrated family uses the `est_psis.R` convention
   ## (`METHODS.md` §1.4, §8.1): PSIS at `r_eff = 1` for the
-  ## tail length, and the MCSE r_eff-corrected afterwards. The package
-  ## has one PSIS recipe, and this test checks that by identity, not
-  ## by tolerance. Every integrated method
+  ## tail length, then the influence MCSE and the loo-package variant.
+  ## The package has one PSIS recipe, and this test checks that by
+  ## identity, not by tolerance. Every integrated method
   ## (`psis_marg`, `psis_int_*`) calls `.lb_int_psis_fold()`, so
   ## this covers all of them.
   m <- lb_int_matrix(S = 800L, n = 6L)
@@ -279,10 +279,18 @@ test_that("the integrated PSIS columns ARE psis_elpd_fold, exactly", {
                      info = sprintf("fold %d k", g))
     expect_identical(got$mcse_reff1, as.numeric(ref$mcse_reff1),
                      info = sprintf("fold %d mcse_reff1", g))
-    ## `r_eff` is the per-obs ESS ratio that corrected the MCSE, a
-    ## finite scalar in [1e-3, 1].
-    expect_true(is.finite(got$r_eff) && got$r_eff > 0 && got$r_eff <= 1,
-                info = sprintf("fold %d r_eff", g))
+    expect_identical(got$mcse_loopkg, as.numeric(ref$mcse_loopkg),
+                     info = sprintf("fold %d mcse_loopkg", g))
+    expect_identical(got$r_eff_lik, as.numeric(ref$r_eff_lik),
+                     info = sprintf("fold %d r_eff_lik", g))
+    ## `r_eff` is the ESS ratio of the influence series that divides
+    ## `mcse`, and `r_eff_lik` the per-obs likelihood ESS ratio of
+    ## `mcse_loopkg`. Both are finite scalars in [1e-3, 1].
+    for (nm in c("r_eff", "r_eff_lik"))
+      expect_true(is.finite(got[[nm]]) && got[[nm]] >= 1e-3 && got[[nm]] <= 1,
+                  info = sprintf("fold %d %s", g, nm))
+    expect_identical(got$r_eff, as.numeric(ref$r_eff),
+                     info = sprintf("fold %d r_eff", g))
   }
 })
 

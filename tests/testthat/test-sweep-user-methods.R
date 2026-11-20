@@ -668,7 +668,8 @@ test_that("a task of a user method writes its columns through run_task_on_daemon
                    estimators = list(psis = function(ad, spec, full, fold,
                                                      config, rep_id, sampling,
                                                      memo)
-                     list(elpd_psis = -1, mcse_psis = 0.1, k_psis = 0.2,
+                     list(elpd_psis = -1, mcse_psis = 0.1,
+                          mcse_psis_loopkg = 0.11, k_psis = 0.2,
                           mcse_psis_ij = NA_real_,
                           bias_jensen_truncgpd_psis = NA_real_)),
                    config = list(is_plain = list(scale = 3)))))

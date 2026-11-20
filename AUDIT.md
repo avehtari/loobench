@@ -1,6 +1,6 @@
 # loobench audit
 
-Last updated: 2026-11-18
+Last updated: 2026-11-20
 
 This document defines how `loobench` scores a cross-validation
 estimator against the reference of a cell.  It covers the inputs and
@@ -582,6 +582,10 @@ The per-fold `mcse_f` of the `rss` source:
   error.  Heavy-tailed errors give more noise.
 - `mcse_high` is a separate flag.  It marks a method whose own MCSE
   is above 1 nat.
+- Do not pool sweeps with the log-normal fold MCSE form and sweeps
+  with the delta form in one MCSE calibration.  `load_sweep()` logs a
+  line for a sweep directory whose `mcse_<id>` columns have the
+  log-normal form (METHODS.md §1.4).
 - The verdict does not use the MCSE (§4.1).  `diag_OK` uses
   `mcse_high` in one branch (§4.2).
 

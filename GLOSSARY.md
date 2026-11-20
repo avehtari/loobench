@@ -1,6 +1,6 @@
 # loobench glossary
 
-Last updated: 2026-11-18
+Last updated: 2026-11-20
 
 This document defines the terms of the `loobench` package and every
 column of its per-fold result frames and of its audit table.  The
@@ -86,7 +86,7 @@ Conventions:
 | **post-MM check** | The k̂ test after MM in `brute_mm`: `brute_mm` keeps the MM value only when the post-MM functional k̂ is `<= 0.7`. | `R/est_bridge.R` |
 | **program role** (`programs`) | The name of an extra Stan program in the `programs` field of a cell: `mixis` (mixture program; `adapter_opts$mixis_mode` then defaults to `"separate_stan"`), `int` (integrate-loo program, generated quantities only), `isc` (ISC shell), `marg` (marginal model). `METHOD_PROGRAM_ROLES` lists them. A method with `requires_program` runs only on a cell that declares that role. | `R/registry_models.R`, `R/registry_methods.R` |
 | **PSIS** | Pareto-smoothed importance sampling (Vehtari et al. 2017, 2024) with the full-data draws as proposal. Method `psis` on LOO and LOGO; on a LOGO cell the fold log-likelihood is the group sum, and `psis` does not integrate out the group effects. | `R/est_psis.R`, `R/diagnostics.R` |
-| **r_eff** | Relative efficiency `ESS / S` of a draw series. The PSIS smoothing uses `r_eff = 1`; the MCSE is then corrected with the per-observation `r_eff`. | `R/diagnostics.R` |
+| **r_eff** | Relative efficiency `ESS / S` of a draw series. The PSIS smoothing uses `r_eff = 1`. The per-fold MCSE then divides by the `r_eff` of the influence series of the fold estimate, clipped to [1e-3, 1]; the `_loopkg` variant uses the per-observation `r_eff` of the likelihood. | `R/diagnostics.R` |
 | **reference** | The method whose per-fold value, averaged over reps, is the target of the audit for one cell. A cell declares it as `reference = list(method, S)`; `NULL` for a cell without a reference. | `R/registry_models.R`, `R/audit.R` |
 | **rep** (`rep_id`) | One independent replication of the whole cell: new MCMC seeds for every fit. Rep ids are `1:reps`. | `R/worker.R`, `R/fit.R` |
 | **resources** (`resources`) | The memory, wall time and cores of one daemon of a cell: a list with `mem`, `time`, `cpus`. Local runs use it too. Constants: `RESOURCES_SMALL` (16G, 6 h, 2 cores), `RESOURCES_DEFAULT` (16G, 12 h, 4 cores), `RESOURCES_LARGE` (32G, 12 h, 4 cores). | `R/registry_models.R` |
@@ -176,7 +176,8 @@ the group effects.
 | `bias_jensen_truncgpd_psis` | Jensen bias predictor, truncGPD on the raw ratios, `p_max = Inf`, scaled by `1 / r_eff`. | `psis` |
 | `elpd_psis` | PSIS-LOO elpd (LOO cell) or PSIS-LOGO elpd (LOGO cell) of the fold. | `psis` |
 | `k_psis` | Pareto k̂ of the PSIS ratios. | `psis` |
-| `mcse_psis` | Per-fold MCSE (loo Eq. 6, `r_eff`-corrected). | `psis` |
+| `mcse_psis` | Per-fold MCSE: delta form of the influence series of the PSIS weights, with its `r_eff` clipped to [1e-3, 1]. | `psis` |
+| `mcse_psis_loopkg` | Per-fold MCSE of the loo package (loo Eq. 6, corrected with the `r_eff` of the likelihood). A comparison variant. | `psis` |
 | `mcse_psis_ij` | IJ cell-total MCSE. Per-rep scalar. | `psis` |
 
 ### 3.3 Moment matching on PSIS
@@ -190,7 +191,8 @@ the group effects.
 | `k_F_psis_mm` | Post-MM Pareto k̂ of the integrand `w_s p(y \| θ_s)` (functional side). | `psis_mm` |
 | `k_psis_mm` | `max(k_w, k_F)` where MM ran, else `k_psis`. | `psis_mm` |
 | `k_w_psis_mm` | Post-MM Pareto k̂ of the importance weights. | `psis_mm` |
-| `mcse_psis_mm` | MCSE of the reported value. | `psis_mm` |
+| `mcse_psis_mm` | MCSE of the reported value: delta form of the post-MM influence series where MM ran. NA on a fold where MM ran and no recorded log-likelihood pairs with the post-MM weights (`mcse_psis_mm_loopkg` stays finite there). | `psis_mm` |
+| `mcse_psis_mm_loopkg` | loo's MCSE of the reported value (as loo returns it where MM ran). A comparison variant. | `psis_mm` |
 | `mm_psis_mm_applied` | `TRUE` when MM ran on the fold. | `psis_mm` |
 
 ### 3.4 Brute force
@@ -214,9 +216,12 @@ fired.  The audit scores them as the derived audit row `brute_mmraw`.
 | `k_brute_mmraw` | `max(k_w, k_F)` of the MM run where rule B fired, else `k_brute`. | `brute_mm` (row `brute_mmraw`) |
 | `k_truncgpd_brute` | Shape of the truncGPD fit (dangerous-fold rule). | `brute` |
 | `k_truncgpd_brute_mmraw` | Shape of the post-MM truncGPD fit; NA where MM did not run. | `brute_mm` (row `brute_mmraw`) |
-| `mcse_brute` | Plain MCSE (loo Eq. 6, `w_s = 1/S`). | `brute` |
+| `mcse_brute` | Plain MCSE (delta form, `w_s = 1/S`, influence `r_eff`). | `brute` |
+| `mcse_brute_lognormal` | Plain MCSE, loo Eq. 6 log-normal form. A variant. | `brute` |
 | `mcse_brute_mm` | MCSE of the checked value. | `brute_mm` |
+| `mcse_brute_mm_lognormal` | Log-normal variant of `mcse_brute_mm`. | `brute_mm` |
 | `mcse_brute_mmraw` | MCSE of the unchecked value. | `brute_mm` (row `brute_mmraw`) |
+| `mcse_brute_mmraw_lognormal` | Log-normal variant of `mcse_brute_mmraw`. | `brute_mm` (row `brute_mmraw`) |
 | `mcse_truncgpd_brute` | truncGPD MCSE at the physical bound. | `brute` |
 | `mcse_truncgpd_brute_hybrid` | truncGPD MCSE at the hybrid bound. The audit per-fold MCSE. | `brute` |
 | `mcse_truncgpd_brute_mmraw` | truncGPD MCSE of the post-MM summand; NA where MM did not run. | `brute_mm` (row `brute_mmraw`) |
@@ -234,8 +239,10 @@ same arm (the truncGPD MCSE and the bias predictor of `brute_mm` and
 | `elpd_cvbridge_mmall` | CV-bridge elpd after a mean-shift transform of the draws, on every fold. | `cvbridge_mmall` |
 | `gap_cvbridge` | Cross-density gap of the plain bridge, nats. | `cvbridge` |
 | `gap_cvbridge_mmall` | Cross-density gap of the mean-MM bridge, nats. | `cvbridge_mmall` |
-| `mcse_cvbridge` | Bridge MCSE (ESS of both draw sets). | `cvbridge` |
+| `mcse_cvbridge` | Bridge MCSE (ESS of both draw sets, delta form). | `cvbridge` |
+| `mcse_cvbridge_lognormal` | Log-normal form of the same relative variance. A variant. | `cvbridge` |
 | `mcse_cvbridge_mmall` | Bridge MCSE of the mean-MM bridge. | `cvbridge_mmall` |
+| `mcse_cvbridge_mmall_lognormal` | Log-normal variant of `mcse_cvbridge_mmall`. | `cvbridge_mmall` |
 | `mm_cvbridge_mmall_applied` | `TRUE` when the plain bridge is suspect (bridge trust rule). | `cvbridge_mmall` |
 
 The IJ cell-total MCSE of `cvbridge` and `cvbridge_mmall` is in the IJ
@@ -278,11 +285,14 @@ log-likelihood; on a LOGO cell, the integrated group log-likelihood.
 | `k_psis_int_la_isc` | Pareto k̂ of the outer PSIS on the corrected matrix. | `psis_int_la_isc` |
 | `k_psis_marg` | Pareto k̂. | `psis_marg` |
 | `la_isc_engine_used` | Engine that ran the correction; always `stan`. | `psis_int_la_isc` |
-| `mcse_psis_int_an`, `mcse_psis_int_la`, `mcse_psis_int_qu` | Per-fold MCSE, per mode. | `psis_int_<m>` |
+| `mcse_psis_int_an`, `mcse_psis_int_la`, `mcse_psis_int_qu` | Per-fold MCSE, per mode (as `mcse_psis`). | `psis_int_<m>` |
+| `mcse_psis_int_an_loopkg`, `mcse_psis_int_la_loopkg`, `mcse_psis_int_qu_loopkg` | loo variant of the per-fold MCSE, per mode. | `psis_int_<m>` |
 | `mcse_psis_int_an_ij`, `mcse_psis_int_la_ij`, `mcse_psis_int_qu_ij` | IJ cell-total MCSE, per mode. Per-rep scalar. | `psis_int_<m>` |
 | `mcse_psis_int_la_isc` | Per-fold PSIS MCSE. | `psis_int_la_isc` |
+| `mcse_psis_int_la_isc_loopkg` | loo variant of the per-fold PSIS MCSE. | `psis_int_la_isc` |
 | `mcse_psis_int_la_isc_ij` | IJ cell-total MCSE on the corrected matrix. Per-rep scalar. | `psis_int_la_isc` |
 | `mcse_psis_marg` | Per-fold MCSE. | `psis_marg` |
+| `mcse_psis_marg_loopkg` | loo variant of the per-fold MCSE. | `psis_marg` |
 
 Integrated PSIS with moment matching (METHODS.md): the columns
 of `psis_mm` (§3.3), with the method id as suffix, plus
@@ -296,7 +306,8 @@ of `psis_mm` (§3.3), with the method id as suffix, plus
 | `k_<id>` | `max(k_w, k_F)` where MM ran, the plain integrated `k̂` elsewhere. | `<id>` |
 | `k_F_<id>` | Post-MM functional k̂, on the draws with nonzero post-MM weight. | `<id>` |
 | `k_w_<id>` | Post-MM k̂ of the weights; the audit flag where MM ran. | `<id>` |
-| `mcse_<id>` | loo's MCSE where MM ran (no second `r_eff` correction), the plain integrated MCSE elsewhere. | `<id>` |
+| `mcse_<id>` | Post-MM delta-form MCSE where MM ran, the plain integrated MCSE elsewhere. NA on a fold where MM ran and no recorded log-likelihood pairs with the post-MM weights (`mcse_<id>_loopkg` stays finite there). | `<id>` |
+| `mcse_<id>_loopkg` | loo's MCSE where MM ran (no second `r_eff` correction), the plain loo variant elsewhere. | `<id>` |
 | `mm_<id>_applied` | `TRUE` when MM fired and the run finished. A failed run is `FALSE` (passthrough). | `<id>` |
 | `n_lp_inf_<id>` | Count of draws with a `-Inf` log density after moment matching (a Stan domain exception); 0 where MM did not run. | `<id>` |
 
@@ -318,6 +329,7 @@ program).  LOGO cells only.
 | `k_<id>` | Pareto k̂ of the raw per-draw integrated likelihood. | `<id>` |
 | `k_truncgpd_<id>` | Shape of the truncGPD fit; the k of the audit flag rule. | `<id>` |
 | `mcse_<id>` | Plain MCSE; the audit per-fold MCSE. | `<id>` |
+| `mcse_<id>_lognormal` | Log-normal variant of the plain MCSE. | `<id>` |
 | `mcse_truncgpd_<id>` | truncGPD MCSE at the physical bound. | `<id>` |
 | `mcse_truncgpd_<id>_hybrid` | truncGPD MCSE at the hybrid bound. | `<id>` |
 
@@ -352,7 +364,9 @@ pupil cells).
 | `elpd_mlbridge_marg` | Log marginal likelihood of the full marginal fit minus that of the leave-group-out fit. Bridge sampling against a normal proposal computes each of the two. | `mlbridge_marg` |
 | `gap_cvbridge_marg` | Cross-density gap of the bridge component that gave the reported value, nats. Audit flag input. | `cvbridge_marg` |
 | `mcse_cvbridge_marg` | Bridge MCSE. | `cvbridge_marg` |
+| `mcse_cvbridge_marg_lognormal` | Log-normal variant of the bridge MCSE. | `cvbridge_marg` |
 | `mcse_mlbridge_marg` | MCSE. | `mlbridge_marg` |
+| `mcse_mlbridge_marg_lognormal` | Log-normal variant of the MCSE. | `mlbridge_marg` |
 | `mm_cvbridge_marg_applied` | MM-mean rescue flag; always `FALSE`, because both rescue thresholds are `Inf`. | `cvbridge_marg` |
 
 ### 3.11 Composite columns (added at assembly)

@@ -142,6 +142,7 @@ test_that("the registry carries the default ISC configuration", {
   expect_identical(cfg$mode, "la")
   expect_identical(method_columns("psis_int_la_isc"),
                    c("elpd_psis_int_la_isc", "mcse_psis_int_la_isc",
+                     "mcse_psis_int_la_isc_loopkg",
                      "k_psis_int_la_isc", "mcse_psis_int_la_isc_ij",
                      "bias_jensen_truncgpd_psis_int_la_isc",
                      "la_isc_engine_used"))
@@ -502,12 +503,14 @@ test_that("the estimator is the harmonised r_eff = 1 convention", {
   expect_equal(out$k_psis_int_la_isc, as.numeric(ref$k), tolerance = 1e-14)
   expect_equal(out$mcse_psis_int_la_isc, as.numeric(ref$mcse),
                tolerance = 1e-12)
-  ## The ESS correction has an effect, and it is exactly
-  ## `reff_correct_mcse()`.
+  ## The ESS correction has an effect. The default uses the influence
+  ## r_eff; the loo variant is exactly `reff_correct_mcse()` with the
+  ## likelihood r_eff.
   expect_lt(as.numeric(ref$r_eff), 1)
   expect_gt(out$mcse_psis_int_la_isc, as.numeric(ref$mcse_reff1))
-  expect_equal(out$mcse_psis_int_la_isc,
-               as.numeric(reff_correct_mcse(ref$mcse_reff1, ref$r_eff)),
+  expect_lt(as.numeric(ref$r_eff_lik), 1)
+  expect_equal(out$mcse_psis_int_la_isc_loopkg,
+               as.numeric(reff_correct_mcse(ref$mcse_reff1, ref$r_eff_lik)),
                tolerance = 1e-12)
 })
 

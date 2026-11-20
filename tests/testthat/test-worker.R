@@ -60,14 +60,15 @@ stub_psis <- function(state = NULL, fail_on = integer(0)) {
       stop(sprintf("stub failure on fold %d", fold))
     ## `mcse_psis_ij` is the per-rep cell-total IJ MCSE: the same number
     ## on every fold row of the rep (`METHODS.md` §10.7).
-    list(elpd_psis = -1 - fold, mcse_psis = 0.1, k_psis = 0.3,
-         mcse_psis_ij = 0.45, bias_jensen_truncgpd_psis = 0.01)
+    list(elpd_psis = -1 - fold, mcse_psis = 0.1, mcse_psis_loopkg = 0.11,
+         k_psis = 0.3, mcse_psis_ij = 0.45, bias_jensen_truncgpd_psis = 0.01)
   }
 }
 
 stub_psis_mm <- function() {
   function(ad, spec, full, fold, config, rep_id, sampling, memo)
     list(elpd_psis_mm = -1 - as.integer(fold), mcse_psis_mm = 0.1,
+         mcse_psis_mm_loopkg = 0.11,
          k_psis_mm = 0.2, k_w_psis_mm = 0.1, k_F_psis_mm = 0.1,
          bias_jensen_truncgpd_psis_mm = NA_real_,
          mm_psis_mm_applied = FALSE)
@@ -88,7 +89,7 @@ stub_cvbridge <- function(state = NULL) {
     fold <- as.integer(fold)
     if (!is.null(state)) state$calls <- c(state$calls, fold)
     out <- list(elpd_cvbridge = -1 - fold, mcse_cvbridge = 0.2,
-                gap_cvbridge = 3)
+                mcse_cvbridge_lognormal = 0.19, gap_cvbridge = 3)
     if (isTRUE(config$ij_mcse)) {
       rescued <- fold %% 2L == 1L
       sel <- ij_terms_for(if (rescued) fold + 10L else fold)
@@ -169,6 +170,7 @@ test_that("run_task resolves keywords and composites defensively", {
   d <- new_tempdir()
   mmall <- function(ad, spec, full, fold, config, rep_id, sampling, memo)
     list(elpd_cvbridge_mmall = -1.5, mcse_cvbridge_mmall = 0.1,
+         mcse_cvbridge_mmall_lognormal = 0.099,
          gap_cvbridge_mmall = 2, mm_cvbridge_mmall_applied = FALSE)
   res <- quiet_run(run_task(SPEC, "cvbridge_mm", rep_id = 2L, fold_set = 1L,
                             out_dir = d, sampling = SAMP,
@@ -1037,7 +1039,8 @@ stub_brute <- function() {
     memo_get(memo, sprintf("brute_fold%s", format(fold)), function()
       list(log_lik = brute_ll(fold), n_chains = 4L, p_max = 1,
            p_max_full = 0.5 + fold))
-    list(elpd_brute = -2, mcse_brute = 0.1, k_brute = 0.2,
+    list(elpd_brute = -2, mcse_brute = 0.1, mcse_brute_lognormal = 0.099,
+         k_brute = 0.2,
          bias_jensen_truncgpd_brute = -0.01, mcse_truncgpd_brute = 0.1,
          bias_jensen_truncgpd_brute_hybrid = -0.01,
          mcse_truncgpd_brute_hybrid = 0.1, k_truncgpd_brute = 0.2)

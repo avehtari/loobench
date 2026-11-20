@@ -6,21 +6,27 @@
 ##   psis        PSIS on the fold's log-likelihood vector, with
 ##               `r_eff = 1` for the smoothing
 ##               (`loo::loo(ll, r_eff = 1, ...)`).
-##                 elpd_psis   the pointwise `elpd_loo`
-##                 mcse_psis   the pointwise `mcse_elpd_loo`, corrected
-##                             with the per-observation r_eff
-##                 k_psis      the Pareto-k diagnostic
+##                 elpd_psis         the pointwise `elpd_loo`
+##                 mcse_psis         the delta-form MCSE of the influence
+##                                   series of the PSIS weights
+##                 mcse_psis_loopkg  the pointwise `mcse_elpd_loo` of loo,
+##                                   corrected with the per-observation
+##                                   r_eff of the likelihood
+##                 k_psis            the Pareto-k diagnostic
 ##               On a LOGO cell the same recipe runs on the
 ##               group-summed matrix: column `g` is the sum of the
 ##               group's per-observation log-likelihoods, and the
 ##               group effects are not integrated out.
 ##
-## `mcse_psis` is the loo Eq. 6 plug-in with the per-observation r_eff
-## correction. It is not the truncGPD MCSE, and a truncGPD MCSE is not
-## part of this method's contract (`METHOD_REGISTRY$psis$columns`).
+## `mcse_psis` is `sqrt(sum_s L_s^2 / r_eff)`, with the influence
+## `L_s = w_s (exp(ll_s - elpd) - 1)` and `r_eff = ess_basic(L) / S`
+## clipped to `[1e-3, 1]`: the per-fold term of [ij_total_mcse()].
+## `mcse_psis_loopkg` is the comparison variant of the loo package. Neither
+## is the truncGPD MCSE, and a truncGPD MCSE is not part of this
+## method's contract (`METHOD_REGISTRY$psis$columns`).
 ##
-## The three parts of the recipe (PSIS smoothing, the r_eff correction,
-## the Pareto-k) are in `R/diagnostics.R` as `psis_elpd_fold()`. This
+## The parts of the recipe (PSIS smoothing, the two MCSEs, the
+## Pareto-k) are in `R/diagnostics.R` as `psis_elpd_fold()`. This
 ## file passes a fold's log-likelihood vector to it and names the
 ## columns. Do not add a second PSIS implementation here.
 
@@ -203,13 +209,24 @@ fold_n_chains <- function(sampling = NULL, full = NULL)
 #' @noRd
 .lb_psis_columns <- function(log_lik_vec, n_chains, id, ij_mcse = NULL) {
   d <- psis_elpd_fold(log_lik_vec, n_chains = n_chains)
-  out <- list(as.numeric(d$elpd), as.numeric(d$mcse), as.numeric(d$k))
-  names(out) <- sprintf(c("elpd_%s", "mcse_%s", "k_%s"), id)
+  out <- list(as.numeric(d$elpd), as.numeric(d$mcse),
+              as.numeric(d$mcse_loopkg), as.numeric(d$k))
+  names(out) <- sprintf(c("elpd_%s", "mcse_%s", "mcse_%s_loopkg", "k_%s"), id)
   if (!is.null(ij_mcse))
     out[[sprintf("mcse_%s_ij", id)]] <- as.numeric(ij_mcse)
   out[[sprintf("bias_jensen_truncgpd_%s", id)]] <-
-    psis_truncgpd_bias(log_lik_vec, n_chains)
+    psis_truncgpd_bias(log_lik_vec, n_chains,
+                       log_weights = .lb_psis_fold_log_weights(d))
   .lb_assert_columns(out, id)
+}
+
+## The PSIS log weights of a one-fold [psis_elpd_fold()] result, for
+## [psis_truncgpd_bias()], so that the predictor does not run PSIS a
+## second time. NULL when the `loo` object has no PSIS object.
+#' @noRd
+.lb_psis_fold_log_weights <- function(d) {
+  lw <- d$psis_loo$psis_object$log_weights
+  if (is.null(lw)) NULL else as.numeric(as.matrix(lw)[, 1L])
 }
 
 # ── Estimators ─────────────────────────────────────────────────────────
@@ -218,7 +235,7 @@ fold_n_chains <- function(sampling = NULL, full = NULL)
 ## cell, the group sum on a LOGO cell ([.lb_fold_log_lik()]). The
 ## importance ratios are r_s = 1 / p(y_fold | theta_s), i.e. the raw
 ## log ratios are `-log_lik`; `psis_elpd_fold()` does the smoothing
-## and the Eq. 6 MCSE. The cell-total matrix of the IJ MCSE is the
+## and the two MCSEs. The cell-total matrix of the IJ MCSE is the
 ## fold matrix: one column per fold.
 #' @noRd
 est_psis <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {

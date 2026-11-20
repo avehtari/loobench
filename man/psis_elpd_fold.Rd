@@ -13,18 +13,35 @@ full-data posterior, or an S by N matrix for N folds.}
 \item{n_chains}{integer chain count, for the ESS-based \code{r_eff}.}
 }
 \value{
-list with \code{elpd}, \code{mcse} (r_eff-corrected), \code{k} (the PSIS
-Pareto-k, \code{k_psis}), \code{mcse_reff1} (the \code{r_eff = 1} plug-in) and
-\code{r_eff}.  Scalars for a vector input, vectors of length N for a
+list with \code{elpd}, \code{mcse} (the delta form with the influence
+\code{r_eff}), \code{k} (the PSIS Pareto-k, \code{k_psis}), \code{mcse_reff1} (loo's
+\code{r_eff = 1} plug-in), \code{mcse_loopkg} (the loo variant), \code{r_eff} (the
+influence \code{r_eff} of \code{mcse}) and \code{r_eff_lik} (the \code{r_eff} of
+\code{mcse_loopkg}).  Scalars for a vector input, vectors of length N for a
 matrix input.  \code{psis_loo} holds the \code{loo} object, for reuse by
 \code{\link[=ij_total_mcse]{ij_total_mcse()}}.
 }
 \description{
 Calls \code{loo::loo(ll, r_eff = 1, save_psis = TRUE)} and reads the
 pointwise \code{elpd_loo}, the Pareto-k and the \code{r_eff = 1} MCSE plug-in
-from it; then it r_eff-corrects the MCSE.
+from it.  Then it computes the MCSE from the PSIS weights.
 }
 \details{
+The MCSE is the delta form of the influence series.  With the
+normalized PSIS weights \code{w_s} and \verb{elpd_i = log sum_s w_s exp(ll_\{s,i\})}, the influence of draw \code{s} is
+\verb{L_s = w_s (exp(ll_\{s,i\} - elpd_i) - 1)}, and
+\verb{mcse = sqrt(sum_s L_s^2 / r_eff)} with \code{r_eff = ess_basic(L) / S},
+clipped to \verb{[1e-3, 1]} (1 when the ESS is \code{NA}).  The ESS uses the
+whole series as one chain: the current ESS helper does not use the
+chain layout, and a chain count that does not divide \code{S} also gives
+one chain.  The MCSE equals the per-fold term of \code{\link[=ij_total_mcse]{ij_total_mcse()}}
+only when \code{ess_basic(L) / S <= 1} and the chain count divides \code{S}.
+
+\code{mcse_loopkg} is the value of the loo package: the \code{r_eff = 1} plug-in
+corrected with the per-obs \code{r_eff} of the likelihood,
+\verb{ESS_mean(exp(ll_i - max ll_i)) / S} by chains, clipped to
+\verb{[1e-3, 1]}.  It is a comparison variant.
+
 The \code{r_eff} convention is split on purpose: \code{r_eff = 1} for the PSIS
 tail length
 \code{M = ps_tail_length(S, r_eff)}, and an ESS-based per-obs \code{r_eff} for

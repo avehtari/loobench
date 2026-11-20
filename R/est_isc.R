@@ -35,11 +35,12 @@
 ## ── FOUR DESIGN CHOICES ──────────────────────────────────────────────
 ##
 ## 1. OUTER PSIS CONVENTION. The outer step uses [psis_elpd_fold()]:
-##    `r_eff = 1` for the tail, ESS-corrected MCSE afterwards. That is
-##    the package convention for every PSIS call, and
-##    `R/est_integrated.R` uses it too. No column-max shift before
-##    `exp()` is necessary: [reff_per_obs()] already shifts per column.
-## 2. ONE MCSE COLUMN. `mcse_psis_int_la_isc` is the PSIS MCSE. Under
+##    `r_eff = 1` for the tail, and the delta-form MCSE with the `r_eff`
+##    of the influence series. That is the package convention for every
+##    PSIS call, and `R/est_integrated.R` uses it too.
+##    `mcse_psis_int_la_isc_loopkg` is the loo variant. No column-max shift
+##    before `exp()` is necessary: both MCSEs shift per column.
+## 2. ONE PSIS MCSE. `mcse_psis_int_la_isc` is the PSIS MCSE. Under
 ##    the per-draw correction there is no delta subsample and therefore
 ##    no "MC error of delta_g" term to propagate. The cell-total IJ is a
 ##    column: `mcse_psis_int_la_isc_ij`, the covariance-aware per-rep
@@ -768,10 +769,13 @@ est_psis_int_la_isc <- function(ad, spec, full, fold, config, rep_id, sampling,
   ## construction of `psis_int_la` (`.lb_int_psis_columns()`).
   .lb_assert_columns(list(elpd_psis_int_la_isc = as.numeric(d$elpd),
                           mcse_psis_int_la_isc = as.numeric(d$mcse),
+                          mcse_psis_int_la_isc_loopkg = as.numeric(d$mcse_loopkg),
                           k_psis_int_la_isc = as.numeric(d$k),
                           mcse_psis_int_la_isc_ij = as.numeric(ij),
                           bias_jensen_truncgpd_psis_int_la_isc =
-                            psis_truncgpd_bias(m[, fold], n_ch),
+                            psis_truncgpd_bias(
+                              m[, fold], n_ch,
+                              log_weights = .lb_psis_fold_log_weights(d)),
                           la_isc_engine_used = "stan"),
                      "psis_int_la_isc")
 }

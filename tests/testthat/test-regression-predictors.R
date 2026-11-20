@@ -63,11 +63,18 @@ test_that("truncgpd_mcse with the hybrid bound gives the stored values", {
 
 test_that("psis_truncgpd_bias gives the stored predictor", {
   ll <- rg_pred_loglik()
+  ## The `psis_bias_chains<n>` keys hold the likelihood-ESS variant
+  ## (`reff = "lik"`); the `_infl` keys hold the default.
   for (n_ch in c(4L, 1L, 3L)) {
-    got <- vapply(seq_len(ncol(ll)),
-                  function(i) psis_truncgpd_bias(ll[, i], n_chains = n_ch),
-                  numeric(1))
-    expect_regression(got, REG_MODULE, sprintf("psis_bias_chains%d", n_ch))
+    for (re in c("lik", "infl")) {
+      got <- vapply(seq_len(ncol(ll)),
+                    function(i) psis_truncgpd_bias(ll[, i], n_chains = n_ch,
+                                                   reff = re),
+                    numeric(1))
+      key <- sprintf("psis_bias_chains%d%s", n_ch,
+                     if (re == "lik") "" else "_infl")
+      expect_regression(got, REG_MODULE, key)
+    }
   }
   ## PSIS-LOO is -log mean(r), so its Jensen bias is positive.
   expect_true(all(psis_truncgpd_bias(ll[, 2], 4L) > 0))

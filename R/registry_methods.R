@@ -388,7 +388,10 @@ METHOD_REGISTRY <- .method_registry(
     ## `gap_cvbridge` is the cross-density gap in nats,
     ## `|median(l1) - median(l2)|`. It is not a Pareto-k, so it must not
     ## have a `k_` name; see `R/est_bridge.R` §"DIAGNOSTIC CONVENTION".
-    columns = c("elpd_cvbridge", "mcse_cvbridge", "gap_cvbridge"),
+    ## `mcse_cvbridge` is the delta form, `mcse_cvbridge_lognormal` the
+    ## log-normal form of the same relative variance (a variant).
+    columns = c("elpd_cvbridge", "mcse_cvbridge", "mcse_cvbridge_lognormal",
+                "gap_cvbridge"),
     ## The bridge evaluates log_prob of the fold refit at both draw sets;
     ## it never reads log_lik. Hence fold_refit / slow.
     needs = "fold_refit",
@@ -408,6 +411,7 @@ METHOD_REGISTRY <- .method_registry(
     ## and the diagnostic that made the decision, so the audit can
     ## apply another threshold without a re-run.
     columns = c("elpd_cvbridge_mmall", "mcse_cvbridge_mmall",
+                "mcse_cvbridge_mmall_lognormal",
                 "gap_cvbridge_mmall", "mm_cvbridge_mmall_applied"),
     needs = "fold_refit",
     config = list(mcse_gate = 0.3, gap_wide = 50),
@@ -427,7 +431,8 @@ METHOD_REGISTRY <- .method_registry(
     ## The `_hybrid` pair is the truncGPD pair at the hybrid bound: the
     ## bias predictor and the `brute_mm` rule-B input.
     ## `k_truncgpd_brute` is the k of the dangerous-fold rule.
-    columns = c("elpd_brute", "mcse_brute", "k_brute",
+    ## `mcse_brute_lognormal` is the loo Eq. 6 variant of `mcse_brute`.
+    columns = c("elpd_brute", "mcse_brute", "mcse_brute_lognormal", "k_brute",
                 "bias_jensen_truncgpd_brute",
                 "mcse_truncgpd_brute",
                 "bias_jensen_truncgpd_brute_hybrid",
@@ -440,15 +445,16 @@ METHOD_REGISTRY <- .method_registry(
   method_entry(
     id = "brute_mm", family = "brute",
     estimate = est_ref("brute_mm"),
-    ## The first four columns are the checked result: the MM value where
+    ## The first five columns are the checked result: the MM value where
     ## rule B fired and the post-MM check passed, the `brute` value
     ## elsewhere. The `*_brute_mmraw` columns are the unchecked MM value
     ## (the derived audit row `brute_mmraw`); the post-MM truncGPD pair
     ## and its k are NA on the folds where MM did not run. The audit reads
     ## the `brute` columns of the same arm for the other folds.
-    columns = c("elpd_brute_mm", "mcse_brute_mm", "k_brute_mm",
-                "mm_brute_mm_applied",
-                "elpd_brute_mmraw", "mcse_brute_mmraw", "k_brute_mmraw",
+    columns = c("elpd_brute_mm", "mcse_brute_mm", "mcse_brute_mm_lognormal",
+                "k_brute_mm", "mm_brute_mm_applied",
+                "elpd_brute_mmraw", "mcse_brute_mmraw",
+                "mcse_brute_mmraw_lognormal", "k_brute_mmraw",
                 "bias_jensen_truncgpd_brute_mmraw",
                 "mcse_truncgpd_brute_mmraw",
                 "k_truncgpd_brute_mmraw"),
@@ -472,9 +478,10 @@ METHOD_REGISTRY <- .method_registry(
     estimate = est_ref("psis"),
     ## `mcse_psis_ij`: the covariance-aware cell-total IJ MCSE, a per-rep
     ## scalar repeated on every fold row (the per-fold RSS understates
-    ## the cross-rep SD 1.4 to 2 times).
-    columns = c("elpd_psis", "mcse_psis", "k_psis", "mcse_psis_ij",
-                "bias_jensen_truncgpd_psis"),
+    ## the cross-rep SD 1.4 to 2 times). `mcse_psis_loopkg`: the per-fold
+    ## MCSE of the loo package, a comparison variant of `mcse_psis`.
+    columns = c("elpd_psis", "mcse_psis", "mcse_psis_loopkg", "k_psis",
+                "mcse_psis_ij", "bias_jensen_truncgpd_psis"),
     needs = "log_lik",
     ## On a LOGO cell the fold log-likelihood is the group sum, and
     ## the group effects are not integrated out (`psis_int_<m>` does
@@ -487,7 +494,8 @@ METHOD_REGISTRY <- .method_registry(
   method_entry(
     id = "psis_mm", family = "mm",
     estimate = est_ref("psis_mm"),
-    columns = c("elpd_psis_mm", "mcse_psis_mm", "k_psis_mm",
+    columns = c("elpd_psis_mm", "mcse_psis_mm", "mcse_psis_mm_loopkg",
+                "k_psis_mm",
                 "k_w_psis_mm", "k_F_psis_mm", "bias_jensen_truncgpd_psis_mm",
                 "mm_psis_mm_applied"),
     needs = "log_lik",
@@ -548,7 +556,8 @@ METHOD_REGISTRY <- .method_registry(
     id = "psis_int_an", family = "integrated",
     estimate = est_ref("psis_int_an"),
     ## `mcse_psis_int_an_ij`: the PSIS-family cell-total IJ MCSE.
-    columns = c("elpd_psis_int_an", "mcse_psis_int_an", "k_psis_int_an",
+    columns = c("elpd_psis_int_an", "mcse_psis_int_an",
+                "mcse_psis_int_an_loopkg", "k_psis_int_an",
                 "mcse_psis_int_an_ij", "bias_jensen_truncgpd_psis_int_an"),
     needs = "integrated_log_lik",
     ## The `an` / `la` / `qu` variants are three modes of one program,
@@ -566,7 +575,8 @@ METHOD_REGISTRY <- .method_registry(
     id = "psis_int_la", family = "integrated",
     estimate = est_ref("psis_int_la"),
     ## `mcse_psis_int_la_ij`: the PSIS-family cell-total IJ MCSE.
-    columns = c("elpd_psis_int_la", "mcse_psis_int_la", "k_psis_int_la",
+    columns = c("elpd_psis_int_la", "mcse_psis_int_la",
+                "mcse_psis_int_la_loopkg", "k_psis_int_la",
                 "mcse_psis_int_la_ij", "bias_jensen_truncgpd_psis_int_la"),
     needs = "integrated_log_lik",
     requires_program = "int",
@@ -579,7 +589,8 @@ METHOD_REGISTRY <- .method_registry(
     id = "psis_int_qu", family = "integrated",
     estimate = est_ref("psis_int_qu"),
     ## `mcse_psis_int_qu_ij`: the PSIS-family cell-total IJ MCSE.
-    columns = c("elpd_psis_int_qu", "mcse_psis_int_qu", "k_psis_int_qu",
+    columns = c("elpd_psis_int_qu", "mcse_psis_int_qu",
+                "mcse_psis_int_qu_loopkg", "k_psis_int_qu",
                 "mcse_psis_int_qu_ij", "bias_jensen_truncgpd_psis_int_qu"),
     needs = "integrated_log_lik",
     requires_program = "int",
@@ -605,7 +616,8 @@ METHOD_REGISTRY <- .method_registry(
     id = "psis_mm_int_an", family = "integrated",
     estimate = est_ref("psis_mm_int_an"),
     columns = c("elpd_psis_mm_int_an", "mcse_psis_mm_int_an",
-                "k_psis_mm_int_an", "k_w_psis_mm_int_an", "k_F_psis_mm_int_an",
+                "mcse_psis_mm_int_an_loopkg", "k_psis_mm_int_an",
+                "k_w_psis_mm_int_an", "k_F_psis_mm_int_an",
                 "bias_jensen_truncgpd_psis_mm_int_an",
                 "mm_psis_mm_int_an_applied", "n_lp_inf_psis_mm_int_an"),
     needs = "integrated_log_lik",
@@ -620,7 +632,8 @@ METHOD_REGISTRY <- .method_registry(
     id = "psis_mm_int_qu", family = "integrated",
     estimate = est_ref("psis_mm_int_qu"),
     columns = c("elpd_psis_mm_int_qu", "mcse_psis_mm_int_qu",
-                "k_psis_mm_int_qu", "k_w_psis_mm_int_qu", "k_F_psis_mm_int_qu",
+                "mcse_psis_mm_int_qu_loopkg", "k_psis_mm_int_qu",
+                "k_w_psis_mm_int_qu", "k_F_psis_mm_int_qu",
                 "bias_jensen_truncgpd_psis_mm_int_qu",
                 "mm_psis_mm_int_qu_applied", "n_lp_inf_psis_mm_int_qu"),
     needs = "integrated_log_lik",
@@ -635,7 +648,8 @@ METHOD_REGISTRY <- .method_registry(
     id = "psis_mm_int_la", family = "integrated",
     estimate = est_ref("psis_mm_int_la"),
     columns = c("elpd_psis_mm_int_la", "mcse_psis_mm_int_la",
-                "k_psis_mm_int_la", "k_w_psis_mm_int_la", "k_F_psis_mm_int_la",
+                "mcse_psis_mm_int_la_loopkg", "k_psis_mm_int_la",
+                "k_w_psis_mm_int_la", "k_F_psis_mm_int_la",
                 "bias_jensen_truncgpd_psis_mm_int_la",
                 "mm_psis_mm_int_la_applied", "n_lp_inf_psis_mm_int_la"),
     needs = "integrated_log_lik",
@@ -665,7 +679,8 @@ METHOD_REGISTRY <- .method_registry(
     id = "brute_int_an", family = "integrated",
     estimate = est_ref("brute_int_an"),
     columns = c("elpd_brute_int_an", "mcse_brute_int_an",
-                "k_brute_int_an", "bias_jensen_truncgpd_brute_int_an",
+                "mcse_brute_int_an_lognormal", "k_brute_int_an",
+                "bias_jensen_truncgpd_brute_int_an",
                 "mcse_truncgpd_brute_int_an",
                 "bias_jensen_truncgpd_brute_int_an_hybrid",
                 "mcse_truncgpd_brute_int_an_hybrid",
@@ -679,7 +694,8 @@ METHOD_REGISTRY <- .method_registry(
     id = "brute_int_qu", family = "integrated",
     estimate = est_ref("brute_int_qu"),
     columns = c("elpd_brute_int_qu", "mcse_brute_int_qu",
-                "k_brute_int_qu", "bias_jensen_truncgpd_brute_int_qu",
+                "mcse_brute_int_qu_lognormal", "k_brute_int_qu",
+                "bias_jensen_truncgpd_brute_int_qu",
                 "mcse_truncgpd_brute_int_qu",
                 "bias_jensen_truncgpd_brute_int_qu_hybrid",
                 "mcse_truncgpd_brute_int_qu_hybrid",
@@ -693,7 +709,8 @@ METHOD_REGISTRY <- .method_registry(
     id = "brute_int_la", family = "integrated",
     estimate = est_ref("brute_int_la"),
     columns = c("elpd_brute_int_la", "mcse_brute_int_la",
-                "k_brute_int_la", "bias_jensen_truncgpd_brute_int_la",
+                "mcse_brute_int_la_lognormal", "k_brute_int_la",
+                "bias_jensen_truncgpd_brute_int_la",
                 "mcse_truncgpd_brute_int_la",
                 "bias_jensen_truncgpd_brute_int_la_hybrid",
                 "mcse_truncgpd_brute_int_la_hybrid",
@@ -712,7 +729,7 @@ METHOD_REGISTRY <- .method_registry(
     id = "brute_int_la_isc", family = "integrated",
     estimate = est_ref("brute_int_la_isc"),
     columns = c("elpd_brute_int_la_isc", "mcse_brute_int_la_isc",
-                "k_brute_int_la_isc",
+                "mcse_brute_int_la_isc_lognormal", "k_brute_int_la_isc",
                 "bias_jensen_truncgpd_brute_int_la_isc",
                 "mcse_truncgpd_brute_int_la_isc",
                 "bias_jensen_truncgpd_brute_int_la_isc_hybrid",
@@ -729,7 +746,8 @@ METHOD_REGISTRY <- .method_registry(
     id = "brute_marg", family = "integrated",
     estimate = est_ref("brute_marg"),
     columns = c("elpd_brute_marg", "mcse_brute_marg",
-                "k_brute_marg", "bias_jensen_truncgpd_brute_marg",
+                "mcse_brute_marg_lognormal", "k_brute_marg",
+                "bias_jensen_truncgpd_brute_marg",
                 "mcse_truncgpd_brute_marg",
                 "bias_jensen_truncgpd_brute_marg_hybrid",
                 "mcse_truncgpd_brute_marg_hybrid",
@@ -840,6 +858,7 @@ METHOD_REGISTRY <- .method_registry(
     ## the PSIS truncGPD bias predictor of the corrected column, as for
     ## `psis_int_la`.
     columns = c("elpd_psis_int_la_isc", "mcse_psis_int_la_isc",
+                "mcse_psis_int_la_isc_loopkg",
                 "k_psis_int_la_isc", "mcse_psis_int_la_isc_ij",
                 "bias_jensen_truncgpd_psis_int_la_isc",
                 "la_isc_engine_used"),
@@ -857,7 +876,8 @@ METHOD_REGISTRY <- .method_registry(
   method_entry(
     id = "psis_marg", family = "integrated",
     estimate = est_ref("psis_marg"),
-    columns = c("elpd_psis_marg", "mcse_psis_marg", "k_psis_marg",
+    columns = c("elpd_psis_marg", "mcse_psis_marg", "mcse_psis_marg_loopkg",
+                "k_psis_marg",
                 "bias_jensen_truncgpd_psis_marg"),
     needs = "intpsis_fit",
     ## `poisson_vi_integrate.stan` plus `adapter_opts$marg_data`: the
@@ -871,7 +891,8 @@ METHOD_REGISTRY <- .method_registry(
   method_entry(
     id = "mlbridge_marg", family = "integrated",
     estimate = est_ref("mlbridge_marg"),
-    columns = c("elpd_mlbridge_marg", "mcse_mlbridge_marg"),
+    columns = c("elpd_mlbridge_marg", "mcse_mlbridge_marg",
+                "mcse_mlbridge_marg_lognormal"),
     needs = "marginal_fit",
     ## `<cell>_marginal_w.stan`: the two pupil cells only.
     requires_program = "marg",
@@ -885,7 +906,8 @@ METHOD_REGISTRY <- .method_registry(
     estimate = est_ref("cvbridge_marg"),
     ## `gap_cvbridge_marg`: the cross-density gap of the component that gave the
     ## reported value, in nats (as `gap_cvbridge`). The audit flag reads it.
-    columns = c("elpd_cvbridge_marg", "mcse_cvbridge_marg", "gap_cvbridge_marg",
+    columns = c("elpd_cvbridge_marg", "mcse_cvbridge_marg",
+                "mcse_cvbridge_marg_lognormal", "gap_cvbridge_marg",
                 "mm_cvbridge_marg_applied"),
     needs = "marginal_fit",
     ## Same two marginal fits as `mlbridge_marg`, bridged against each

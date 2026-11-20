@@ -33,7 +33,9 @@
 ##                       elpd = logSumExp(ll) - log(S)
 ##                     on the fold refit's held-out log-likelihood (LOGO:
 ##                     the row sum over the group's observations).
-##                     `mcse_brute` is loo Eq. 6 with w_s = 1/S (not
+##                     `mcse_brute` is the delta-form MCSE with
+##                     w_s = 1/S and the `r_eff` of the likelihood;
+##                     `mcse_brute_lognormal` is loo Eq. 6 (neither is
 ##                     the truncGPD MCSE). The tail diagnostics are
 ##                     `k_brute` and the truncGPD pair
 ##                     ([truncgpd_mcse()]).
@@ -45,8 +47,9 @@
 ##                         log_expectation_fun = TRUE, k_threshold = 0.5,
 ##                         cov_transform = TRUE, split = TRUE then FALSE)
 ##                       elpd = log(res$expectation)
-##                     The MCSE is loo Eq. 6 on the post-MM draws with
-##                     PSIS-smoothed weights ([.lb_mcse_iwmm()]).
+##                     The MCSE is the delta form on the post-MM draws
+##                     with PSIS-smoothed weights ([.lb_mcse_iwmm()]);
+##                     the `_lognormal` columns are loo Eq. 6.
 ##                     The composite `brute_mm` uses the MM value
 ##                       use_mm <=> rule B fires AND kf_bf_mm <= 0.7
 ##
@@ -189,7 +192,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## Schema-stable failure value of the bridge core.
 #' @noRd
 .lb_bridge_err <- function(msg, gap = NA_real_, tier_gap = NA_character_)
-  list(elpd = NA_real_, mcse = NA_real_, gap = gap, tier_gap = tier_gap,
+  list(elpd = NA_real_, mcse = NA_real_, mcse_lognormal = NA_real_,
+       gap = gap, tier_gap = tier_gap,
        log_r = NA_real_, n_iter = 0L, converged = FALSE, error = msg,
        ess_numi = NA_real_, ess_deni = NA_real_, influence = NULL,
        n_drop_numi = NA_integer_, n_drop_deni = NA_integer_)
@@ -223,9 +227,10 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ##   * in the first `iter_drop_t_max` iterations an `NA` term is dropped,
 ##     after which it is an error (with finite input there is none);
 ##   * the MCSE uses the last iteration's `numi` / `deni` with a
-##     two-sided ESS correction and a log-normal moment match. It reads
-##     only relative variances, so it is computed on `numi` / `deni`
-##     scaled by their maxima.
+##     two-sided ESS correction and the delta form
+##     `sqrt(var_r / r^2)`; `mcse_lognormal` is the log-normal form
+##     `sqrt(log(1 + var_r / r^2))`. Both read only relative variances,
+##     so they are computed on `numi` / `deni` scaled by their maxima.
 ##
 ## ESS. By default the ESS of each side is `posterior::ess_mean()` of the
 ## vector as one chain. `n_chains1 > 1` makes the target side (`l1`,
@@ -317,10 +322,12 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   log_r <- lr + lstar
 
   ## MCSE: delta method on r = mean(numi) / mean(deni), with the ESS
-  ## correction applied to both sides, then the log-normal map:
+  ## correction applied to both sides:
   ##   var_r / r^2 = (mean(numi) / mean(deni) / r)^2 *
   ##                 (rel_var(numi) + rel_var(deni)) / n
-  ## The first factor is 1 at the fixed point.
+  ## The first factor is 1 at the fixed point. The MCSE of log r is the
+  ## delta form `sqrt(var_r / r^2)`. `mcse_lognormal` is the log-normal
+  ## form `sqrt(log(1 + var_r / r^2))`, a variant column.
   numi_s <- exp(log_numi - max(log_numi))
   deni_s <- exp(log_deni - max(log_deni))
   ess_numi <- ess2_of(numi_s)
@@ -328,9 +335,10 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   rel_numi <- stats::var(numi_s) * length(numi_s) / ess_numi / mean(numi_s)^2
   rel_deni <- stats::var(deni_s) * length(deni_s) / ess_deni / mean(deni_s)^2
   log_ab <- lmean(log_numi) - lmean(log_deni)
-  var_logml <- log1p(exp(2 * (log_ab - lr)) * (rel_numi + rel_deni) /
-                       length(numi_s))
+  var_logml <- exp(2 * (log_ab - lr)) * (rel_numi + rel_deni) /
+    length(numi_s)
   if (!is.finite(var_logml) || var_logml < 0) var_logml <- NA_real_
+  var_lognormal <- log1p(var_logml)
 
   ## The influence terms need `numi`, `deni` and `r` on the linear scale.
   ## A side that underflows there (a very wide gap) gives no influence.
@@ -343,7 +351,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
                                         exp(lr), s_full, s_loo)
   }
 
-  list(elpd = -log_r, mcse = sqrt(var_logml), gap = gap, tier_gap = tier_gap,
+  list(elpd = -log_r, mcse = sqrt(var_logml),
+       mcse_lognormal = sqrt(var_lognormal), gap = gap, tier_gap = tier_gap,
        log_r = log_r, n_iter = iter_used,
        converged = conv,
        error = NA_character_, ess_numi = ess_numi, ess_deni = ess_deni,
@@ -610,10 +619,12 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 
 # ── Brute force (pure parts) ───────────────────────────────────────────
 
-## The two MCSEs of this method.
+## The MCSEs of this method.
 ##
-## `mcse_brute` is the plain Monte-Carlo MCSE: loo Eq. 6 with
-## `w_s = 1/S`, i.e. `.lb_mcse_log_mean_exp()`.
+## `mcse_brute` is the plain Monte-Carlo MCSE with `w_s = 1/S`, i.e.
+## `.lb_mcse_log_mean_exp()`: the delta form with the `r_eff` of the
+## influence series. `mcse_brute_lognormal` is its loo Eq. 6 variant
+## (`form = "lognormal"`).
 ## `mcse_truncgpd_brute` is the Pareto-corrected one,
 ## [truncgpd_mcse()]; see [.lb_bf_truncgpd()]. The method emits both,
 ## because the rule-B trigger uses the truncGPD pair.
@@ -747,6 +758,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
                         p_max_alt = .lb_hybrid_bound(p_max, p_max_full))
   list(elpd = matrixStats::logSumExp(ll) - log(length(ll)),
        mcse = .lb_mcse_log_mean_exp(ll, n_chains),
+       mcse_lognormal = .lb_mcse_log_mean_exp(ll, n_chains, form = "lognormal"),
        k = as.numeric(k_bf),
        mcse_truncgpd = tg$mcse, bias_truncgpd = tg$bias,
        k_truncgpd = tg$k,
@@ -765,12 +777,19 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   if (is.null(v) || !length(v)) NA_real_ else as.numeric(v[1L])
 }
 
-## MCSE of the moment-matched expectation: loo Eq. 6 on the post-MM
-## draws with iwmm's weights, PSIS-smoothed first. The smoothing makes
-## it comparable with `loo::loo_moment_match`, which smooths; iwmm does
+## MCSE of the moment-matched expectation on the post-MM draws with
+## iwmm's weights, PSIS-smoothed first. The smoothing makes it
+## comparable with `loo::loo_moment_match`, which smooths; iwmm does
 ## not. A uniform-weight formula would ignore the post-MM tail.
+##
+## `form = "delta"` (the default) is [.lb_infl_mcse()]: the delta form
+## with the `r_eff` of the influence series, clipped to `[1e-3, 1]`.
+## `form = "lognormal"` is loo Eq. 6 with the log-normal moment match and
+## the `r_eff` of `log_g` ([.lb_dup_mcse_weighted_lme()]).
 #' @noRd
-.lb_mcse_iwmm <- function(res, log_lik_at, n_chains = 1L) {
+.lb_mcse_iwmm <- function(res, log_lik_at, n_chains = 1L,
+                          form = c("delta", "lognormal")) {
+  form <- match.arg(form)
   if (is.null(res$draws) || is.null(res$log_weights)) return(NA_real_)
   log_g <- tryCatch(as.numeric(log_lik_at(res$draws)), error = function(e) NULL)
   if (is.null(log_g) || length(log_g) != length(res$log_weights))
@@ -806,10 +825,12 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   w <- w / sum_w
   n_ch <- as.integer(n_chains)
   if (is.na(n_ch)) n_ch <- 1L
-  ## The loo Eq. 6 formula itself is shared with
-  ## `.lb_mcse_log_mean_exp()` (`R/diagnostics.R`); the weights are the
-  ## difference.
-  .lb_dup_mcse_weighted_lme(log_g, w = w, n_chains = n_ch)
+  ## Both forms are shared with `.lb_mcse_log_mean_exp()`
+  ## (`R/diagnostics.R`); the weights are the difference.
+  if (identical(form, "lognormal"))
+    return(.lb_dup_mcse_weighted_lme(log_g, w = w, n_chains = n_ch))
+  if (n_ch < 1L || length(log_g) %% n_ch != 0L) n_ch <- 1L
+  .lb_infl_mcse(log_g, w = w, n_chains = n_ch)$mcse
 }
 
 ## The iwmm call itself, on prepared inputs: expectation-only moment
@@ -890,7 +911,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## Returns
 ##   status "not_fired" | "fired" | "failed"
 ##   base   the plain brute-force quantities of the fold
-##   mm     list(elpd, mcse), NULL unless "fired"
+##   mm     list(elpd, mcse, mcse_lognormal, and the post-MM truncGPD
+##          pair), NULL unless "fired"
 ##   k_w, k_F  post-MM iwmm diagnostics, NA unless "fired"
 #' @noRd
 .lb_bf_mm_fold <- function(ad, spec, fold, cfg, rep_id, sampling, memo,
@@ -948,6 +970,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   else .lb_bf_truncgpd(numeric(0))
   out$mm <- list(elpd = log(as.numeric(res$expectation)),
                  mcse = .lb_mcse_iwmm(res, ll_at_mm, base$n_chains),
+                 mcse_lognormal = .lb_mcse_iwmm(res, ll_at_mm, base$n_chains,
+                                                form = "lognormal"),
                  mcse_truncgpd = tg_mm$mcse, bias_truncgpd = tg_mm$bias,
                  k_truncgpd = tg_mm$k)
   out
@@ -1011,6 +1035,7 @@ est_cvbridge <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
   out <- .lb_assert_columns(list(
     elpd_cvbridge = as.numeric(r$bb$elpd),
     mcse_cvbridge = as.numeric(r$bb$mcse),
+    mcse_cvbridge_lognormal = as.numeric(r$bb$mcse_lognormal %||% NA_real_),
     gap_cvbridge = as.numeric(r$bb$gap)), "cvbridge")
   if (isTRUE(cfg$ij_mcse)) {
     t_bb <- .lb_ij_fold_terms(r$bb, r$n_chains_loo)
@@ -1050,6 +1075,8 @@ est_cvbridge_mmall <- function(ad, spec, full, fold, config, rep_id, sampling,
   .lb_assert_columns(list(
     elpd_cvbridge_mmall = as.numeric(r$mm$elpd),
     mcse_cvbridge_mmall = as.numeric(r$mm$mcse),
+    mcse_cvbridge_mmall_lognormal =
+      as.numeric(r$mm$mcse_lognormal %||% NA_real_),
     gap_cvbridge_mmall = as.numeric(r$mm$gap),
     mm_cvbridge_mmall_applied = .lb_bridge_suspect(r$bb, cfg)), "cvbridge_mmall")
 }
@@ -1058,7 +1085,8 @@ est_cvbridge_mmall <- function(ad, spec, full, fold, config, rep_id, sampling,
 ## `elpd = log mean_s exp(log p(y_fold | theta_s))`, by direct Monte
 ## Carlo on the refit draws. This is a comparator, never a reference.
 ##
-## `mcse_brute` is the plain loo Eq. 6 MCSE with uniform weights.
+## `mcse_brute` is the delta-form MCSE with uniform weights, and
+## `mcse_brute_lognormal` its loo Eq. 6 variant.
 ## `k_brute` and the `*_truncgpd_brute` and `*_truncgpd_brute_hybrid`
 ## columns are the tail diagnostics of the same vector. The `brute_mm`
 ## rule-B trigger reads `k_brute` and `bias_jensen_truncgpd_brute_hybrid`.
@@ -1072,6 +1100,7 @@ est_brute <- function(ad, spec, full, fold, config, rep_id, sampling,
   .lb_assert_columns(list(
     elpd_brute = as.numeric(r$elpd),
     mcse_brute = as.numeric(r$mcse),
+    mcse_brute_lognormal = as.numeric(r$mcse_lognormal),
     k_brute = as.numeric(r$k),
     bias_jensen_truncgpd_brute = as.numeric(r$bias_truncgpd),
     mcse_truncgpd_brute = as.numeric(r$mcse_truncgpd),
@@ -1097,7 +1126,8 @@ est_brute_mm <- function(ad, spec, full, fold, config, rep_id, sampling,
                       who = "est_brute_mm", full = full)
   fired <- identical(r$status, "fired")
   applied <- .lb_bf_mm_applied(r, cfg)
-  base <- list(elpd = r$base$elpd, mcse = r$base$mcse)
+  base <- list(elpd = r$base$elpd, mcse = r$base$mcse,
+               mcse_lognormal = r$base$mcse_lognormal)
   use <- if (fired) r$mm else base
   chk <- if (applied) r$mm else base
   ## The post-MM truncGPD pair exists only where MM ran; elsewhere it is
@@ -1107,10 +1137,12 @@ est_brute_mm <- function(ad, spec, full, fold, config, rep_id, sampling,
   .lb_assert_columns(list(
     elpd_brute_mm = as.numeric(chk$elpd),
     mcse_brute_mm = as.numeric(chk$mcse),
+    mcse_brute_mm_lognormal = as.numeric(chk$mcse_lognormal %||% NA_real_),
     k_brute_mm = if (applied) .lb_bf_mm_reported_k(r) else as.numeric(r$base$k),
     mm_brute_mm_applied = applied,
     elpd_brute_mmraw = as.numeric(use$elpd),
     mcse_brute_mmraw = as.numeric(use$mcse),
+    mcse_brute_mmraw_lognormal = as.numeric(use$mcse_lognormal %||% NA_real_),
     k_brute_mmraw = .lb_bf_mm_reported_k(r),
     bias_jensen_truncgpd_brute_mmraw = na_if_not(r$mm$bias_truncgpd),
     mcse_truncgpd_brute_mmraw = na_if_not(r$mm$mcse_truncgpd),

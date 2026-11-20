@@ -281,6 +281,34 @@ test_that("load_sweep names the read error of a per-rep file and of a sidecar", 
   expect_length(attr(df, "ij"), 1L)
 })
 
+test_that("load_sweep marks per-rep files with the log-normal fold MCSE form", {
+  root <- audit_toy_root()
+  spec <- resolve_model("sleep")
+  dir <- resume_dir_for(spec, 400L, root = root)
+  ## The toy frames have every variant column: no marker line.
+  out <- utils::capture.output(df <- load_sweep(dir))
+  expect_false(any(grepl("log-normal fold MCSE form", out, fixed = TRUE)))
+  expect_length(attr(df, "mcse_lognormal_cols"), 0L)
+  ## Files without the variant columns: one line for the directory,
+  ## which names the columns.
+  drop <- c("mcse_psis_loopkg", "mcse_cvbridge_lognormal",
+            "mcse_cvbridge_mmall_lognormal")
+  for (r in 1:3) {
+    d <- readRDS(per_rep_path(dir, spec, r))
+    safe_saveRDS(d[, setdiff(names(d), drop), drop = FALSE],
+                 per_rep_path(dir, spec, r))
+  }
+  out <- utils::capture.output(df <- load_sweep(dir))
+  hit <- grep("log-normal fold MCSE form", out, fixed = TRUE, value = TRUE)
+  expect_length(hit, 1L)
+  expect_match(hit, "mcse_psis", fixed = TRUE)
+  expect_match(hit, "mcse_cvbridge_mmall", fixed = TRUE)
+  expect_setequal(attr(df, "mcse_lognormal_cols"),
+                  c("mcse_psis", "mcse_cvbridge", "mcse_cvbridge_mmall"))
+  ## A frame without the base column (mixis only) gives no line.
+  expect_length(.lb_mcse_form_marker(c("elpd_mixis", "mcse_mixis"), dir), 0L)
+})
+
 test_that("reference_drift names the reason of an arm it cannot use", {
   root <- new_tempdir()
   spec <- resolve_model("sleep")

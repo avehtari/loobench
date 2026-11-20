@@ -1,6 +1,6 @@
 # loobench methods
 
-Last updated: 2026-11-18
+Last updated: 2026-11-20
 
 This document defines every estimator of the R package `loobench`.
 For each method it gives the definition, the fit that the method
@@ -135,6 +135,33 @@ Values from identical draws agree to 1e-12 or better.
 - PSIS `r_eff` split: PSIS smoothing uses `r_eff = 1`, so the tail
   length is the same for every method.  A per-fold `r_eff` then
   corrects the MCSE for autocorrelation (§3.1).
+- Per-fold MCSE of a log-mean-exp: the per-fold MCSE of PSIS, post-MM
+  PSIS, the CV bridge and plain brute force is the delta form
+  `sqrt(c2 / r_eff)`.  `c2` is the relative variance of the fold
+  estimate at `r_eff = 1`.  For an importance-sampling estimate
+  `p̂ = Σ_s w_s g_s` (normalized `w`), `c2 = Σ_s L_s²` with the
+  influence `L_s = w_s (g_s / p̂ − 1)`, and `r_eff = ESS_basic(L) / S`,
+  clipped to `[1e-3, 1]` (1 when the ESS is not available).  The ESS
+  helper takes the chain count but computes the ESS of the whole series
+  as one chain; a chain count that does not divide `S` also gives one
+  chain.  For PSIS the fold MCSE equals the per-fold term of the IJ
+  total (§10.7) only when `ESS_basic(L) / S ≤ 1` and the chain count
+  divides `S`.  When the chain count does not divide `S`, the IJ total
+  uses `r_eff = 1` and the fold MCSE the one-chain ESS: the two use
+  different `r_eff` conventions.
+- MCSE variant columns, each with its own `r_eff`:
+  - `mcse_<id>_loopkg` (PSIS family): the MCSE of the loo package.  The
+    `r_eff = 1` loo plug-in is mapped back to the relative variance,
+    divided by `r_eff = ESS_mean(exp(ll − max ll)) / S` of the
+    likelihood values (by chains, clipped to `[1e-3, 1]`), and mapped
+    with the log-normal form `sqrt(log(1 + c2 / r_eff))`.  After moment
+    matching it is loo's MCSE as returned.
+  - `mcse_<id>_lognormal` (brute force and IWMM): loo Eq. 6 in the
+    log-normal form, with `r_eff = ESS_mean(log g) / S` of the
+    log-likelihood values (by chains, not clipped).
+  - `mcse_<id>_lognormal` (CV bridge and `mlbridge_marg`): the
+    log-normal form of the same relative variance as the default; the
+    `r_eff` is the two-sided bridge ESS of §6.
 - Column names: every per-fold column starts with one of
   `elpd_`, `mcse_`, `k_`, `k_w_`, `k_F_`, `gap_`, `bias_`, `mm_`,
   `la_isc_`, `n_lp_inf_`.  The prefix gives the role of the column.
@@ -240,20 +267,30 @@ Vehtari et al. 2024).  The raw log importance ratio of draw `s` is
     parameters: this is the conditional log score (§1.1).
     `psis_int_<m>` (§8) is the integrated variant.
 - Fit: full fit.  Valid on LOO and LOGO cells.
-- MCSE: `mcse_psis` is the pointwise loo MCSE at `r_eff = 1`
-  (`m1`), corrected for autocorrelation:
-  `mcse = sqrt(log(1 + (exp(m1²) − 1) / r_eff_i))`.  `r_eff_i` is
+- MCSE: `mcse_psis` is the delta form of the influence series of the
+  PSIS weights (§1.4):
+  `L_s = w_s (exp(ll[s, i] − elpd_i) − 1)`,
+  `mcse = sqrt(Σ_s L_s² / r_eff_i)`, with
+  `r_eff_i = ESS_basic(L) / S` clamped to `[1e-3, 1]` (1 when the ESS
+  is not available).  This is the per-fold term of the IJ total of
+  §10.7.  The `r_eff` does not change `elpd` or `k̂`.
+- MCSE variant: `mcse_psis_loopkg` is the per-fold MCSE of the loo
+  package: the pointwise loo MCSE at `r_eff = 1` (`m1`), corrected for
+  autocorrelation:
+  `mcse = sqrt(log(1 + (exp(m1²) − 1) / r_eff_i))`.  Here `r_eff_i` is
   `ESS_mean(exp(ll_i − max ll_i)) / S`, computed per chain and clamped
-  to `[1e-3, 1]`.  The correction does not change `elpd` or `k̂`.
+  to `[1e-3, 1]`.  On folds with `0.5 < k̂ < 1` the ESS of the
+  likelihood can be several times smaller than the ESS of `L`, and then
+  `mcse_psis_loopkg` is larger than `mcse_psis`.
 - Cell-total MCSE: `mcse_psis_ij`, the infinitesimal-jackknife
   (IJ) total (§10.7).  It is a per-rep scalar.
 - Diagnostics: `k_psis`, the PSIS k̂ of the fold.  Flag: `> 0.7`.
   `bias_jensen_truncgpd_psis` is the truncated-GPD bias predictor of
   PSIS (§10.4).
 - Config: none.
-- Columns: `elpd_psis`, `mcse_psis`, `k_psis`, `mcse_psis_ij`,
-  `bias_jensen_truncgpd_psis`.  The column names are the same on LOO
-  and LOGO cells.
+- Columns: `elpd_psis`, `mcse_psis`, `mcse_psis_loopkg`, `k_psis`,
+  `mcse_psis_ij`, `bias_jensen_truncgpd_psis`.  The column names are
+  the same on LOO and LOGO cells.
 
 ## 4. Moment matching
 
@@ -334,11 +371,16 @@ Post-MM diagnostics (§10.1):
 - Computes: the MM value on every fold where MM ran, the plain
   PSIS value on the other folds.
 - Fit: full fit with its sampler object.  Valid on LOO and LOGO.
-- MCSE: the pointwise loo MCSE of the moment-matched object, as
-  loo returns it.  loo has already corrected it with the fold's
-  `r_eff`, so the method applies no second correction.  Where MM did
-  not run, `mcse_psis`.  Cell total: the root sum of squares (RSS) of
-  the per-fold values.
+- MCSE: where MM ran, the delta form of §1.4 on the post-MM weights
+  and the log-likelihood at the same draws (the draws behind the
+  post-MM weights; with `split = TRUE` half of them are transformed).
+  It is NA when no recorded log-likelihood pairs with the weights.
+  Where MM did not run, `mcse_psis`.  Cell total: the root sum of
+  squares (RSS) of the per-fold values.
+- MCSE variant: `mcse_psis_mm_loopkg` is the pointwise loo MCSE of the
+  moment-matched object, as loo returns it (loo has already corrected
+  it with the fold's `r_eff`), and `mcse_psis_loopkg` where MM did not
+  run.
 - Diagnostics: `k_psis_mm`, `k_w_psis_mm`, `k_F_psis_mm`.  The
   audit flag reads `k_w_psis_mm` on the folds where MM ran
   (`mm_psis_mm_applied`) and `k_psis_mm` (that is, `k_psis`) on the
@@ -364,8 +406,9 @@ Post-MM diagnostics (§10.1):
   bias predictor, and the audit does not read it.  It shows how such a
   term grows as `k_F` approaches 1.
 - Config: `k_threshold = 0.7`, `tail_reff = "one"` (§4).
-- Columns: `elpd_psis_mm`, `mcse_psis_mm`, `k_psis_mm`,
-  `k_w_psis_mm`, `k_F_psis_mm`, `bias_jensen_truncgpd_psis_mm`,
+- Columns: `elpd_psis_mm`, `mcse_psis_mm`, `mcse_psis_mm_loopkg`,
+  `k_psis_mm`, `k_w_psis_mm`, `k_F_psis_mm`,
+  `bias_jensen_truncgpd_psis_mm`,
   `mm_psis_mm_applied`.
 - No post-MM check: the method reports the MM value on every fold
   where MM ran.  `psis_mm_int_<m>` (§8.13) is the same method on the
@@ -466,11 +509,16 @@ term overflows or underflows, at any gap.  `l2 = −Inf` is permitted
 estimate is `elpd = −(log r + l*)`, that is `log Z_full − log Z_fold`.
 
 **MCSE.**  The delta method on `r = mean(numi) / mean(deni)`, with an
-ESS correction on both sides, then a log-normal map:
+ESS correction on both sides, in the delta form of §1.4:
 
     var_a = var(numi) n / ESS(numi),   var_b = var(deni) n / ESS(deni)
     var_r = (ā² / b̄²) (var_a / ā² + var_b / b̄²) / n
-    mcse  = sqrt(log(1 + var_r / r²))
+    mcse  = sqrt(var_r / r²)
+
+The variant `mcse_<id>_lognormal` is the log-normal map of the same
+relative variance, `sqrt(log(1 + var_r / r²))`.  So
+`mcse² = exp(mcse_lognormal²) − 1`.  The bridge trust rule reads the
+delta form.
 
 **Cross-density gap.**  `gap = |median(l1) − median(l2)|`, in nats.
 It is not a Pareto k̂.  Above 50 nats ("wide") the bridge can be
@@ -497,7 +545,8 @@ not 8.
   Fixed: `tol = 1e-7`, `maxiter = 1000`, `gap_disjoint = 500`,
   `iter_drop_t_max = 3`.  `ij_mcse = TRUE` makes the master run every
   fold of a rep in one task.
-- Columns: `elpd_cvbridge`, `mcse_cvbridge`, `gap_cvbridge`.
+- Columns: `elpd_cvbridge`, `mcse_cvbridge`, `mcse_cvbridge_lognormal`,
+  `gap_cvbridge`.
 
 ### 6.2 `cvbridge_mmall`
 
@@ -521,7 +570,8 @@ not 8.
   (REFERENCES.md).
 - Config: `mcse_gate = 0.3`, `gap_wide = 50`.
 - Columns: `elpd_cvbridge_mmall`, `mcse_cvbridge_mmall`,
-  `gap_cvbridge_mmall`, `mm_cvbridge_mmall_applied`.
+  `mcse_cvbridge_mmall_lognormal`, `gap_cvbridge_mmall`,
+  `mm_cvbridge_mmall_applied`.
 
 ## 7. Brute force
 
@@ -538,11 +588,13 @@ an exact value.
 ### 7.1 `brute`
 
 - Fit: fold refit.  Valid on LOO and LOGO.
-- MCSE: `mcse_brute` is the loo MCSE with uniform weights
-  `w_s = 1/S`:
+- MCSE: `mcse_brute` is the delta form of §1.4 with uniform weights
+  `w_s = 1/S`: `mcse = sqrt(c2 / r_eff)` with
+  `c2 = Σ_s (lik_s − Ē)² / (S Ē)²`, `lik_s = exp(ll_fold[s])`,
+  `Ē = mean(lik)` and `r_eff = ESS_basic(lik) / S` clamped to
+  `[1e-3, 1]`.  The variant `mcse_brute_lognormal` is the loo MCSE:
   `var = Σ_s (lik_s − Ē)² / (S² r_eff)`,
-  `mcse = sqrt(log(1 + var / Ē²))`, with `lik_s = exp(ll_fold[s])`,
-  `Ē = mean(lik)` and `r_eff = ESS_mean(ll_fold) / S`.
+  `mcse = sqrt(log(1 + var / Ē²))`, with `r_eff = ESS_mean(ll_fold) / S`.
   `mcse_truncgpd_brute` and `mcse_truncgpd_brute_hybrid` are the
   truncated-GPD MCSEs at the physical and the hybrid bound (§10.2).
   The cell total is the RSS of `mcse_truncgpd_brute_hybrid`.
@@ -555,8 +607,8 @@ an exact value.
     `|bias_jensen_truncgpd_brute_hybrid| > 1`, over the folds where
     both are finite.
 - Config: none.
-- Columns: `elpd_brute`, `mcse_brute`, `k_brute`,
-  `bias_jensen_truncgpd_brute`, `mcse_truncgpd_brute`,
+- Columns: `elpd_brute`, `mcse_brute`, `mcse_brute_lognormal`,
+  `k_brute`, `bias_jensen_truncgpd_brute`, `mcse_truncgpd_brute`,
   `bias_jensen_truncgpd_brute_hybrid`, `mcse_truncgpd_brute_hybrid`,
   `k_truncgpd_brute`.
 
@@ -604,11 +656,16 @@ an exact value.
   other folds.  The rule runs inside the estimator, not at assembly.
 - Fit: fold refit with its sampler object.  A missing `iwmm`
   package stops the task.
-- MCSE: where the estimator keeps the MM value, the loo MCSE on the
-  post-MM draws with the IWMM weights, PSIS-smoothed first:
+- MCSE: where the estimator keeps the MM value, the delta form of
+  §1.4 on the post-MM draws with the IWMM weights, PSIS-smoothed
+  first: `L_s = w_s (g_s / Ē − 1)`, `mcse = sqrt(Σ_s L_s² / r_eff)`,
+  with `g_s` the post-MM likelihood, `Ē = Σ_s w_s g_s` and
+  `r_eff = ESS_basic(L) / S` clamped to `[1e-3, 1]`.  The variant
+  `mcse_brute_mm_lognormal` is the loo MCSE:
   `var = Σ_s w_s² (g_s − Ē)² / r_eff`, `mcse = sqrt(log(1 + var/Ē²))`,
-  with `g_s` the post-MM likelihood and `r_eff = ESS_mean(log g) / S`.
-  On the other folds, `mcse_brute`.  The audit cell total is the RSS
+  with `r_eff = ESS_mean(log g) / S`.
+  On the other folds, `mcse_brute` (and `mcse_brute_lognormal`).  The
+  audit cell total is the RSS
   of `mcse_truncgpd_brute_mmraw` on the folds where the MM value is
   kept and of `mcse_truncgpd_brute_hybrid` on the other folds.
 - Diagnostics:
@@ -627,8 +684,9 @@ an exact value.
   `k_gate = Inf` turns MM off.  Both gate constants are operational
   choices.
 - Columns: the checked result `elpd_brute_mm`, `mcse_brute_mm`,
-  `k_brute_mm`, `mm_brute_mm_applied`; the unchecked MM value
-  `elpd_brute_mmraw`, `mcse_brute_mmraw`, `k_brute_mmraw`; and the
+  `mcse_brute_mm_lognormal`, `k_brute_mm`, `mm_brute_mm_applied`; the
+  unchecked MM value `elpd_brute_mmraw`, `mcse_brute_mmraw`,
+  `mcse_brute_mmraw_lognormal`, `k_brute_mmraw`; and the
   truncated-GPD fit of the post-MM summand
   `bias_jensen_truncgpd_brute_mmraw`, `mcse_truncgpd_brute_mmraw`,
   `k_truncgpd_brute_mmraw`.  The audit reads the `brute` columns of
@@ -715,9 +773,9 @@ not from eigenvectors; the eigenvector weights are rounding noise at
 a large node count.
 
 The PSIS-based integrated methods use the PSIS recipe of §3.1:
-`r_eff = 1` for the smoothing, then the `r_eff` correction of the
-MCSE.  Without the correction the MCSE of integrated PSIS is about 2
-times too small.
+`r_eff = 1` for the smoothing, then the influence MCSE `mcse_<id>`
+and the loo variant `mcse_<id>_loopkg`.  Without an `r_eff` correction
+the MCSE of integrated PSIS is about 2 times too small.
 
 ### 8.2 Integrated PSIS: `psis_int_<m>`
 
@@ -740,7 +798,7 @@ times too small.
   `bias_jensen_truncgpd_psis_int_<m>` (§10.4).
 - Config: `mode = "<m>"`.
 - Columns: `elpd_psis_int_<m>`, `mcse_psis_int_<m>`,
-  `k_psis_int_<m>`, `mcse_psis_int_<m>_ij`,
+  `mcse_psis_int_<m>_loopkg`, `k_psis_int_<m>`, `mcse_psis_int_<m>_ij`,
   `bias_jensen_truncgpd_psis_int_<m>`.
 
 ### 8.3 `psis_int_an`
@@ -754,7 +812,7 @@ times too small.
   `bias_jensen_truncgpd_psis_int_an`.
 - Config: `mode = "an"`.
 - Columns: `elpd_psis_int_an`, `mcse_psis_int_an`,
-  `k_psis_int_an`, `mcse_psis_int_an_ij`,
+  `mcse_psis_int_an_loopkg`, `k_psis_int_an`, `mcse_psis_int_an_ij`,
   `bias_jensen_truncgpd_psis_int_an`.
 
 ### 8.4 `psis_int_la`
@@ -765,7 +823,7 @@ times too small.
   diagnostic detects.  `psis_int_la_isc` (§8.6) corrects it.
 - Config: `mode = "la"`.
 - Columns: `elpd_psis_int_la`, `mcse_psis_int_la`,
-  `k_psis_int_la`, `mcse_psis_int_la_ij`,
+  `mcse_psis_int_la_loopkg`, `k_psis_int_la`, `mcse_psis_int_la_ij`,
   `bias_jensen_truncgpd_psis_int_la`.
 
 ### 8.5 `psis_int_qu`
@@ -775,7 +833,7 @@ times too small.
   program emits only one variant).
 - Config: `mode = "qu"`.
 - Columns: `elpd_psis_int_qu`, `mcse_psis_int_qu`,
-  `k_psis_int_qu`, `mcse_psis_int_qu_ij`,
+  `mcse_psis_int_qu_loopkg`, `k_psis_int_qu`, `mcse_psis_int_qu_ij`,
   `bias_jensen_truncgpd_psis_int_qu`.
 
 ### 8.6 `psis_int_la_isc`
@@ -813,7 +871,8 @@ times too small.
   smoothing of the inner weights, no tuning of `nu`, embedded-Laplace
   `tolerance = 1e-6`, `solver = 1`.
 - Columns: `elpd_psis_int_la_isc`, `mcse_psis_int_la_isc`,
-  `k_psis_int_la_isc`, `mcse_psis_int_la_isc_ij`,
+  `mcse_psis_int_la_isc_loopkg`, `k_psis_int_la_isc`,
+  `mcse_psis_int_la_isc_ij`,
   `bias_jensen_truncgpd_psis_int_la_isc`, `la_isc_engine_used`.
 
 **The same correction on other draws.**  Three further methods apply
@@ -861,8 +920,8 @@ plain mean and the log-scale term would be an overcorrection.
   relative tolerance).  At `1e-6`, 4 % to 10 % of reps fail when
   `integrate_1d` reaches its iteration limit.  At `1e-3`, `k̂` rises on
   about 30 % of reps.
-- Columns: `elpd_psis_marg`, `mcse_psis_marg`, `k_psis_marg`,
-  `bias_jensen_truncgpd_psis_marg`.
+- Columns: `elpd_psis_marg`, `mcse_psis_marg`, `mcse_psis_marg_loopkg`,
+  `k_psis_marg`, `bias_jensen_truncgpd_psis_marg`.
 
 ### 8.8 Integrated brute force: `brute_int_<m>`
 
@@ -903,7 +962,7 @@ For all three:
     method: `k_truncgpd_<id> > 0.7` AND
     `|bias_jensen_truncgpd_<id>_hybrid| > 1`, over the folds where
     both are finite.
-- Columns: `elpd_<id>`, `mcse_<id>`, `k_<id>`,
+- Columns: `elpd_<id>`, `mcse_<id>`, `mcse_<id>_lognormal`, `k_<id>`,
   `bias_jensen_truncgpd_<id>`, `mcse_truncgpd_<id>`,
   `bias_jensen_truncgpd_<id>_hybrid`, `mcse_truncgpd_<id>_hybrid`,
   `k_truncgpd_<id>`.
@@ -946,7 +1005,8 @@ Mode `la`.  Config: `mode = "la"`.  Columns as above with
   `|bias_jensen_truncgpd_brute_marg| > 1`, over the folds where both
   are finite.
 - Config: none.
-- Columns: `elpd_brute_marg`, `mcse_brute_marg`, `k_brute_marg`,
+- Columns: `elpd_brute_marg`, `mcse_brute_marg`,
+  `mcse_brute_marg_lognormal`, `k_brute_marg`,
   `bias_jensen_truncgpd_brute_marg`, `mcse_truncgpd_brute_marg`,
   `bias_jensen_truncgpd_brute_marg_hybrid`,
   `mcse_truncgpd_brute_marg_hybrid`, `k_truncgpd_brute_marg`.
@@ -1015,8 +1075,10 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
   with the next proposal seed, as many times.  Valid on LOGO cells,
   class `brms`, only where the cell has a `marg` program.
 - MCSE: `sqrt(mcse_full² + mcse_fold²)` of the two log marginal
-  likelihoods; the two fits are independent.  `NA` when either is not
-  finite.  Cell total: RSS.
+  likelihoods, each the delta-form bridge MCSE of §6; the two fits are
+  independent.  `NA` when either is not finite.  Cell total: RSS.
+  `mcse_mlbridge_marg_lognormal` is the same sum of the two log-normal
+  forms.
 - Diagnostics: flag: the value is not finite, OR
   `mcse_mlbridge_marg ≥ 0.3`.  No bias predictor.
 - Config: `proposal_fit = "sample"` (default, the sample covariance)
@@ -1027,7 +1089,8 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
   helps when the number of parameters is not small relative to the
   number of proposal-fit draws.  Without gradients it falls back to
   the sample covariance.
-- Columns: `elpd_mlbridge_marg`, `mcse_mlbridge_marg`.
+- Columns: `elpd_mlbridge_marg`, `mcse_mlbridge_marg`,
+  `mcse_mlbridge_marg_lognormal`.
 
 ### 8.12 `cvbridge_marg`
 
@@ -1051,7 +1114,8 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
   flag thresholds.  No bias predictor.
 - Config: `mm_modes = "mean"`, `mcse_gate = Inf`, `gap_wide = Inf`.
 - Columns: `elpd_cvbridge_marg`, `mcse_cvbridge_marg`,
-  `gap_cvbridge_marg`, `mm_cvbridge_marg_applied`.
+  `mcse_cvbridge_marg_lognormal`, `gap_cvbridge_marg`,
+  `mm_cvbridge_marg_applied`.
 
 ### 8.13 Integrated PSIS with moment matching: `psis_mm_int_<m>`
 
@@ -1081,8 +1145,10 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
 - Fit: full fit with its sampler object, plus the GQ pass of the
   integrate-loo program.  Valid on LOO and LOGO cells whose program
   emits mode `<m>`.
-- MCSE: as `psis_mm`: loo's MCSE as returned where MM ran, the
-  plain integrated MCSE elsewhere.  Cell total: RSS.
+- MCSE: as `psis_mm`: the post-MM delta form where MM ran, the plain
+  integrated MCSE elsewhere; `mcse_<id>_loopkg` is loo's MCSE as returned
+  where MM ran and `mcse_psis_int_<m>_loopkg` elsewhere.  Cell total:
+  RSS.
 - Diagnostics: `k_<id>`, `k_w_<id>`, `k_F_<id>` as in §4.  The
   method fits `k_F` and the Jensen term on the draws with a nonzero
   post-MM weight.  The audit flag reads `k_w_<id>` where MM is applied
@@ -1100,8 +1166,8 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
   `tail_reff = "one"`.  The tail rule is the one of §4, on the PSIS
   steps of the integrated MM run.  There is no variant with a post-MM
   check.
-- Columns: `elpd_<id>`, `mcse_<id>`, `k_<id>`, `k_w_<id>`,
-  `k_F_<id>`, `bias_jensen_truncgpd_<id>`, `mm_<id>_applied`,
+- Columns: `elpd_<id>`, `mcse_<id>`, `mcse_<id>_loopkg`, `k_<id>`,
+  `k_w_<id>`, `k_F_<id>`, `bias_jensen_truncgpd_<id>`, `mm_<id>_applied`,
   `n_lp_inf_<id>`.
 
 ## 9. Composites
@@ -1334,8 +1400,11 @@ upward:
     bias = + mcse_tg² / (2 r_eff)
 
 `mcse_tg` is the truncated-GPD MCSE of the ratios.  `r_eff` is the
-per-fold `ESS_mean(exp(ll − max ll)) / S`, clamped to `[1e-3, 1]`.
-The cell-total predictor is the sum over folds.  On cells with many
+per-fold influence `r_eff` of `mcse_<id>` (§3.1, §1.4): the
+`ESS_basic / S` of the influence series of the PSIS weights, clamped
+to `[1e-3, 1]`.  The variant `reff = "lik"` of
+`psis_truncgpd_bias()` uses `ESS_mean(exp(ll − max ll)) / S` instead;
+no column holds it.  The cell-total predictor is the sum over folds.  On cells with many
 `k_psis > 0.7` folds the predictor is much too small, so the flag
 `k_psis > 0.7` stays necessary.
 

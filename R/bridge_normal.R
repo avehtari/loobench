@@ -156,7 +156,9 @@
 #' @param proposal_fit `"sample"` (sample covariance) or `"hybrid"`
 #'   (geometric mean with the score-matching covariance; needs
 #'   `ad$grad_log_density()`, else it falls back to `"sample"`).
-#' @return A list: `logml`, `mcse_logml`, `n_iter`, `converged`, `gap`,
+#' @return A list: `logml`, `mcse_logml` (the delta form of
+#'   `.lb_bb_core()`), `mcse_logml_lognormal` (its log-normal form),
+#'   `n_iter`, `converged`, `gap`,
 #'   `error`, `n_neg_inf` (proposal draws with a zero target density),
 #'   `n_floored` (floored covariance eigenvalues), `proposal_fit`,
 #'   `combiner` (`"none"`, `"geometric"`,
@@ -193,6 +195,7 @@
   bb <- .lb_bb_core(q11 - q12, q21 - q22, cfg, n_chains1 = n_iter_ch,
                     iid2 = TRUE)
   list(logml = as.numeric(bb$log_r), mcse_logml = as.numeric(bb$mcse),
+       mcse_logml_lognormal = as.numeric(bb$mcse_lognormal),
        n_iter = as.integer(bb$n_iter), converged = isTRUE(bb$converged),
        gap = as.numeric(bb$gap), error = bb$error,
        n_neg_inf = sum(bad21 | q21 == -Inf), n_floored = prop$n_floored,

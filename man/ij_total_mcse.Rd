@@ -25,7 +25,9 @@ The infinitesimal-jackknife (influence-function) cell total.
 \details{
 With normalized PSIS weights \verb{w_\{i,s\}} and \verb{elpd_i = log(sum_s w_\{i,s\} exp(ll_\{i,s\}))}, the influence of draw \code{s} on fold \code{i} is
 \verb{L_\{i,s\} = w_\{i,s\} (exp(ll_\{i,s\} - elpd_i) - 1)}, which sums to 0 over
-\code{s}.  The per-fold MCSE is \verb{sqrt(sum_s L_\{i,s\}^2)}.  For the cell total
+\code{s}.  The per-fold MCSE at \code{r_eff = 1} is \verb{sqrt(sum_s L_\{i,s\}^2)};
+the \code{mcse} of \code{\link[=psis_elpd_fold]{psis_elpd_fold()}} divides the sum by the clipped
+\code{r_eff} of \code{L_i}.  For the cell total
 the influences add per draw before squaring, \verb{psi_s = sum_i L_\{i,s\}},
 which keeps the cross-fold covariance that the per-fold RSS drops:
 \verb{mcse_ij = sqrt(sum_s psi_s^2 / r_eff_psi)}, with

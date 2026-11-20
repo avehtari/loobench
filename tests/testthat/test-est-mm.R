@@ -78,6 +78,7 @@ test_that("est_psis_mm returns the registry columns and reports PSIS when MM doe
   psis <- est_psis(ad, spec, f$bundle, 1L, list(), 1L, lb_sampling, memo)
   expect_equal(out$elpd_psis_mm, psis$elpd_psis, tolerance = 1e-10)
   expect_equal(out$mcse_psis_mm, psis$mcse_psis, tolerance = 1e-10)
+  expect_equal(out$mcse_psis_mm_loopkg, psis$mcse_psis_loopkg, tolerance = 1e-10)
   expect_equal(out$k_psis_mm, psis$k_psis, tolerance = 1e-10)
 })
 

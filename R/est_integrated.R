@@ -38,10 +38,12 @@
 ##   * PSIS with `r_eff = 1`, so the tail length is `ps_tail_length(S, 1)`
 ##     and `k_<id>` is on the package convention (`r_eff = 1`, right
 ##     tail), so the values are comparable across methods;
-##   * the MCSE is the `r_eff = 1` loo Eq. 6 plug-in, corrected
-##     afterwards for the per-obs ESS with [reff_correct_mcse()]. Without
-##     the correction the integrated-PSIS MCSE understates the cross-rep
-##     SD about 2 times.
+##   * the MCSE `mcse_<id>` is the delta form of the influence series of
+##     the PSIS weights, with the `r_eff` of that series. The
+##     `mcse_<id>_loopkg` variant is the `r_eff = 1` loo Eq. 6 plug-in,
+##     corrected afterwards for the per-obs ESS of the likelihood with
+##     [reff_correct_mcse()]. Without an `r_eff` correction the
+##     integrated-PSIS MCSE understates the cross-rep SD about 2 times.
 ##
 ## The alternative, an ESS-based `r_eff` passed into `loo::loo()`, sets
 ## the PSIS tail length `M = ps_tail_length(S, r_eff)`, so it changes
@@ -89,22 +91,26 @@
 ## PSIS is independent per fold, so the per-fold call gives the same
 ## numbers as a whole-matrix call on the same convention.
 ##
-## `r_eff` is the per-obs ESS ratio that corrected the MCSE, a finite
-## scalar in `[1e-3, 1]` ([reff_per_obs()]). It is not a
-## `relative_eff()` value passed into `loo::loo()`, and it is never `NA`
+## `r_eff` is the influence-series ESS ratio of `mcse`, and `r_eff_lik`
+## the per-obs likelihood ESS ratio of `mcse_loopkg` ([reff_per_obs()]).
+## Both are finite scalars in `[1e-3, 1]`. Neither is a
+## `relative_eff()` value passed into `loo::loo()`, and neither is `NA`
 ## for a finite input.
 #' @noRd
 .lb_int_psis_fold <- function(log_lik_vec, n_chains = 1L) {
   d <- psis_elpd_fold(log_lik_vec, n_chains = n_chains)
   list(elpd = as.numeric(d$elpd),
        mcse = as.numeric(d$mcse),
+       mcse_loopkg = as.numeric(d$mcse_loopkg),
        k = as.numeric(d$k),
        mcse_reff1 = as.numeric(d$mcse_reff1),
        r_eff = as.numeric(d$r_eff),
+       r_eff_lik = as.numeric(d$r_eff_lik),
        psis_loo = d$psis_loo)
 }
 
-## The columns of one integrated method: the three per-fold ones, plus
+## The columns of one integrated method: the four per-fold ones
+## (`elpd_<id>`, `mcse_<id>`, `mcse_<id>_loopkg`, `k_<id>`), plus
 ## the cell-total IJ MCSE `mcse_<id>_ij` when the method declares it
 ## (`psis_int_{an,la,qu}`). `psis_marg` does not: it is the roaches
 ## reference and is not a member of the PSIS family that reports the
@@ -115,12 +121,13 @@
 #' @noRd
 .lb_int_psis_columns <- function(log_lik_vec, n_chains, id, ij_mcse = NULL) {
   d <- .lb_int_psis_fold(log_lik_vec, n_chains)
-  out <- list(d$elpd, d$mcse, d$k)
-  names(out) <- sprintf(c("elpd_%s", "mcse_%s", "k_%s"), id)
+  out <- list(d$elpd, d$mcse, d$mcse_loopkg, d$k)
+  names(out) <- sprintf(c("elpd_%s", "mcse_%s", "mcse_%s_loopkg", "k_%s"), id)
   if (!is.null(ij_mcse))
     out[[sprintf("mcse_%s_ij", id)]] <- as.numeric(ij_mcse)
   out[[sprintf("bias_jensen_truncgpd_%s", id)]] <-
-    psis_truncgpd_bias(log_lik_vec, n_chains)
+    psis_truncgpd_bias(log_lik_vec, n_chains,
+                       log_weights = .lb_psis_fold_log_weights(d))
   .lb_assert_columns(out, id)
 }
 
@@ -376,12 +383,18 @@ est_mlbridge_marg <- function(ad, spec, full, fold, config, rep_id, sampling,
                         ad, spec, sprintf("fold%04d", f), p$fold, sampling,
                         prop_seeds("fold", cfg$n_try_fold), cfg))
   elpd <- as.numeric(lm_full$logml) - as.numeric(lm_fold$logml)
-  ## The method contract has a single `mcse_` column, so the MCSEs of
-  ## the two log marginal likelihoods are combined in quadrature (the
-  ## two fits are independent).
-  m <- c(as.numeric(lm_full$mcse_logml), as.numeric(lm_fold$mcse_logml))
-  mcse <- if (is.finite(elpd) && all(is.finite(m))) sqrt(sum(m^2)) else NA_real_
-  .lb_assert_columns(list(elpd_mlbridge_marg = elpd, mcse_mlbridge_marg = mcse),
+  ## The MCSEs of the two log marginal likelihoods are combined in
+  ## quadrature (the two fits are independent), once for the delta form
+  ## and once for the log-normal variant.
+  quad <- function(field) {
+    m <- c(as.numeric(lm_full[[field]] %||% NA_real_),
+           as.numeric(lm_fold[[field]] %||% NA_real_))
+    if (is.finite(elpd) && all(is.finite(m))) sqrt(sum(m^2)) else NA_real_
+  }
+  .lb_assert_columns(list(elpd_mlbridge_marg = elpd,
+                          mcse_mlbridge_marg = quad("mcse_logml"),
+                          mcse_mlbridge_marg_lognormal =
+                            quad("mcse_logml_lognormal")),
                      "mlbridge_marg")
 }
 
@@ -451,6 +464,7 @@ est_cvbridge_marg <- function(ad, spec, full, fold, config, rep_id, sampling,
   applied <- FALSE
   elpd <- e_plain
   mcse <- m_plain
+  mcse_ln <- suppressWarnings(as.numeric(bb$mcse_lognormal %||% NA_real_))
   ## The cross-density gap of the component that gives the reported value, as
   ## `gap_cvbridge` / `gap_cvbridge_mmall`. The audit flag reads it.
   gap <- suppressWarnings(as.numeric(bb$gap %||% NA_real_))
@@ -462,10 +476,12 @@ est_cvbridge_marg <- function(ad, spec, full, fold, config, rep_id, sampling,
       applied <- TRUE
       elpd <- e_mm
       mcse <- suppressWarnings(as.numeric(r$mcse %||% NA_real_))
+      mcse_ln <- suppressWarnings(as.numeric(r$mcse_lognormal %||% NA_real_))
       gap <- suppressWarnings(as.numeric(r$gap %||% NA_real_))
     }
   }
   .lb_assert_columns(list(elpd_cvbridge_marg = elpd, mcse_cvbridge_marg = mcse,
+                          mcse_cvbridge_marg_lognormal = mcse_ln[1L],
                           gap_cvbridge_marg = gap[1L],
                           mm_cvbridge_marg_applied = applied),
                      "cvbridge_marg")

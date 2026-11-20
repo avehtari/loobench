@@ -42,8 +42,8 @@ the NA fallback of \code{coalesce_k_f()}.  \code{k_F_iter0} is the same
 quantity at the pre-MM weights.
 }
 \details{
-Use \code{k_w < 0.7} plus the r_eff-corrected MCSE as the per-rep trust
-diagnostic.  Do not apply a threshold to \code{k_F}: the per-draw \code{lik} is
+Use \code{k_w < 0.7} plus the post-MM MCSE (\code{mcse_psis_mm}, the delta form
+with the influence \code{r_eff}) as the per-rep trust diagnostic.  Do not apply a threshold to \code{k_F}: the per-draw \code{lik} is
 bounded or soft-bounded, so \code{k_w} sets the variance, and the MCSE is
 calibrated across every \code{k_F} bin.  \code{k_max = max(k_w, k_F)} is the
 audit \verb{\%flag} composite only.

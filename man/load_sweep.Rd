@@ -11,8 +11,9 @@ load_sweep(dir)
 }
 \value{
 A data.frame of every fold row of every rep, with attributes
-\code{ij} (named list of sidecars), \code{dir}, \code{cell}, \code{S}, \code{n_files} and
-\code{mcse_patched} (the number of patched values).
+\code{ij} (named list of sidecars), \code{dir}, \code{cell}, \code{S}, \code{n_files},
+\code{mcse_patched} (the number of patched values) and
+\code{mcse_lognormal_cols} (see above).
 }
 \description{
 Reads \verb{<cell>_rep<NNN>.rds} (the files \code{\link[=assemble_per_rep]{assemble_per_rep()}} writes,
@@ -43,6 +44,15 @@ An optional \verb{_mcse_patch.rds} (columns \code{rep_id}, \code{fold}, \code{co
 \code{value}) replaces fold MCSE values (\verb{mcse_*} columns) that are not
 finite or are 0 in the per-rep files, for example values recomputed
 later from refits with the same seeds. A finite stored value stays.
+}
+
+\section{The fold MCSE form}{
+A per-rep file with \verb{mcse_<id>} of a PSIS, bridge or brute-force method
+and without its variant column (\verb{mcse_<id>_loopkg},
+\verb{mcse_<id>_lognormal}) holds the log-normal fold MCSE form in
+\verb{mcse_<id>}; the current estimators write the delta form there. The
+loader logs one line per directory that names these columns, and
+returns them in the attribute \code{mcse_lognormal_cols}.
 }
 
 \examples{

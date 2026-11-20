@@ -2,13 +2,16 @@
 ##
 ## This file holds every diagnostic and every MCSE of the package. An
 ## estimator module must not define one of its own. This includes
-## `.lb_mcse_log_mean_exp()` (the loo Eq. 6 MCSE with uniform weights,
-## used by `brute`), `.lb_dup_mcse_weighted_lme()` (the loo Eq. 6
-## formula itself, which that function and `.lb_mcse_iwmm()` of
-## `R/est_bridge.R` share; the weights are the difference),
+## `.lb_infl_mcse()` (the delta-form MCSE of a self-normalized
+## log-mean-exp, with the `r_eff` of its influence series; the default
+## per-fold MCSE of PSIS, post-MM PSIS, `brute` and `.lb_mcse_iwmm()`),
+## `.lb_mcse_log_mean_exp()` (the log-mean-exp MCSE with uniform
+## weights, used by `brute`), `.lb_dup_mcse_weighted_lme()` (the loo
+## Eq. 6 log-normal form, which gives the `_lognormal` variant columns),
 ## `.lb_ij_reff()` (the `ess_basic` relative
-## efficiency of an influence series, which [ij_total_mcse()] and the
-## per-fold bridge IJ terms share) and `.lb_es_ess_chains()` (the
+## efficiency of an influence series, which [ij_total_mcse()],
+## `.lb_infl_mcse()` and the per-fold bridge IJ terms share) and
+## `.lb_es_ess_chains()` (the
 ## chain-major `ess_mean` call that the MCSE and diagnostic functions
 ## of this file and of `R/est_bridge.R` share; each caller keeps its own
 ## fallback).
@@ -34,6 +37,15 @@
 ##     infinitesimal jackknife.  The per-fold RSS drops the cross-fold
 ##     covariance of the shared global-theta draws and understates by
 ##     1.4 to 2 times.
+##   * The per-fold MCSE of a self-normalized log-mean-exp
+##     `log sum_s w_s g_s` is the delta form `sqrt(c2 / r_eff)`.  `c2` is
+##     the sum of squares of the influence series
+##     `L_s = w_s (g_s / p_hat - 1)`, and `r_eff` is the relative ESS of
+##     `L`, clipped to `[1e-3, 1]`.  For PSIS this equals the per-fold
+##     term of [ij_total_mcse()] when that ratio is at most 1 and the
+##     chain count divides `S`.  The log-normal form
+##     `sqrt(log(1 + c2 / r_eff))` and loo's `r_eff` of the likelihood
+##     stay as variant columns (`mcse_<id>_loopkg`, `mcse_<id>_lognormal`).
 
 # ── Pareto-k ─────────────────────────────────────────────────────────
 
@@ -103,7 +115,9 @@ pareto_k <- function(x, r_eff = 1, tail = "right", are_log_weights = FALSE) {
 #' The likelihood is
 #' stabilized by its own maximum (ESS is scale-invariant) and the result
 #' is clamped to `[1e-3, 1]` to stop a pathological ESS from making
-#' the MCSE too large.  Used for the MCSE only, never for the PSIS tail length.
+#' the MCSE too large.  Used only for the loo comparison variant of the
+#' PSIS MCSE (`mcse_loopkg` of [psis_elpd_fold()]), never for the PSIS tail
+#' length.
 #'
 #' @param ll S by N matrix of log-likelihood draws, chains stacked
 #'   (chain 1 first).
@@ -161,12 +175,107 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
   }, numeric(1))
 }
 
-#' MCSE of `log(sum_s w_s exp(log_g_s))` by loo Eq. 6
+# ── Per-fold MCSE of a self-normalized log-mean-exp ──────────────────
+
+#' Clip a per-fold relative efficiency to `[1e-3, 1]`
 #'
-#' The shared formula of the two log-mean-exp MCSEs of the package:
-#' the rescaling by `max(log_g)`, the weighted expectation, the `r_eff`
-#' of `log_g`, the weighted plug-in variance, and the log-normal moment
-#' match `log(1 + var_epd / e_epd^2)`.
+#' A value that is `NA`, not finite or not positive gives 1.
+#'
+#' @param r numeric scalar.
+#' @return numeric scalar in `[1e-3, 1]`.
+#' @noRd
+.lb_clip_reff <- function(r) {
+  r <- suppressWarnings(as.numeric(r))
+  if (length(r) != 1L || !is.finite(r) || r <= 0) return(1.0)
+  max(min(r, 1.0), 1e-3)
+}
+
+#' Delta-form MCSE of `log(sum_s w_s exp(log_g_s))` with the influence r_eff
+#'
+#' With normalized weights `w` and `g = exp(log_g - max(log_g))`, the
+#' estimate is `p_hat = sum_s w_s g_s`.  The influence of draw `s` on
+#' `log p_hat` is `L_s = w_s (g_s / p_hat - 1)`, and
+#' `c2 = sum_s L_s^2` is the relative variance of `p_hat` at
+#' `r_eff = 1`.  The MCSE of `log p_hat` is the delta form
+#' `sqrt(c2 / r_eff)`.
+#'
+#' `r_eff` is `ess_basic(L) / S` from [.lb_ij_reff()], clipped to
+#' `[1e-3, 1]` by [.lb_clip_reff()].  [.lb_ij_reff()] takes the chain
+#' count, but its `ess_basic()` call flattens the chains, so the ESS is
+#' that of the whole series as one chain.  A chain count that is not
+#' valid or does not divide `S` gives one chain.  An ESS that is `NA`
+#' gives `r_eff = 1`.  For uniform weights `L` is a linear function of
+#' `g`, so `r_eff` is the relative ESS of `g`.
+#'
+#' For PSIS weights the MCSE equals the per-fold term of
+#' [ij_total_mcse()] only when the ESS ratio is at most 1 (no clip) and
+#' the chain count divides `S`.  Otherwise the two use different
+#' `r_eff`: [ij_total_mcse()] does not clip, and it uses `r_eff = 1`
+#' when the chain count does not divide `S`.
+#'
+#' The rescaling by `max(log_g)` does not change `L`.  A weight of 0 (a
+#' log weight of `-Inf`) is permitted; such a draw has `L_s = 0`.
+#'
+#' @param log_g numeric vector of log values, chain-major.
+#' @param w `NULL` for uniform weights `1/S`, else a weight vector of the
+#'   same length as `log_g`.  The function normalizes it.
+#' @param n_chains integer chain count, for the `r_eff` of `L`.
+#' @param log_w optional log weights; used when `w` is `NULL`.  The
+#'   function normalizes them with a max-shift.
+#' @return list with `mcse`, `r_eff` and `c2`; all `NA_real_` on a
+#'   degenerate input (an empty or non-finite `log_g` where the weight is
+#'   positive, a weight sum that is not positive, `p_hat = 0`).
+#' @noRd
+.lb_infl_mcse <- function(log_g, w = NULL, n_chains = 1L, log_w = NULL) {
+  na <- list(mcse = NA_real_, r_eff = NA_real_, c2 = NA_real_)
+  log_g <- as.numeric(log_g)
+  s_draws <- length(log_g)
+  if (!s_draws) return(na)
+  if (is.null(w) && !is.null(log_w)) {
+    log_w <- as.numeric(log_w)
+    if (length(log_w) != s_draws || anyNA(log_w) || any(log_w == Inf))
+      return(na)
+    max_w <- max(log_w)
+    if (!is.finite(max_w)) return(na)
+    w <- exp(log_w - max_w)
+  }
+  if (is.null(w)) {
+    w <- rep(1 / s_draws, s_draws)
+  } else {
+    w <- as.numeric(w)
+    if (length(w) != s_draws || any(!is.finite(w)) || any(w < 0)) return(na)
+    sum_w <- sum(w)
+    if (!is.finite(sum_w) || sum_w <= 0) return(na)
+    w <- w / sum_w
+  }
+  pos <- w > 0
+  if (anyNA(log_g[pos]) || any(log_g[pos] == Inf)) return(na)
+  max_g <- max(log_g[pos])
+  if (!is.finite(max_g)) return(na)
+  g <- numeric(s_draws)
+  g[pos] <- exp(log_g[pos] - max_g)
+  p_hat <- sum(w * g)
+  if (!is.finite(p_hat) || p_hat <= 0) return(na)
+  infl <- w * (g / p_hat - 1)
+  c2 <- sum(infl^2)
+  if (!is.finite(c2)) return(na)
+  ## A chain count that is not valid or does not divide S gives one chain,
+  ## as in `.lb_mcse_log_mean_exp()`.
+  n_ch <- suppressWarnings(as.integer(n_chains))
+  if (length(n_ch) != 1L || is.na(n_ch) || n_ch < 1L ||
+        s_draws %% n_ch != 0L)
+    n_ch <- 1L
+  r_eff <- .lb_clip_reff(.lb_ij_reff(infl, n_ch))
+  list(mcse = sqrt(c2 / r_eff), r_eff = r_eff, c2 = c2)
+}
+
+#' MCSE of `log(sum_s w_s exp(log_g_s))` by loo Eq. 6, log-normal form
+#'
+#' The log-normal variant of the log-mean-exp MCSE: the rescaling by
+#' `max(log_g)`, the weighted expectation, the `r_eff` of `log_g`, the
+#' weighted plug-in variance, and the log-normal moment match
+#' `log(1 + var_epd / e_epd^2)`.  It gives the `mcse_<id>_lognormal`
+#' columns; the default MCSE is [.lb_infl_mcse()].
 #'
 #' Two weight cases, which keep their own arithmetic:
 #'
@@ -206,14 +315,19 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
   sqrt(var_log)
 }
 
-#' MCSE of `log(mean(exp(x)))` by loo Eq. 6 with uniform weights
+#' MCSE of `log(mean(exp(x)))` with uniform weights
 #'
 #' The draws already come from the target (a fold posterior), so
-#' `w_s = 1/S` and
-#' `var_epd = sum((lik - E_epd)^2) / (S^2 r_eff)`, mapped to the log
-#' scale by the log-normal moment match `log(1 + var_epd / E_epd^2)`.
-#' `r_eff` is `ess_mean(log_lik) / S`, on the log scale and reshaped by
-#' chains, which is loo's own convention for plain Monte Carlo.
+#' `w_s = 1/S`.  Two forms:
+#'
+#' * `"delta"` (the default): [.lb_infl_mcse()] with uniform weights,
+#'   `sqrt(c2 / r_eff)` with `c2 = var_epd / E_epd^2` at `r_eff = 1` and
+#'   `r_eff = ess_basic(lik) / S` ([.lb_ij_reff()]), clipped to
+#'   `[1e-3, 1]`.
+#' * `"lognormal"`: loo Eq. 6, `var_epd = sum((lik - E_epd)^2) /
+#'   (S^2 r_eff)` mapped to the log scale by the log-normal moment match
+#'   `log(1 + var_epd / E_epd^2)`, with `r_eff = ess_mean(log_lik) / S`
+#'   by chains and not clipped ([.lb_dup_mcse_weighted_lme()]).
 #'
 #' This is not the truncGPD MCSE: [truncgpd_mcse()] is the
 #' Pareto-corrected one.  `brute` emits both
@@ -224,15 +338,20 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
 #' @param log_lik numeric S-vector of per-draw log-likelihood values.
 #' @param n_chains integer chain count; a count that does not divide `S`
 #'   falls back to one chain.
+#' @param form `"delta"` or `"lognormal"`.
 #' @return the log-scale MCSE, or `NA_real_` on a degenerate input.
 #' @noRd
-.lb_mcse_log_mean_exp <- function(log_lik, n_chains = 1L) {
+.lb_mcse_log_mean_exp <- function(log_lik, n_chains = 1L,
+                                  form = c("delta", "lognormal")) {
+  form <- match.arg(form)
   log_lik <- as.numeric(log_lik)
   s_draws <- length(log_lik)
   if (!s_draws || any(!is.finite(log_lik))) return(NA_real_)
   n_ch <- as.integer(n_chains)
   if (is.na(n_ch) || n_ch < 1L || s_draws %% n_ch != 0L) n_ch <- 1L
-  .lb_dup_mcse_weighted_lme(log_lik, w = NULL, n_chains = n_ch)
+  if (identical(form, "lognormal"))
+    return(.lb_dup_mcse_weighted_lme(log_lik, w = NULL, n_chains = n_ch))
+  .lb_infl_mcse(log_lik, w = NULL, n_chains = n_ch)$mcse
 }
 
 # ── PSIS-LOO per fold ────────────────────────────────────────────────
@@ -241,7 +360,23 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
 #'
 #' Calls `loo::loo(ll, r_eff = 1, save_psis = TRUE)` and reads the
 #' pointwise `elpd_loo`, the Pareto-k and the `r_eff = 1` MCSE plug-in
-#' from it; then it r_eff-corrects the MCSE.
+#' from it.  Then it computes the MCSE from the PSIS weights.
+#'
+#' The MCSE is the delta form of the influence series.  With the
+#' normalized PSIS weights `w_s` and `elpd_i = log sum_s w_s
+#' exp(ll_{s,i})`, the influence of draw `s` is
+#' `L_s = w_s (exp(ll_{s,i} - elpd_i) - 1)`, and
+#' `mcse = sqrt(sum_s L_s^2 / r_eff)` with `r_eff = ess_basic(L) / S`,
+#' clipped to `[1e-3, 1]` (1 when the ESS is `NA`).  The ESS uses the
+#' whole series as one chain: the current ESS helper does not use the
+#' chain layout, and a chain count that does not divide `S` also gives
+#' one chain.  The MCSE equals the per-fold term of [ij_total_mcse()]
+#' only when `ess_basic(L) / S <= 1` and the chain count divides `S`.
+#'
+#' `mcse_loopkg` is the value of the loo package: the `r_eff = 1` plug-in
+#' corrected with the per-obs `r_eff` of the likelihood,
+#' `ESS_mean(exp(ll_i - max ll_i)) / S` by chains, clipped to
+#' `[1e-3, 1]`.  It is a comparison variant.
 #'
 #' The `r_eff` convention is split on purpose: `r_eff = 1` for the PSIS
 #' tail length
@@ -252,9 +387,11 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
 #' @param log_lik numeric S-vector of `log p(y_i | theta_s)` under the
 #'   full-data posterior, or an S by N matrix for N folds.
 #' @param n_chains integer chain count, for the ESS-based `r_eff`.
-#' @return list with `elpd`, `mcse` (r_eff-corrected), `k` (the PSIS
-#'   Pareto-k, `k_psis`), `mcse_reff1` (the `r_eff = 1` plug-in) and
-#'   `r_eff`.  Scalars for a vector input, vectors of length N for a
+#' @return list with `elpd`, `mcse` (the delta form with the influence
+#'   `r_eff`), `k` (the PSIS Pareto-k, `k_psis`), `mcse_reff1` (loo's
+#'   `r_eff = 1` plug-in), `mcse_loopkg` (the loo variant), `r_eff` (the
+#'   influence `r_eff` of `mcse`) and `r_eff_lik` (the `r_eff` of
+#'   `mcse_loopkg`).  Scalars for a vector input, vectors of length N for a
 #'   matrix input.  `psis_loo` holds the `loo` object, for reuse by
 #'   [ij_total_mcse()].
 #' @examples
@@ -271,10 +408,16 @@ psis_elpd_fold <- function(log_lik, n_chains = 1L) {
   elpd <- as.numeric(lo$pointwise[, "elpd_loo"])
   mcse_reff1 <- as.numeric(lo$pointwise[, "mcse_elpd_loo"])
   k <- as.numeric(lo$diagnostics$pareto_k)
-  r_eff <- reff_per_obs(ll, n_chains = n_chains)
-  mcse <- reff_correct_mcse(mcse_reff1, r_eff, na_on_fail = TRUE)
+  r_eff_lik <- reff_per_obs(ll, n_chains = n_chains)
+  mcse_loopkg <- reff_correct_mcse(mcse_reff1, r_eff_lik, na_on_fail = TRUE)
+  lw <- as.matrix(lo$psis_object$log_weights)
+  infl <- lapply(seq_len(ncol(ll)), function(i)
+    .lb_infl_mcse(ll[, i], n_chains = n_chains, log_w = lw[, i]))
+  mcse <- vapply(infl, `[[`, numeric(1), "mcse")
+  r_eff <- vapply(infl, `[[`, numeric(1), "r_eff")
   list(elpd = elpd, mcse = mcse, k = k, mcse_reff1 = mcse_reff1,
-       r_eff = r_eff, psis_loo = lo)
+       mcse_loopkg = mcse_loopkg, r_eff = r_eff, r_eff_lik = r_eff_lik,
+       psis_loo = lo)
 }
 
 # ── Truncated-GPD moments (PSIS paper, standardized scale) ───────────
@@ -964,10 +1107,16 @@ brute_p_max <- function(family_name, y_i, sigma_min = NULL, n_g = 1L) {
 ##
 ## * the truncGPD pair of [truncgpd_mcse()] on the raw log ratios
 ##   `-log_lik`, with `p_max = Inf` and no hybrid bound;
-## * its own per-fold `r_eff = ESS_mean(exp(ll - max ll)) / S`,
-##   chain-reshaped when `S` divides by `n_chains`, clamped to
-##   `[1e-3, 1]`, and 1 when the ESS fails. It is not the `r_eff` of
-##   [psis_elpd_fold()], which is 1 by convention;
+## * a per-fold `r_eff` divisor, chosen by `reff`:
+##   - `"infl"` (the default): the `r_eff` of the influence series of the
+##     PSIS estimate, `.lb_infl_mcse()` on the normalized PSIS weights
+##     (`r_eff = 1` tail length). This is the `r_eff` of the `mcse` of
+##     [psis_elpd_fold()]. `log_weights` passes the PSIS log weights of
+##     the fold when the caller has them; otherwise the function runs
+##     `loo::psis(-log_lik, r_eff = 1)`;
+##   - `"lik"`: `ESS_mean(exp(ll - max ll)) / S`, chain-reshaped when
+##     `S` divides by `n_chains`;
+##   both are clamped to `[1e-3, 1]`, and are 1 when the ESS fails;
 ## * the sign flip: `elpd_loo = -log mean(r)`, so the Jensen bias of the
 ##   PSIS estimate is `+mcse^2 / 2`, scaled by `1 / r_eff`.
 ##
@@ -977,7 +1126,9 @@ brute_p_max <- function(family_name, y_i, sigma_min = NULL, n_g = 1L) {
 ## scalar of the default cap `tau_M`; a rule vector gives a numeric vector named
 ## by the rules, one predictor per rule from the same GPD fit.
 #' @noRd
-psis_truncgpd_bias <- function(log_lik, n_chains = 1L, caps = NULL) {
+psis_truncgpd_bias <- function(log_lik, n_chains = 1L, caps = NULL,
+                               reff = c("infl", "lik"), log_weights = NULL) {
+  reff <- match.arg(reff)
   caps <- .lb_check_caps(caps)
   na_out <- if (length(caps)) stats::setNames(rep(NA_real_, length(caps)), caps)
             else NA_real_
@@ -986,10 +1137,19 @@ psis_truncgpd_bias <- function(log_lik, n_chains = 1L, caps = NULL) {
   s_draws <- length(ll)
   n_ch <- suppressWarnings(as.integer(n_chains))
   if (!length(n_ch) || is.na(n_ch) || n_ch < 1L) n_ch <- 1L
-  lik <- exp(ll - max(ll))
-  ess <- .lb_es_ess_chains(lik, n_ch)
-  r_eff <- if (is.finite(ess) && ess > 0) ess / s_draws else 1.0
-  r_eff <- max(min(r_eff, 1.0), 1e-3)
+  r_eff <- if (identical(reff, "lik")) {
+    lik <- exp(ll - max(ll))
+    ess <- .lb_es_ess_chains(lik, n_ch)
+    .lb_clip_reff(if (is.finite(ess) && ess > 0) ess / s_draws else 1.0)
+  } else {
+    lw <- if (!is.null(log_weights) && length(log_weights) == s_draws)
+      as.numeric(log_weights)
+    else tryCatch(as.numeric(stats::weights(
+      suppressWarnings(loo::psis(-ll, r_eff = 1)), log = TRUE,
+      normalize = TRUE)), error = function(e) NULL)
+    if (is.null(lw)) 1.0
+    else .lb_clip_reff(.lb_infl_mcse(ll, n_chains = n_ch, log_w = lw)$r_eff)
+  }
   d <- tryCatch(truncgpd_mcse(-ll, p_max = Inf, caps = caps),
                 error = function(e) NULL)
   if (is.null(d)) return(na_out)
@@ -1082,8 +1242,8 @@ coalesce_k_f <- function(k_raw, k_truncgpd) {
 #' the NA fallback of `coalesce_k_f()`.  `k_F_iter0` is the same
 #' quantity at the pre-MM weights.
 #'
-#' Use `k_w < 0.7` plus the r_eff-corrected MCSE as the per-rep trust
-#' diagnostic.  Do not apply a threshold to `k_F`: the per-draw `lik` is
+#' Use `k_w < 0.7` plus the post-MM MCSE (`mcse_psis_mm`, the delta form
+#' with the influence `r_eff`) as the per-rep trust diagnostic.  Do not apply a threshold to `k_F`: the per-draw `lik` is
 #' bounded or soft-bounded, so `k_w` sets the variance, and the MCSE is
 #' calibrated across every `k_F` bin.  `k_max = max(k_w, k_F)` is the
 #' audit `%flag` composite only.
@@ -1147,8 +1307,9 @@ mm_gate_diagnostics <- function(lw_before, lw_after, log_lik,
 #' positive, so a caller can fall back to the uncorrected sum of
 #' squares.
 #'
-#' [ij_total_mcse()] and the per-fold bridge terms
-#' (`.lb_ij_fold_terms()`, `R/est_bridge.R`) both use this definition.
+#' [ij_total_mcse()], the per-fold MCSE [.lb_infl_mcse()] and the
+#' per-fold bridge terms (`.lb_ij_fold_terms()`, `R/est_bridge.R`) use
+#' this definition.
 #'
 #' @param x numeric influence series, chain-major.
 #' @param n_chains integer chain count.
@@ -1173,7 +1334,9 @@ mm_gate_diagnostics <- function(lw_before, lw_after, log_lik,
 #' With normalized PSIS weights `w_{i,s}` and `elpd_i = log(sum_s w_{i,s}
 #' exp(ll_{i,s}))`, the influence of draw `s` on fold `i` is
 #' `L_{i,s} = w_{i,s} (exp(ll_{i,s} - elpd_i) - 1)`, which sums to 0 over
-#' `s`.  The per-fold MCSE is `sqrt(sum_s L_{i,s}^2)`.  For the cell total
+#' `s`.  The per-fold MCSE at `r_eff = 1` is `sqrt(sum_s L_{i,s}^2)`;
+#' the `mcse` of [psis_elpd_fold()] divides the sum by the clipped
+#' `r_eff` of `L_i`.  For the cell total
 #' the influences add per draw before squaring, `psi_s = sum_i L_{i,s}`,
 #' which keeps the cross-fold covariance that the per-fold RSS drops:
 #' `mcse_ij = sqrt(sum_s psi_s^2 / r_eff_psi)`, with

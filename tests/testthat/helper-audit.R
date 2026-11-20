@@ -129,9 +129,10 @@ audit_ref_rep <- function(cell, rep_id, S = 1600L) {
   audit_toy_frame(
     cell, rep_id, S,
     elpd_cvbridge = AUDIT_BASE + AUDIT_REF_OFFSET[[rep_id]],
-    mcse_cvbridge = 0.05, gap_cvbridge = 1,
+    mcse_cvbridge = 0.05, mcse_cvbridge_lognormal = 0.0499, gap_cvbridge = 1,
     elpd_cvbridge_mmall = AUDIT_BASE - 100,
-    mcse_cvbridge_mmall = 0.05, gap_cvbridge_mmall = 1,
+    mcse_cvbridge_mmall = 0.05, mcse_cvbridge_mmall_lognormal = 0.0499,
+    gap_cvbridge_mmall = 1,
     mm_cvbridge_mmall_applied = FALSE)
 }
 
@@ -141,12 +142,14 @@ audit_method_rep <- function(cell, rep_id, S = 400L) {
   audit_toy_frame(
     cell, rep_id, S,
     elpd_cvbridge = AUDIT_BASE + AUDIT_MET_OFFSET[[rep_id]],
-    mcse_cvbridge = 0.2, gap_cvbridge = 1,
+    mcse_cvbridge = 0.2, mcse_cvbridge_lognormal = 0.198, gap_cvbridge = 1,
     elpd_cvbridge_mmall = AUDIT_BASE - 100,
-    mcse_cvbridge_mmall = 0.2, gap_cvbridge_mmall = 1,
+    mcse_cvbridge_mmall = 0.2, mcse_cvbridge_mmall_lognormal = 0.198,
+    gap_cvbridge_mmall = 1,
     mm_cvbridge_mmall_applied = FALSE,
     elpd_psis = AUDIT_BASE + AUDIT_PSIS_ERR[[rep_id]] / 4,
-    mcse_psis = 0.1, k_psis = 0.2, mcse_psis_ij = 0.45,
+    mcse_psis = 0.1, mcse_psis_loopkg = 0.11, k_psis = 0.2,
+    mcse_psis_ij = 0.45,
     elpd_mixis = AUDIT_BASE + AUDIT_MIXIS_ERR[[rep_id]] / 4,
     mcse_mixis = 0.3, k_mixis = 0.1, k_mixis_common = 0.1,
     mcse_mixis_total = 1.5)
