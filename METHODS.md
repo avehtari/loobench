@@ -24,8 +24,9 @@ modules `R/est_*.R`, `R/diagnostics.R`.
    (not smoothed) summand.  The per-fold flag threshold is
    `k̂ > 0.7`.  → §10.1
 4. Brute force is not exact at finite S.  Its Jensen bias is
-   downward.  The truncated-GPD predictor estimates it, and rule B of
-   `brute_mm` uses it to select the folds for moment matching.
+   downward.  The truncated-GPD predictor estimates it, and the
+   moment-matching trigger of `brute_mm` uses it to select the folds
+   for moment matching.
    → §7.2, §10.2
 5. With finite variance, the Jensen bias decays as 1/S.  At k̂ ≥ ~1.4
    it decays much more slowly.  At k̂ > 1 the bias predictor grows
@@ -164,7 +165,8 @@ Values from identical draws agree to 1e-12 or better.
     `r_eff` is the two-sided bridge ESS of §6.
 - Column names: every per-fold column starts with one of
   `elpd_`, `mcse_`, `k_`, `k_w_`, `k_F_`, `gap_`, `bias_`, `mm_`,
-  `la_isc_`, `n_lp_inf_`.  The prefix gives the role of the column.
+  `la_isc_`, `n_lp_inf_`, `rel_ess_`.  The prefix gives the role of the
+  column.
 - Applied flags: a method with a rescue rule writes
   `mm_<id>_applied` and the diagnostic that its rule read.  The audit
   can then apply a different threshold without a re-run.
@@ -597,7 +599,9 @@ an exact value.
   `mcse = sqrt(log(1 + var / Ē²))`, with `r_eff = ESS_mean(ll_fold) / S`.
   `mcse_truncgpd_brute` and `mcse_truncgpd_brute_hybrid` are the
   truncated-GPD MCSEs at the physical and the hybrid bound (§10.2).
-  The cell total is the RSS of `mcse_truncgpd_brute_hybrid`.
+  They divide the variance by `S relESS`; the `_sdiv` columns divide
+  by `S` (§10.2).  The cell total is the RSS of
+  `mcse_truncgpd_brute_hybrid`.
 - Diagnostics:
   - `k_brute`: the Pareto k̂ of the raw per-draw likelihood
     `exp(ll_fold − max ll_fold)`.
@@ -608,41 +612,46 @@ an exact value.
     both are finite.
 - Config: none.
 - Columns: `elpd_brute`, `mcse_brute`, `mcse_brute_lognormal`,
-  `k_brute`, `bias_jensen_truncgpd_brute`, `mcse_truncgpd_brute`,
-  `bias_jensen_truncgpd_brute_hybrid`, `mcse_truncgpd_brute_hybrid`,
-  `k_truncgpd_brute`.
+  `k_brute`, `bias_jensen_truncgpd_brute`,
+  `bias_jensen_truncgpd_brute_sdiv`, `mcse_truncgpd_brute`,
+  `mcse_truncgpd_brute_sdiv`, `bias_jensen_truncgpd_brute_hybrid`,
+  `bias_jensen_truncgpd_brute_hybrid_sdiv`,
+  `mcse_truncgpd_brute_hybrid`, `mcse_truncgpd_brute_hybrid_sdiv`,
+  `k_truncgpd_brute`, `rel_ess_truncgpd_brute`.
 
 ### 7.2 `brute_mm`
 
 - Computes: `brute`, plus importance-weighted moment matching
   (IWMM; Paananen et al. 2021) of the fold-refit draws on the folds
-  where rule B fires.  The method calls `iwmm::moment_match()` with the
+  where the moment-matching trigger fires.  The method calls `iwmm::moment_match()` with the
   fold posterior as the proposal and the held-out log-likelihood as the
   expectation function (`log_expectation_fun = TRUE`).  The other
   arguments are `k_threshold = 0.5`, `cov_transform = TRUE` and
   `split = TRUE`.  If the first call gives no finite positive
   expectation, a second call uses `split = FALSE`.  The MM estimate is
   `log(expectation)`.  If both calls fail, MM did not run on the fold.
-- Rule B is the per-fold trigger of moment matching:
+- The moment-matching trigger selects the folds for MM:
 
       fire  ⇔  |bias_jensen_truncgpd_brute_hybrid| > bias_gate
                OR  k_brute > k_gate
 
   with `bias_gate = 1` (nat) and `k_gate = 1`.  Both inputs are the
-  values that the `brute` columns report.  A non-finite input counts
-  as "not fired" on its own side.  If both inputs are `NA`, the rule
-  does not fire.
+  values that the `brute` columns report; the bias input is the default
+  column, which divides by `S relESS` (§10.2), not the `_sdiv` column.
+  A non-finite input counts as "not fired" on its own side.  If both
+  inputs are `NA`, the trigger does not fire.
   - The `k > 1` condition sends the extreme-tail folds to MM.  On
     these folds the bias predictor is reliable only as a rank.
   - The bias condition does not fire on the moderate-k folds that the
     truncated-GPD correction shows to be safe.  A trigger on
     `k_brute > 0.7` alone fires too often.  On 7 brms LOO cells ×
-    100 reps, rule B fires 17 times per rep against 26 (35 % fewer),
+    100 reps, the trigger fires 17 times per rep against 26 (35 %
+    fewer),
     with no material loss of accuracy.
 - Post-MM check: the estimator keeps the MM value only if the
   transform reduced the tail:
 
-      mm_brute_mm_applied  ⇔  rule B fires
+      mm_brute_mm_applied  ⇔  the trigger fires
                               AND MM returned a finite estimate
                               AND k_F ≤ loo_kf   (loo_kf = 0.7)
 
@@ -672,13 +681,13 @@ an exact value.
   - `k_brute_mm`: `max(k_w, k_F)` of the IWMM run where the MM value
     is kept, `k_brute` elsewhere.
   - `mm_brute_mm_applied`: the decision above.
-  - Flag (audit): the rule-B trigger rate, from `k_brute` and
-    `bias_jensen_truncgpd_brute_hybrid`.  The trigger rate can be
-    higher than the rate of `mm_brute_mm_applied`.  A frame without
-    the rule-B inputs uses `mm_brute_mm_applied`.
+  - Flag (audit): the rate of the moment-matching trigger, from
+    `k_brute` and `bias_jensen_truncgpd_brute_hybrid`.  The trigger
+    rate can be higher than the rate of `mm_brute_mm_applied`.  A frame
+    without the trigger inputs uses `mm_brute_mm_applied`.
   - Bias predictor: `bias_jensen_truncgpd_brute_mmraw` where the MM
     value is kept, `bias_jensen_truncgpd_brute_hybrid` elsewhere.
-- Config: `bias_gate = 1`, `k_gate = 1` (rule B).  Fixed:
+- Config: `bias_gate = 1`, `k_gate = 1` (the trigger).  Fixed:
   `loo_kf = 0.7` (post-MM check), `k_threshold = 0.5`.
   `bias_gate = −1` forces MM on every fold; `bias_gate = Inf`,
   `k_gate = Inf` turns MM off.  Both gate constants are operational
@@ -688,8 +697,11 @@ an exact value.
   unchecked MM value `elpd_brute_mmraw`, `mcse_brute_mmraw`,
   `mcse_brute_mmraw_lognormal`, `k_brute_mmraw`; and the
   truncated-GPD fit of the post-MM summand
-  `bias_jensen_truncgpd_brute_mmraw`, `mcse_truncgpd_brute_mmraw`,
-  `k_truncgpd_brute_mmraw`.  The audit reads the `brute` columns of
+  `bias_jensen_truncgpd_brute_mmraw`,
+  `bias_jensen_truncgpd_brute_mmraw_sdiv`, `mcse_truncgpd_brute_mmraw`,
+  `mcse_truncgpd_brute_mmraw_sdiv`, `k_truncgpd_brute_mmraw`,
+  `rel_ess_truncgpd_brute_mmraw`.  The relESS of the post-MM pair is
+  that of the influence series of the weighted (post-MM) estimate.  The audit reads the `brute` columns of
   the same arm for the folds without MM.
 
 ### 7.3 `brute_mmraw` (derived audit row)
@@ -701,7 +713,7 @@ an exact value.
   row" and names `brute_mm`, which writes its columns.  The keyword
   `headline` does not include it.
 - Value: `elpd_brute_mmraw` is the MM value on every fold where
-  rule B fired and MM ran, and the `brute` value on the other folds.
+  the moment-matching trigger fired and MM ran, and the `brute` value on the other folds.
 - MCSE: `mcse_brute_mmraw` is the loo MCSE of that value.  The
   audit cell total is the RSS of `mcse_truncgpd_brute_mmraw` where it
   is finite and of `mcse_truncgpd_brute_hybrid` elsewhere.
@@ -963,9 +975,13 @@ For all three:
     `|bias_jensen_truncgpd_<id>_hybrid| > 1`, over the folds where
     both are finite.
 - Columns: `elpd_<id>`, `mcse_<id>`, `mcse_<id>_lognormal`, `k_<id>`,
-  `bias_jensen_truncgpd_<id>`, `mcse_truncgpd_<id>`,
-  `bias_jensen_truncgpd_<id>_hybrid`, `mcse_truncgpd_<id>_hybrid`,
-  `k_truncgpd_<id>`.
+  `bias_jensen_truncgpd_<id>`, `bias_jensen_truncgpd_<id>_sdiv`,
+  `mcse_truncgpd_<id>`, `mcse_truncgpd_<id>_sdiv`,
+  `bias_jensen_truncgpd_<id>_hybrid`,
+  `bias_jensen_truncgpd_<id>_hybrid_sdiv`,
+  `mcse_truncgpd_<id>_hybrid`, `mcse_truncgpd_<id>_hybrid_sdiv`,
+  `k_truncgpd_<id>`, `rel_ess_truncgpd_<id>`.  The truncated-GPD MCSE
+  divides by `S relESS`; `_sdiv` divides by `S` (§10.2).
 
 #### 8.8.1 `brute_int_an`
 
@@ -1007,9 +1023,14 @@ Mode `la`.  Config: `mode = "la"`.  Columns as above with
 - Config: none.
 - Columns: `elpd_brute_marg`, `mcse_brute_marg`,
   `mcse_brute_marg_lognormal`, `k_brute_marg`,
-  `bias_jensen_truncgpd_brute_marg`, `mcse_truncgpd_brute_marg`,
+  `bias_jensen_truncgpd_brute_marg`,
+  `bias_jensen_truncgpd_brute_marg_sdiv`, `mcse_truncgpd_brute_marg`,
+  `mcse_truncgpd_brute_marg_sdiv`,
   `bias_jensen_truncgpd_brute_marg_hybrid`,
-  `mcse_truncgpd_brute_marg_hybrid`, `k_truncgpd_brute_marg`.
+  `bias_jensen_truncgpd_brute_marg_hybrid_sdiv`,
+  `mcse_truncgpd_brute_marg_hybrid`,
+  `mcse_truncgpd_brute_marg_hybrid_sdiv`, `k_truncgpd_brute_marg`,
+  `rel_ess_truncgpd_brute_marg`.
 
 ### 8.10 Integrated MixIS
 
@@ -1239,7 +1260,7 @@ error.  In loobench:
 - `k_<id>` of an MM method is `max(k_w, k_F)` where MM ran.
 
 **`k_brute`.**  The k̂ of the raw held-out likelihood.  It is one
-input of rule B (§7.2).  The likelihood is bounded, so a large
+input of the moment-matching trigger (§7.2).  The likelihood is bounded, so a large
 `k_brute` alone does not mean infinite variance.  The
 truncated-GPD fit of §10.2 uses the bound.  On a conditional LOGO fold
 the per-draw group likelihood has a very wide spread, because every
@@ -1276,7 +1297,29 @@ generalized Pareto distribution (GPD), truncated at a finite point
    the exponential limit.
 4. Combine the empirical bulk (the `S − M` smallest values) and the
    truncated tail into a mixture mean `μ` and variance `v`.
-5. `mcse = sqrt(v / S) / μ` and `bias = −mcse² / 2`.
+5. `mcse = sqrt(v / (S relESS)) / μ` and `bias = −mcse² / 2`.
+
+**relESS.**  The relative effective sample size of the summand:
+`relESS = ESS_basic(L) / S`, clipped to `[1e-3, 1]`, with `L` the
+influence series of the estimate (§1.4) as an iterations × chains
+matrix.  For a plain mean `L` is linear in the likelihood values, so
+relESS is their relative by-chain ESS.  For the post-MM summand of
+`brute_mm` `L` is the influence series of the weighted estimate.  A
+chain count that does not divide `S` gives one chain.  relESS divides
+the draw count only in the variance: `M`, `τ_M` and the higher-order
+Jensen fields use `S`.  The argument `r_eff` of `truncgpd_mcse()`
+applies it (default 1).  The column `rel_ess_truncgpd_<id>` holds
+relESS, so `rel_ess = (mcse_sdiv / mcse)²`; it is `NA` in the post-MM
+column of a fold where MM did not run.
+
+**`_sdiv` columns.**  Every brute-force truncated-GPD MCSE and bias
+column has an `_sdiv` variant with the divisor `S`:
+`mcse_sdiv = mcse · sqrt(relESS)`, `bias_sdiv = bias · relESS`
+(`mcse_truncgpd_brute_hybrid_sdiv`, `bias_jensen_truncgpd_brute_sdiv`,
+..., for `brute`, `brute_mmraw`, `brute_int_<m>`, `brute_int_la_isc`
+and `brute_marg`).  The estimator fits the GPD once at `relESS = 1`
+and rescales, so the `_sdiv` values are those of a fit with the
+divisor `S`.  The PSIS predictor (§10.4) is not affected.
 
 Where `τ_eff²` is above the largest double (`k̂` above about 43 at
 `S = 4000`), the tail moments are computed on the log scale, in units
@@ -1328,7 +1371,7 @@ down.
   The full posterior includes `y_i`, so its draws place more density
   at `y_i` than the fold posterior on high-leverage folds.  The hybrid
   bound is therefore tighter and still an upper bound in that regime.
-  The audit and rule B use the hybrid pair.
+  The audit and the moment-matching trigger use the hybrid pair.
 
 **What the predictor is good for.**  The hybrid bias predictor has the
 correct sign and ranks the folds correctly.  Its magnitude is too
@@ -1336,7 +1379,8 @@ small at extreme `k̂`.  The bound argument can fail when `k̂` is large
 and the model is rigid.  The full posterior then places almost no
 density near an outlying `y_i`, and the fold posterior places more.
 Do not use the predictor as a validated magnitude when `k̂` exceeds
-about 1.  The dangerous-fold rule of §7.1 and rule B still flag such
+about 1.  The dangerous-fold rule of §7.1 and the moment-matching
+trigger still flag such
 folds.
 
 **Post-MM summand.**  `brute_mm` applies the same fit to the
@@ -1538,7 +1582,8 @@ stored diagnostics with the registry thresholds.
 Two estimators apply a rescue rule inside the estimator, not at
 assembly:
 
-- `brute_mm` (§7.2) applies rule B and the post-MM check on each fold
+- `brute_mm` (§7.2) applies the moment-matching trigger and the
+  post-MM check on each fold
   and writes the decision as `mm_brute_mm_applied`.
 - `cvbridge_marg` (§8.12) uses the bridge trust rule with its own
   config.  Its default config turns the rescue off.

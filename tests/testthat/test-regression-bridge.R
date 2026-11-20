@@ -290,4 +290,9 @@ test_that("est_brute_mm gives the stored row", {
   expect_identical(names(out), method_columns("brute_mm"))
   expect_true(is.finite(out$bias_jensen_truncgpd_brute_mmraw))
   expect_regression(as.list(out), REG_MODULE, "est_brute_mm")
+  ## The relESS column of the post-MM pair is `(mcse_sdiv / mcse)^2`.
+  expect_true(is.finite(out$rel_ess_truncgpd_brute_mmraw))
+  expect_equal(out$rel_ess_truncgpd_brute_mmraw,
+               (out$mcse_truncgpd_brute_mmraw_sdiv / out$mcse_truncgpd_brute_mmraw)^2,
+               tolerance = 1e-12)
 })

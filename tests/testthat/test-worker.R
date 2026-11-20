@@ -1041,9 +1041,14 @@ stub_brute <- function() {
            p_max_full = 0.5 + fold))
     list(elpd_brute = -2, mcse_brute = 0.1, mcse_brute_lognormal = 0.099,
          k_brute = 0.2,
-         bias_jensen_truncgpd_brute = -0.01, mcse_truncgpd_brute = 0.1,
+         bias_jensen_truncgpd_brute = -0.01,
+         bias_jensen_truncgpd_brute_sdiv = -0.005,
+         mcse_truncgpd_brute = 0.1, mcse_truncgpd_brute_sdiv = 0.07,
          bias_jensen_truncgpd_brute_hybrid = -0.01,
-         mcse_truncgpd_brute_hybrid = 0.1, k_truncgpd_brute = 0.2)
+         bias_jensen_truncgpd_brute_hybrid_sdiv = -0.005,
+         mcse_truncgpd_brute_hybrid = 0.1,
+         mcse_truncgpd_brute_hybrid_sdiv = 0.07, k_truncgpd_brute = 0.2,
+         rel_ess_truncgpd_brute = 0.49)
   }
 }
 

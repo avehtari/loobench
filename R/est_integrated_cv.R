@@ -79,25 +79,37 @@ LB_MIXIS_INT_ISC <- "la_isc"
 .lb_mixis_int_suffix <- function(cfg)
   if (is.null(cfg$int_mode)) "" else sprintf("_int_%s", cfg$int_mode)
 
-## The nine columns of a brute-force estimate, under the method id `id`.
-## `mcse_<id>_lognormal` is the loo Eq. 6 variant of `mcse_<id>`.
+## The fourteen columns of a brute-force estimate, under the method id
+## `id`. `mcse_<id>_lognormal` is the loo Eq. 6 variant of `mcse_<id>`.
 ## The `_hybrid` pair is the truncGPD bias predictor and MCSE at the
 ## hybrid bound `min(physical, max_s exp(ll_full_s))` (see
 ## [.lb_bf_vector_stats()]). The LOGO audit reads it as the bias
 ## predictor of `brute_int_<m>`. `k_truncgpd_<id>` is the shape of the same
-## truncGPD fit: the k of the `brute` flag rule (`R/audit.R`).
+## truncGPD fit: the k of the `brute` flag rule (`R/audit.R`). The
+## truncGPD MCSE divides the variance by `S relESS`; the `_sdiv` columns
+## divide by `S`; `rel_ess_truncgpd_<id>` is the relESS.
 #' @noRd
 .lb_bf_int_columns <- function(st, id) {
   out <- list(as.numeric(st$elpd), as.numeric(st$mcse),
               as.numeric(st$mcse_lognormal), as.numeric(st$k),
-              as.numeric(st$bias_truncgpd), as.numeric(st$mcse_truncgpd),
+              as.numeric(st$bias_truncgpd),
+              as.numeric(st$bias_truncgpd_sdiv),
+              as.numeric(st$mcse_truncgpd),
+              as.numeric(st$mcse_truncgpd_sdiv),
               as.numeric(st$bias_truncgpd_hybrid),
+              as.numeric(st$bias_truncgpd_hybrid_sdiv),
               as.numeric(st$mcse_truncgpd_hybrid),
-              as.numeric(st$k_truncgpd))
+              as.numeric(st$mcse_truncgpd_hybrid_sdiv),
+              as.numeric(st$k_truncgpd), as.numeric(st$rel_ess))
   names(out) <- sprintf(c("elpd_%s", "mcse_%s", "mcse_%s_lognormal", "k_%s",
-                          "bias_jensen_truncgpd_%s", "mcse_truncgpd_%s",
+                          "bias_jensen_truncgpd_%s",
+                          "bias_jensen_truncgpd_%s_sdiv",
+                          "mcse_truncgpd_%s", "mcse_truncgpd_%s_sdiv",
                           "bias_jensen_truncgpd_%s_hybrid",
-                          "mcse_truncgpd_%s_hybrid", "k_truncgpd_%s"), id)
+                          "bias_jensen_truncgpd_%s_hybrid_sdiv",
+                          "mcse_truncgpd_%s_hybrid",
+                          "mcse_truncgpd_%s_hybrid_sdiv",
+                          "k_truncgpd_%s", "rel_ess_truncgpd_%s"), id)
   .lb_assert_columns(out, id)
 }
 
@@ -152,7 +164,7 @@ est_brute_int_la <- function(ad, spec, full, fold, config, rep_id,
 ## is the corrected Laplace marginal of the fold refit (`R/est_isc.R`),
 ## in place of the integrate-loo Laplace marginal. Everything after the
 ## column is `brute_int_la`: the same two bounds, the same
-## [.lb_bf_vector_stats()] and the same nine columns.
+## [.lb_bf_vector_stats()] and the same fourteen columns.
 ##
 ## COST. The pass corrects only the held-out group
 ## (`isc_group = fold`), so one refit costs one group and not `N_1`

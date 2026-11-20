@@ -165,7 +165,8 @@ writes `elpd_<composite>` and the logical `mm_<composite>_applied`.
   `mcse_cvbridge >= 0.3`, or `gap_cvbridge > 50`.  `gap_cvbridge` is
   the cross-density gap of the bridge estimate, in nats.
 - `cvbridge_mm` is the only composite.  `brute_mm` applies its rule
-  (rule B and the post-MM check) inside the estimator and stores the
+  (the moment-matching trigger and the post-MM check) inside the
+  estimator and stores the
   decision as `mm_brute_mm_applied` (METHODS.md §7.2).  The derived
   row `brute_mmraw` needs no composition: its `elpd_brute_mmraw`
   column is in the per-rep file.
@@ -562,6 +563,12 @@ The per-fold `mcse_f` of the `rss` source:
 - The `brute`, `brute_mm` and `brute_mmraw` rows need
   `mcse_truncgpd_brute_hybrid` in the frame.  A per-rep file without
   it uses `mcse_<id>`.
+- The brute-force truncated-GPD columns divide the variance by
+  `S relESS`, with relESS the relative by-chain ESS of the summand,
+  clipped to `[1e-3, 1]` (METHODS.md §10.2).  The `_sdiv` columns
+  (`mcse_truncgpd_brute_hybrid_sdiv`, ...) divide by `S`; the audit
+  does not read them.  `rel_ess_truncgpd_<id>` holds relESS.  A per-rep file without the `_sdiv` columns has
+  the `S`-divided value in the default columns.
 
 ### 2.5 MCSE calibration: `mcse_vs_sd`
 
@@ -616,6 +623,10 @@ upper bound.
 
 - The `_hybrid` columns use the upper bound
   `min(physical bound, max_s exp(ll_full_s))`.
+- The brute-force predictor columns are `-mcse^2 / 2` with the MCSE
+  divided by `S relESS`, so they are `1 / relESS` times the `_sdiv`
+  columns (METHODS.md §10.2).  Do not pool sweeps with and without
+  the `_sdiv` columns in one bias-predictor comparison.
 - `brute_marg` has no bound (METHODS.md §8.9).  Its hybrid column is
   `NA`, so the audit reads the physical column, which has only the
   `tau_M` cap.
@@ -748,7 +759,7 @@ the two methods is biased.  It does not show which.
 | `mixis` | `max(k_mixis, k_mixis_common) > 0.7`, or both NA | max finite, or both NA |
 | `mixis_bal` | as `mixis`, on `k_mixis_bal`, `k_mixis_bal_common` | as `mixis` |
 | `brute` | `k_truncgpd_brute > 0.7` and `abs(b_hyb) > 1` | both finite |
-| `brute_mm` | rule B: `abs(b_hyb) > 1` or `k_brute > 1` | either finite |
+| `brute_mm` | moment-matching trigger: `abs(b_hyb) > 1` or `k_brute > 1` | either finite |
 | `brute_mmraw` | `k_brute_mmraw > 0.7` | finite k |
 | `cvbridge` | bridge trust rule fails | every record |
 | `cvbridge_mmall` | bridge trust rule fails, on `*_cvbridge_mmall` | every record |
@@ -783,13 +794,14 @@ Definitions:
   MCSE is `>= 0.3`, or the cross-density gap is `> 50` nats (Meng and
   Wong 1996 for bridge sampling).  These are the constants
   `mcse_gate` and `gap_wide` in `METHOD_REGISTRY$cvbridge$config`.
-- `brute_mm` gives the rate of the rule-B trigger, with the constants
+- `brute_mm` gives the rate of the moment-matching trigger, with the
+  constants
   `bias_gate = 1` and `k_gate = 1` of `METHOD_REGISTRY$brute_mm$config`.
   The estimator keeps the MM value only when MM also passes its
   post-MM check.  Thus the trigger rate can be higher than the rate of
   `mm_brute_mm_applied`.  A per-rep file without `b_hyb` uses
   `bias_jensen_truncgpd_brute` (`p_max = Inf`).  A per-rep file with
-  no finite value in either rule-B input uses `mm_brute_mm_applied`.
+  no finite value in either trigger input uses `mm_brute_mm_applied`.
 - The elpd, MCSE and bias predictor of `brute_mm` read
   `mm_brute_mm_applied` (§2.4, §2.6).  `brute_mmraw` is the same MM
   run without the post-MM check (METHODS.md §7.3).
@@ -1003,9 +1015,9 @@ Subsets for `psis_mm`:
 | MM taken, trusted | MM taken, `k_w_psis_mm < 0.7` | residual bias of MM |
 | MM taken, not trusted | MM taken, `k_w_psis_mm >= 0.7` | candidates for a fold refit |
 
-Subsets for `brute_mm`: rule B not fired; rule B fired and MM taken
-(`mm_brute_mm_applied`); rule B fired and MM refused by the post-MM
-check.  On the last subset, compare `brute_mm` with `brute_mmraw`.
+Subsets for `brute_mm`: the moment-matching trigger did not fire; the
+trigger fired and MM was taken (`mm_brute_mm_applied`); the trigger
+fired and the post-MM check refused MM.  On the last subset, compare `brute_mm` with `brute_mmraw`.
 
 `loobench` has no function for this recipe.  The exported functions
 give the inputs:

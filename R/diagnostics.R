@@ -269,6 +269,29 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
   list(mcse = sqrt(c2 / r_eff), r_eff = r_eff, c2 = c2)
 }
 
+#' relESS of a brute-force truncGPD summand
+#'
+#' The relative efficiency that divides the draw count of the
+#' brute-force truncGPD MCSE ([truncgpd_mcse()] with `r_eff`): the
+#' `r_eff` of [.lb_infl_mcse()], that is the by-chain `ess_basic()` of
+#' the influence series of the estimate divided by `S`, clipped to
+#' `[1e-3, 1]`.  For a plain mean (`log_w = NULL`) the influence is
+#' `(g - mean g) / (S mean g)`, so relESS is the relative ESS of the
+#' likelihood values.  For a weighted estimate (the post-MM summand)
+#' `log_w` holds the weights.  A chain count that does not divide `S`
+#' gives one chain.  A degenerate input gives 1.
+#'
+#' @param log_g numeric S-vector of log values, chain-major.
+#' @param n_chains integer chain count.
+#' @param log_w optional log weights of the same length.
+#' @return one number in `[1e-3, 1]`.
+#' @noRd
+.lb_truncgpd_rel_ess <- function(log_g, n_chains = 1L, log_w = NULL) {
+  r <- tryCatch(.lb_infl_mcse(log_g, n_chains = n_chains, log_w = log_w)$r_eff,
+                error = function(e) NA_real_)
+  .lb_clip_reff(r)
+}
+
 #' MCSE of `log(sum_s w_s exp(log_g_s))` by loo Eq. 6, log-normal form
 #'
 #' The log-normal variant of the log-mean-exp MCSE: the rescaling by
@@ -848,6 +871,13 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #'   cap `tau_M` of the main fields.  `"s_pow_k"` is the cap `S^k`.  Each
 #'   rule uses the same GPD fit and the same bounds, and adds eight fields
 #'   with the suffix `_<rule>`.  `NULL` (the default) adds no field.
+#' @param r_eff relative efficiency `ESS / S` of the summand, one
+#'   positive number.  It divides the draw count in the variance:
+#'   `mcse_log = sqrt(v_total / (S r_eff)) / mu_total`, so every MCSE
+#'   field is `1 / sqrt(r_eff)` and every leading-order bias field
+#'   `1 / r_eff` times its value at `r_eff = 1`.  The tail length `M`, the
+#'   cap `tau_M` and the higher-order Jensen fields do not change.  The
+#'   default 1 gives the plain-`S` value.
 #' @return list of 17 fields, plus eight fields per rule of `caps`.  The
 #'   estimator module adds its own `_<id>` suffix to each name
 #'   (`mcse_truncgpd_brute` and so on).  Fields: `mcse_truncgpd`,
@@ -864,8 +894,12 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #' truncgpd_mcse(rnorm(4000, -2, 1), caps = "q95")$mcse_truncgpd_q95
 #' @export
 truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
-                          caps = NULL) {
+                          caps = NULL, r_eff = 1) {
   caps <- .lb_check_caps(caps)
+  r_eff <- suppressWarnings(as.numeric(r_eff))
+  if (length(r_eff) != 1L || !is.finite(r_eff) || r_eff <= 0)
+    stop(sprintf("truncgpd_mcse(): r_eff must be one positive number, not %s",
+                 paste(format(r_eff), collapse = " ")))
   na_row <- list(
     mcse_truncgpd = NA_real_,
     bias_jensen_truncgpd = NA_real_,
@@ -946,7 +980,9 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
     v_total <- (1 - p_tail) * v_bulk_s + p_tail * v_tail_x + between
     if (!is.finite(v_total) || v_total <= 0 || mu_total <= 0)
       return(list(mcse_log = NA_real_, bias_pred = NA_real_, ok = FALSE))
-    mcse_log <- sqrt(v_total / s_draws) / mu_total
+    ## `r_eff` divides the draw count in the variance only; the tail
+    ## length, the cap and the higher-order Jensen terms keep `S`.
+    mcse_log <- sqrt(v_total / (s_draws * r_eff)) / mu_total
     list(mcse_log = mcse_log, bias_pred = -mcse_log^2 / 2, ok = TRUE)
   }
   combine_to_higher_jensen <- function(mv_raw) {

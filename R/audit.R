@@ -278,7 +278,8 @@
        rule = rule)
 }
 
-## The rule-B trigger of `brute_mm`, re-derived from the diagnostics:
+## The moment-matching trigger of `brute_mm`, re-derived from the
+## diagnostics:
 ## `abs(bias) > bias_gate | k_brute > k_gate`. The one definition of the
 ## trigger; the `brute_mm` composition and the `brute_mm` %flag both
 ## read it.
@@ -288,8 +289,12 @@
 ## `p_max = Inf` column, and its sweep used that column for the
 ## trigger. `keep` is the records where at least one input is finite,
 ## and `any_input` states whether the frame can be judged at all.
+##
+## The bias column is the default one, whose MCSE divides by `S relESS`.
+## A per-rep file without the `_sdiv` columns holds the `S`-divided
+## value there, which is also the value its sweep used for the trigger.
 #' @noRd
-.lb_au_brute_mm_rule_b <- function(df) {
+.lb_au_brute_mm_trigger <- function(df) {
   cfg <- METHOD_REGISTRY$brute_mm$config
   bcol <- if (any(is.finite(.lb_num_col(df, "bias_jensen_truncgpd_brute_hybrid"))))
     "bias_jensen_truncgpd_brute_hybrid"
@@ -305,8 +310,8 @@
 }
 
 ## Which folds of a frame take the MM value of `brute_mm`: the stored
-## flag `mm_brute_mm_applied` (rule B and the post-MM check), else
-## rule B alone (`.lb_au_brute_mm_rule_b()`), for a per-rep file
+## flag `mm_brute_mm_applied` (the trigger and the post-MM check), else
+## the trigger alone (`.lb_au_brute_mm_trigger()`), for a per-rep file
 ## without the flag.
 #' @noRd
 .lb_brute_mm_applied <- function(df) {
@@ -315,7 +320,7 @@
     ap <- as.logical(df[[gate]])
     rule <- gate
   } else {
-    r <- .lb_au_brute_mm_rule_b(df)
+    r <- .lb_au_brute_mm_trigger(df)
     ap <- r$fired
     rule <- r$rule
   }
@@ -791,14 +796,14 @@ compose_hybrids <- function(df, spec = NULL) {
        rule = sprintf("rescue rate of %s", ap$rule))
 }
 
-## `brute_mm`: the rule-B trigger rate, from the one definition of the
-## trigger (`.lb_au_brute_mm_rule_b()`). The stored flag also includes
+## `brute_mm`: the rate of the moment-matching trigger, from the one
+## definition of the trigger (`.lb_au_brute_mm_trigger()`). The stored flag also includes
 ## the post-MM check, so the code uses it only as a fallback. The
 ## denominator differs from the composition: here it is the records that
 ## at least one input can judge.
 #' @noRd
 .lb_au_flag_brute_mm <- function(df) {
-  r <- .lb_au_brute_mm_rule_b(df)
+  r <- .lb_au_brute_mm_trigger(df)
   if (r$any_input)
     return(list(fired = r$fired, keep = r$keep, rule = r$rule))
   if (!("mm_brute_mm_applied" %in% names(df))) return(.lb_au_flag_none(df))

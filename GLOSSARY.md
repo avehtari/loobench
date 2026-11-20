@@ -82,16 +82,17 @@ Conventions:
 | **methods file** | An R file outside the package that assigns a list of `method_entry()` results to `methods`. `read_methods()` reads it (in the scripts: `--methods-file`). Every entry is an estimator of family `"user"`. The file runs in an environment whose parent is `baseenv()` and calls `method_entry()`, the estimator helpers and another package with `pkg::fun`. `USER_GUIDE.md` section 14 gives the entry rules and the helpers. The result carries the absolute path of the file in its attribute `file`, and every entry carries it in its own attribute `methods_file`. A subset (`my["is_raw"]`) and a mixed list (`c(list("psis"), my)`) therefore still name the file. | `R/registry_user_methods.R` |
 | **mixture IS** (`mixis`) | Mixture importance sampling (Silva and Zanella 2024). One extra MCMC run per rep samples `q_mix(θ) ∝ p(θ \| y) Σ_j alpha_j / p(y_j \| θ)`; the estimates of all folds are then closed-form. The mixture model is the cell's `mixis` program, or a data flag of the base program. | `R/est_mixis.R` |
 | **moment matching** (MM) | Implicit adaptive importance sampling (Paananen et al. 2021): affine transforms of the draws that match the moments of the fold posterior. `psis_mm` and `psis_mm_int_<m>` use a copy of `loo::loo_moment_match()` whose PSIS steps take the tail length of the setting `tail_reff` (`R/est_mm_loo_copy.R`); `brute_mm` uses `iwmm`; `cvbridge_mmall` uses a mean shift. | `R/est_mm.R`, `R/est_mm_loo_copy.R`, `R/est_bridge.R` |
+| **moment-matching trigger** | The per-fold test of `brute_mm` that selects the folds for MM: MM runs on a fold when `abs(bias_jensen_truncgpd_brute_hybrid) > bias_gate` or `k_brute > k_gate` (both 1). The bias input is the default (relESS) column. `brute_mm` keeps the result only when the post-MM check passes. Function `.lb_bf_mm_trigger()`. | `R/est_bridge.R` |
 | **Pareto k̂** | Shape estimate of a generalized Pareto distribution fitted to the right tail of importance ratios or of a summand. Package convention: `r_eff = 1`, right tail, raw (not smoothed) input. Threshold `> 0.7`. Columns `k_*`. Code comments write Pareto-k. | `R/diagnostics.R` |
 | **post-MM check** | The k̂ test after MM in `brute_mm`: `brute_mm` keeps the MM value only when the post-MM functional k̂ is `<= 0.7`. | `R/est_bridge.R` |
 | **program role** (`programs`) | The name of an extra Stan program in the `programs` field of a cell: `mixis` (mixture program; `adapter_opts$mixis_mode` then defaults to `"separate_stan"`), `int` (integrate-loo program, generated quantities only), `isc` (ISC shell), `marg` (marginal model). `METHOD_PROGRAM_ROLES` lists them. A method with `requires_program` runs only on a cell that declares that role. | `R/registry_models.R`, `R/registry_methods.R` |
 | **PSIS** | Pareto-smoothed importance sampling (Vehtari et al. 2017, 2024) with the full-data draws as proposal. Method `psis` on LOO and LOGO; on a LOGO cell the fold log-likelihood is the group sum, and `psis` does not integrate out the group effects. | `R/est_psis.R`, `R/diagnostics.R` |
 | **r_eff** | Relative efficiency `ESS / S` of a draw series. The PSIS smoothing uses `r_eff = 1`. The per-fold MCSE then divides by the `r_eff` of the influence series of the fold estimate, clipped to [1e-3, 1]; the `_loopkg` variant uses the per-observation `r_eff` of the likelihood. | `R/diagnostics.R` |
 | **reference** | The method whose per-fold value, averaged over reps, is the target of the audit for one cell. A cell declares it as `reference = list(method, S)`; `NULL` for a cell without a reference. | `R/registry_models.R`, `R/audit.R` |
+| **relESS** | Relative effective sample size `ESS / S` of a brute-force summand, clipped to [1e-3, 1]: the by-chain `ess_basic()` of the influence series of the estimate (for a plain mean, of the likelihood values). The brute-force truncGPD MCSE divides the variance by `S relESS`; the `_sdiv` columns divide by `S`. | `R/diagnostics.R` |
 | **rep** (`rep_id`) | One independent replication of the whole cell: new MCMC seeds for every fit. Rep ids are `1:reps`. | `R/worker.R`, `R/fit.R` |
 | **resources** (`resources`) | The memory, wall time and cores of one daemon of a cell: a list with `mem`, `time`, `cpus`. Local runs use it too. Constants: `RESOURCES_SMALL` (16G, 6 h, 2 cores), `RESOURCES_DEFAULT` (16G, 12 h, 4 cores), `RESOURCES_LARGE` (32G, 12 h, 4 cores). | `R/registry_models.R` |
 | **RQMC** | Randomized quasi-Monte Carlo. In `psis_int_la_isc`, the inner IS points come from a randomized lattice, with `r` independent replicates and a split-normal proposal. | `R/est_isc.R` |
-| **rule B** | The `brute_mm` trigger: MM runs on a fold when `abs(bias_jensen_truncgpd_brute_hybrid) > 1` or `k_brute > 1`. `brute_mm` keeps the result only when the post-MM check passes. | `R/est_bridge.R` |
 | **S** | Total post-warmup draws of a fit, over all chains. Methods run at `S = 4000`; references at `S = 16000`. | `R/registry_models.R`, `R/worker.R` |
 | **`tail_reff`** | Config key of `psis_mm` and `psis_mm_int_<m>`: the relative efficiency that sets the PSIS tail length inside moment matching. `"one"` (default) is the `r_eff = 1` rule of every other PSIS value of the package; `"ess"` is the ESS-based `r_eff` of the fold, the rule of `loo::loo_moment_match()`. It changes the reported values, so the sweep manifest records it in `method_settings` and a resume with another value stops. | `R/est_mm.R`, `R/est_mm_loo_copy.R`, `R/sweep_cli.R` |
 | **truncated GPD** (truncGPD) | A generalized Pareto tail fit, truncated at `tau_eff = min(tau_phys, tau_M)` (`tau_M = (1 - 0.95^(1/M))^(-k)`, the 0.95 quantile of the largest of the `M` tail draws) and combined with the empirical bulk. It gives a Pareto-corrected MCSE and a Jensen bias predictor for `log(mean(exp(x)))`. | `R/diagnostics.R` |
@@ -198,22 +199,30 @@ the group effects.
 ### 3.4 Brute force
 
 `brute_mm` writes two column sets.  The `*_brute_mm` columns are the
-checked result: the MM value where rule B fired and the post-MM check
-passed, the `brute` value elsewhere.  The `*_brute_mmraw` columns are
-the unchecked MM value: the MM value on every fold where rule B
-fired.  The audit scores them as the derived audit row `brute_mmraw`.
+checked result: the MM value where the moment-matching trigger fired
+and the post-MM check passed, the `brute` value elsewhere.  The
+`*_brute_mmraw` columns are the unchecked MM value: the MM value on
+every fold where the trigger fired.  The audit scores them as the
+derived audit row `brute_mmraw`.
+
+The truncGPD MCSE and bias columns divide the variance by `S relESS`.
+Each has an `_sdiv` variant with the divisor `S`: `mcse_*_sdiv =
+mcse * sqrt(relESS)`, `bias_*_sdiv = bias * relESS`.  The audit and the
+trigger read the default columns.
 
 | column | meaning | method(s) |
 |---|---|---|
 | `bias_jensen_truncgpd_brute` | Jensen bias predictor, truncGPD at the physical bound of the likelihood. | `brute` |
-| `bias_jensen_truncgpd_brute_hybrid` | Same GPD fit at the hybrid bound `min(physical, max_s exp(ll_full_s))`. The audit bias predictor and a rule-B input. | `brute` |
+| `bias_jensen_truncgpd_brute_hybrid` | Same GPD fit at the hybrid bound `min(physical, max_s exp(ll_full_s))`. The audit bias predictor and an input of the moment-matching trigger. | `brute` |
+| `bias_jensen_truncgpd_brute_sdiv`, `bias_jensen_truncgpd_brute_hybrid_sdiv` | The two predictors with the divisor `S` instead of `S relESS`. | `brute` |
+| `bias_jensen_truncgpd_brute_mmraw_sdiv` | The post-MM predictor with the divisor `S`. | `brute_mm` (row `brute_mmraw`) |
 | `bias_jensen_truncgpd_brute_mmraw` | Jensen bias predictor of the post-MM summand, `p_max = Inf`; NA where MM did not run. | `brute_mm` (row `brute_mmraw`) |
 | `elpd_brute` | `log mean_s exp(ll_s)` on the fold refit's held-out log-likelihood. | `brute` |
-| `elpd_brute_mm` | Post-MM (`iwmm`) value where rule B fired and the post-MM check passed, else `elpd_brute`. | `brute_mm` |
-| `elpd_brute_mmraw` | Post-MM value where rule B fired, else the plain value. | `brute_mm` (row `brute_mmraw`) |
+| `elpd_brute_mm` | Post-MM (`iwmm`) value where the moment-matching trigger fired and the post-MM check passed, else `elpd_brute`. | `brute_mm` |
+| `elpd_brute_mmraw` | Post-MM value where the moment-matching trigger fired, else the plain value. | `brute_mm` (row `brute_mmraw`) |
 | `k_brute` | Pareto k̂ of the raw held-out per-draw likelihood. | `brute` |
 | `k_brute_mm` | `max(k_w, k_F)` of the MM run where `mm_brute_mm_applied`, else `k_brute`. | `brute_mm` |
-| `k_brute_mmraw` | `max(k_w, k_F)` of the MM run where rule B fired, else `k_brute`. | `brute_mm` (row `brute_mmraw`) |
+| `k_brute_mmraw` | `max(k_w, k_F)` of the MM run where the moment-matching trigger fired, else `k_brute`. | `brute_mm` (row `brute_mmraw`) |
 | `k_truncgpd_brute` | Shape of the truncGPD fit (dangerous-fold rule). | `brute` |
 | `k_truncgpd_brute_mmraw` | Shape of the post-MM truncGPD fit; NA where MM did not run. | `brute_mm` (row `brute_mmraw`) |
 | `mcse_brute` | Plain MCSE (delta form, `w_s = 1/S`, influence `r_eff`). | `brute` |
@@ -225,7 +234,10 @@ fired.  The audit scores them as the derived audit row `brute_mmraw`.
 | `mcse_truncgpd_brute` | truncGPD MCSE at the physical bound. | `brute` |
 | `mcse_truncgpd_brute_hybrid` | truncGPD MCSE at the hybrid bound. The audit per-fold MCSE. | `brute` |
 | `mcse_truncgpd_brute_mmraw` | truncGPD MCSE of the post-MM summand; NA where MM did not run. | `brute_mm` (row `brute_mmraw`) |
-| `mm_brute_mm_applied` | `TRUE` when rule B fired and the post-MM check passed. | `brute_mm` |
+| `mcse_truncgpd_brute_sdiv`, `mcse_truncgpd_brute_hybrid_sdiv`, `mcse_truncgpd_brute_mmraw_sdiv` | The truncGPD MCSEs with the divisor `S` instead of `S relESS`. | `brute`, `brute_mm` |
+| `rel_ess_truncgpd_brute` | relESS of the truncGPD pair: `(mcse_truncgpd_brute_sdiv / mcse_truncgpd_brute)^2`. | `brute` |
+| `rel_ess_truncgpd_brute_mmraw` | relESS of the post-MM truncGPD pair (influence series of the weighted estimate); NA where MM did not run. | `brute_mm` (row `brute_mmraw`) |
+| `mm_brute_mm_applied` | `TRUE` when the moment-matching trigger fired and the post-MM check passed. | `brute_mm` |
 
 For the folds without MM, the audit reads the `brute` columns of the
 same arm (the truncGPD MCSE and the bias predictor of `brute_mm` and
@@ -332,6 +344,8 @@ program).  LOGO cells only.
 | `mcse_<id>_lognormal` | Log-normal variant of the plain MCSE. | `<id>` |
 | `mcse_truncgpd_<id>` | truncGPD MCSE at the physical bound. | `<id>` |
 | `mcse_truncgpd_<id>_hybrid` | truncGPD MCSE at the hybrid bound. | `<id>` |
+| `*_truncgpd_<id>_sdiv`, `*_truncgpd_<id>_hybrid_sdiv` | The four truncGPD MCSE and bias columns with the divisor `S` instead of `S relESS`. | `<id>` |
+| `rel_ess_truncgpd_<id>` | relESS of the truncGPD pair: `(mcse_truncgpd_<id>_sdiv / mcse_truncgpd_<id>)^2`. | `<id>` |
 
 ### 3.9 Integrated mixture importance sampling
 
@@ -460,7 +474,7 @@ for every k̂.
 | `brute` | `k_truncgpd_brute > 0.7` and `abs(bias_jensen_truncgpd_brute_hybrid) > 1` |
 | `brute_int_<m>`, `brute_int_la_isc` | `k_truncgpd_<id> > 0.7` and `abs(bias_jensen_truncgpd_<id>_hybrid) > 1` |
 | `brute_marg` | `k_truncgpd_brute_marg > 0.7` and `abs(bias_jensen_truncgpd_brute_marg) > 1` |
-| `brute_mm` | rule B trigger: `abs(bias_jensen_truncgpd_brute_hybrid) > 1` or `k_brute > 1` |
+| `brute_mm` | moment-matching trigger: `abs(bias_jensen_truncgpd_brute_hybrid) > 1` or `k_brute > 1` |
 | `brute_mmraw` | `k_brute_mmraw > 0.7` |
 | `cvbridge`, `cvbridge_mmall` | bridge trust rule on its own `elpd_`, `mcse_`, `gap_` columns |
 | `cvbridge_marg` | bridge trust rule on its own `elpd_`, `mcse_`, `gap_` columns, with the `cvbridge` constants; without `gap_cvbridge_marg`, the two-term rule of `mlbridge_marg` |
@@ -580,7 +594,8 @@ Columns whose names differ beyond the id token:
 An old file without the checked `*_brute_mm` columns gets them at read
 time with the composite rule: the MM value where the stored flag
 `mm_brute_mm_applied` is `TRUE`, else the `brute` value.  Without the
-flag, rule B alone selects the folds.
+flag, the moment-matching trigger alone selects the folds.  ("Rule B"
+is an old name of the moment-matching trigger.)
 
 Old cell fields, program roles and names.  A cells file with an old
 field, role or `adapter_opts` name stops with a message that names the

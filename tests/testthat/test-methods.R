@@ -137,8 +137,8 @@ test_that("method_entry validates its arguments", {
 
 test_that("each method config carries its tuning values", {
   expect_false(METHOD_REGISTRY$cvbridge$config$ij_mcse)
-  ## `brute_mmraw` is triggered by RULE B (`bias_gate`, `k_gate`;
-  ## `METHODS.md` §11.2). `loo_kf` is a default of `R/est_bridge.R`.
+  ## `brute_mmraw` is triggered by the moment-matching trigger
+  ## (`bias_gate`, `k_gate`; `METHODS.md` §7.2). `loo_kf` is a default of `R/est_bridge.R`.
   expect_equal(METHOD_REGISTRY$brute_mm$config,
                list(bias_gate = 1, k_gate = 1))
   expect_false(METHOD_REGISTRY$mixis$config$balanced)

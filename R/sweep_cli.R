@@ -468,7 +468,8 @@ lb_ij_config <- function(config = NULL, on = TRUE) {
 ## `TRUE` / `FALSE` are logical, anything else stays a string.
 ##
 ## Example: `brute_mm.bias_gate=-Inf,brute_mm.k_gate=-Inf`
-## makes rule B fire on every fold with finite diagnostics, i.e.
+## makes the moment-matching trigger fire on every fold with finite
+## diagnostics, i.e.
 ## brute-force + MM on every fold.
 ##
 ## @param s the flag value, or `NA` / `NULL` when absent.
@@ -926,7 +927,8 @@ lb_mm_tail_conflict <- function(dir, cell, methods, config = NULL) {
 ## sweep directory. Returns `list(error)` with NULL or one message.
 ##
 ## The cap changes every `mcse_truncgpd_*` and `bias_jensen_truncgpd_*`
-## column and the folds that rule B of `brute_mm` selects, and the
+## column and the folds that the moment-matching trigger of `brute_mm`
+## selects, and the
 ## per-fold rows do not name the cap. So one directory holds the output
 ## of one cap. The manifest field `truncgpd_cap` records it; a manifest
 ## without the field belongs to output of the cap `S^k` (`"s_pow_k"`).

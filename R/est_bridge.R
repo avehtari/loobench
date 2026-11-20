@@ -41,7 +41,8 @@
 ##                     ([truncgpd_mcse()]).
 ##   brute_mm    `brute` plus importance-weighted moment
 ##                     matching (Paananen et al. 2021) of the fold refit
-##                     on the folds where rule B fires (see "RULE B"):
+##                     on the folds where the moment-matching trigger
+##                     fires (see "THE MOMENT-MATCHING TRIGGER"):
 ##                       iwmm::moment_match(upars_loo, log_prob_prop_fun,
 ##                         expectation_fun = log_lik at upars,
 ##                         log_expectation_fun = TRUE, k_threshold = 0.5,
@@ -51,7 +52,7 @@
 ##                     with PSIS-smoothed weights ([.lb_mcse_iwmm()]);
 ##                     the `_lognormal` columns are loo Eq. 6.
 ##                     The composite `brute_mm` uses the MM value
-##                       use_mm <=> rule B fires AND kf_bf_mm <= 0.7
+##                       use_mm <=> the trigger fires AND kf_bf_mm <= 0.7
 ##
 ## WHAT IS NOT HERE
 ##
@@ -80,15 +81,21 @@
 ##   `k_brute`   the Pareto-k of the raw held-out per-draw
 ##       likelihood `exp(ll_fold - max(ll_fold))`, on the package
 ##       convention (`r_eff = 1`, right tail). It is the audit `%flag`
-##       source for `brute` and one of the two rule-B inputs.
+##       source for `brute` and one of the two inputs of the
+##       moment-matching trigger.
 ##   `bias_jensen_truncgpd_brute`, `mcse_truncgpd_brute`
 ##       the truncGPD pair of [truncgpd_mcse()] on the same vector, at
-##       the family-specific physical bound `ad$p_bound()`.
+##       the family-specific physical bound `ad$p_bound()`. The MCSE
+##       divides the variance by `S relESS`, with relESS the relative
+##       by-chain ESS of the likelihood values, clipped to [1e-3, 1];
+##       the bias is `-mcse^2 / 2`. The `_sdiv` columns are the same
+##       pair with the divisor `S` (`mcse * sqrt(relESS)`,
+##       `bias * relESS`). `rel_ess_truncgpd_brute` is the relESS.
 ##   `bias_jensen_truncgpd_brute_hybrid`,
 ##   `mcse_truncgpd_brute_hybrid`
 ##       the same GPD fit at the hybrid bound `min(physical, max_s
 ##       exp(ll_full_s))`. This is the audit's bias predictor and the
-##       rule-B input. The bias predictor is sign- and rank-reliable; its
+##       bias input of the moment-matching trigger. The bias predictor is sign- and rank-reliable; its
 ##       magnitude is looser at extreme k. `k_truncgpd_brute` is
 ##       the shared GPD shape.
 ##   `k_brute_mmraw`   `max(k_w, k_F)` of the iwmm call when MM fired,
@@ -97,20 +104,22 @@
 ##   `bias_jensen_truncgpd_brute_mmraw`, `mcse_truncgpd_brute_mmraw`,
 ##   `k_truncgpd_brute_mmraw`
 ##       the truncGPD pair of the post-MM IS summand, `p_max = Inf`;
-##       NA where MM did not run.
+##       NA where MM did not run. Its relESS is that of the influence
+##       series of the weighted (post-MM) estimate; `_sdiv` as above.
 ##
-## RULE B: the `brute_mm` trigger
+## THE MOMENT-MATCHING TRIGGER of `brute_mm`
 ##
 ##   MM is applied to a fold iff
 ##
 ##     |bias_jensen_truncgpd_brute_hybrid| > bias_gate  OR
 ##      k_brute                            > k_gate
 ##
-##   with `bias_gate = k_gate = 1`, and the post-MM safety check
+##   with `bias_gate = k_gate = 1`, the default (relESS) bias column,
+##   and the post-MM safety check
 ##   (`k_F <= loo_kf`). A trigger on `k_brute > 0.7` alone fires
 ##   too often: the truncGPD correction quantifies many `0.7 < k <= 1`
-##   folds as safe. On 7 brms LOO cells x 100 reps, rule B fires 17 times
-##   per rep instead of 26 (35 % fewer), with no material loss of
+##   folds as safe. On 7 brms LOO cells x 100 reps, the trigger fires 17
+##   times per rep instead of 26 (35 % fewer), with no material loss of
 ##   accuracy. Both true rescues (roaches_p, phase2a) still fire through
 ##   the bias condition.
 ##
@@ -131,8 +140,9 @@ LB_BRIDGE_DEFAULTS <- list(tol = 1e-7, maxiter = 1000L,
                            iter_drop_t_max = 3L,
                            mcse_gate = 0.3, ij_mcse = FALSE)
 
-## Brute-force defaults. `bias_gate` and `k_gate` are the two rule-B
-## trigger constants (see "RULE B" in the file header). `loo_kf` is the
+## Brute-force defaults. `bias_gate` and `k_gate` are the two constants
+## of the moment-matching trigger (see "THE MOMENT-MATCHING TRIGGER" in
+## the file header). `loo_kf` is the
 ## post-MM safety check on the functional k; it is a default of this
 ## module and not a `brute_mm` registry parameter. `k_threshold`,
 ## `split` and `cov_transform` are the arguments passed to
@@ -627,7 +637,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## (`form = "lognormal"`).
 ## `mcse_truncgpd_brute` is the Pareto-corrected one,
 ## [truncgpd_mcse()]; see [.lb_bf_truncgpd()]. The method emits both,
-## because the rule-B trigger uses the truncGPD pair.
+## because the moment-matching trigger of `brute_mm` uses the truncGPD
+## pair.
 ##
 ## Both functions are in `R/diagnostics.R`, the one file of the package
 ## for a diagnostic or an MCSE.
@@ -642,19 +653,38 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ##   ([.lb_hybrid_bound()]), NA when the full-fit log-likelihood is
 ##   missing.
 ##
-## The `_hybrid` pair is the one the audit and rule B read.
+## `r_eff` is the relESS of the summand ([.lb_truncgpd_rel_ess()]). The
+## default fields (`mcse`, `bias`, `mcse_hybrid`, `bias_hybrid`) divide
+## the variance by `S r_eff`; the `_sdiv` fields divide by `S`.
+##
+## The `_hybrid` pair is the one the audit and the moment-matching
+## trigger of `brute_mm` read.
 #' @noRd
-.lb_bf_truncgpd <- function(log_lik, p_max = Inf, p_max_alt = NULL) {
+.lb_bf_truncgpd <- function(log_lik, p_max = Inf, p_max_alt = NULL,
+                            r_eff = 1) {
   na <- list(mcse = NA_real_, bias = NA_real_, k = NA_real_,
-             mcse_hybrid = NA_real_, bias_hybrid = NA_real_)
+             mcse_hybrid = NA_real_, bias_hybrid = NA_real_,
+             mcse_sdiv = NA_real_, bias_sdiv = NA_real_,
+             mcse_hybrid_sdiv = NA_real_, bias_hybrid_sdiv = NA_real_,
+             r_eff = as.numeric(r_eff))
   d <- tryCatch(truncgpd_mcse(log_lik, p_max = p_max, p_max_alt = p_max_alt),
                 error = function(e) NULL)
   if (is.null(d)) return(na)
-  list(mcse = as.numeric(d$mcse_truncgpd),
-       bias = as.numeric(d$bias_jensen_truncgpd),
+  ## One fit at `r_eff = 1` gives the `_sdiv` fields (divisor `S`). The
+  ## default fields divide by `S r_eff`: [truncgpd_mcse()] scales every
+  ## MCSE by `1 / sqrt(r_eff)` and every leading-order bias by
+  ## `1 / r_eff`, so the rescale here is exact.
+  r <- as.numeric(r_eff)
+  m <- as.numeric(d$mcse_truncgpd)
+  b <- as.numeric(d$bias_jensen_truncgpd)
+  mh <- as.numeric(d$mcse_truncgpd_hybrid)
+  bh <- as.numeric(d$bias_jensen_truncgpd_hybrid)
+  list(mcse = m / sqrt(r), bias = b / r,
        k = as.numeric(d$k_truncgpd),
-       mcse_hybrid = as.numeric(d$mcse_truncgpd_hybrid),
-       bias_hybrid = as.numeric(d$bias_jensen_truncgpd_hybrid))
+       mcse_hybrid = mh / sqrt(r), bias_hybrid = bh / r,
+       mcse_sdiv = m, bias_sdiv = b,
+       mcse_hybrid_sdiv = mh, bias_hybrid_sdiv = bh,
+       r_eff = r)
 }
 
 ## The two bounds of one fold. `p_max` is the adapter's physical bound
@@ -679,7 +709,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 }
 
 ## One fold's brute-force quantities, memoized: `est_brute` and
-## the rule-B trigger of `est_brute_mm` both read them.
+## the moment-matching trigger of `est_brute_mm` both read them.
 ##
 ## `ad$log_lik_fold()` on the fold bundle is the whole estimator: one
 ## column for a LOO fold, the row sum over the group for a LOGO fold,
@@ -687,7 +717,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ##
 ## `full` is the full-data bundle; it supplies the full-data bound of the
 ## hybrid truncGPD pair. NULL (a probe script) leaves the `_hybrid` pair
-## NA and rule B on its `k` condition only.
+## NA and the moment-matching trigger on its `k` condition only.
 #' @noRd
 .lb_bf_fold <- function(ad, spec, fold, rep_id, sampling, memo,
                         who = "est_brute", full = NULL) {
@@ -742,9 +772,13 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## pair. `brute` and the integrated brute force share it; they
 ## differ only in which vector they pass.
 ##
-## The two rule-B inputs: `k` is the Pareto-k of the raw per-draw
-## likelihood and the truncGPD pair. Both are columns of `brute`,
-## and both are read by `est_brute_mm()`.
+## The two inputs of the moment-matching trigger of `brute_mm`: `k` is
+## the Pareto-k of the raw per-draw likelihood, and the truncGPD pair.
+## Both are columns of `brute`, and both are read by `est_brute_mm()`.
+##
+## The truncGPD MCSE divides the variance by `S relESS`, with relESS the
+## relative by-chain ESS of the likelihood values
+## ([.lb_truncgpd_rel_ess()]); the `_sdiv` fields divide by `S`.
 ##
 ## `p_max` and `p_max_full` are the two bounds of [.lb_bf_bounds()]; the
 ## defaults (`Inf`, NA) give the finite-sample `tau_M` cap and an NA
@@ -755,7 +789,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   ll <- as.numeric(ll)
   k_bf <- if (all(is.finite(ll))) pareto_k(exp(ll - max(ll))) else NA_real_
   tg <- .lb_bf_truncgpd(ll, p_max = p_max,
-                        p_max_alt = .lb_hybrid_bound(p_max, p_max_full))
+                        p_max_alt = .lb_hybrid_bound(p_max, p_max_full),
+                        r_eff = .lb_truncgpd_rel_ess(ll, n_chains))
   list(elpd = matrixStats::logSumExp(ll) - log(length(ll)),
        mcse = .lb_mcse_log_mean_exp(ll, n_chains),
        mcse_lognormal = .lb_mcse_log_mean_exp(ll, n_chains, form = "lognormal"),
@@ -763,7 +798,11 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
        mcse_truncgpd = tg$mcse, bias_truncgpd = tg$bias,
        k_truncgpd = tg$k,
        mcse_truncgpd_hybrid = tg$mcse_hybrid,
-       bias_truncgpd_hybrid = tg$bias_hybrid)
+       bias_truncgpd_hybrid = tg$bias_hybrid,
+       mcse_truncgpd_sdiv = tg$mcse_sdiv, bias_truncgpd_sdiv = tg$bias_sdiv,
+       mcse_truncgpd_hybrid_sdiv = tg$mcse_hybrid_sdiv,
+       bias_truncgpd_hybrid_sdiv = tg$bias_hybrid_sdiv,
+       rel_ess = tg$r_eff)
 }
 
 # ── IWMM correction of the fold refit (brute_mm) ─────────────────
@@ -881,8 +920,9 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   list(res = res, error = NA_character_)
 }
 
-## RULE B, the per-fold MM escalation trigger. See "RULE B" in the file
-## header for the evidence and the scope.
+## The moment-matching trigger of `brute_mm`, per fold. See "THE
+## MOMENT-MATCHING TRIGGER" in the file header for the evidence and the
+## scope.
 ##
 ##   fire  <=>  |bias_jensen_truncgpd_brute_hybrid| > bias_gate
 ##              OR  k_brute > k_gate
@@ -897,9 +937,10 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## passthrough always does.
 ##
 ## The bias input is the hybrid-bound predictor
-## (`bias_jensen_truncgpd_brute_hybrid`).
+## (`bias_jensen_truncgpd_brute_hybrid`), the default column: its MCSE
+## divides by `S relESS`, not by `S` (the `_sdiv` column).
 #' @noRd
-.lb_bf_rule_b <- function(base, cfg) {
+.lb_bf_mm_trigger <- function(base, cfg) {
   b <- suppressWarnings(as.numeric(base$bias_truncgpd_hybrid %||% NA_real_))
   k <- suppressWarnings(as.numeric(base$k %||% NA_real_))
   isTRUE(is.finite(b) && abs(b) > cfg$bias_gate) ||
@@ -933,10 +974,10 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   base <- .lb_bf_fold(ad, spec, fold, rep_id, sampling, memo, who, full)
   out <- list(status = "not_fired", base = base, mm = NULL,
               k_w = NA_real_, k_F = NA_real_, error = NA_character_)
-  ## Safe folds pass through with no iwmm call. A fold is safe when rule B
-  ## does not fire: the truncGPD Jensen bias predictor is small and the
+  ## Safe folds pass through with no iwmm call. A fold is safe when the
+  ## moment-matching trigger does not fire: the truncGPD Jensen bias predictor is small and the
   ## raw summand's Pareto-k is not extreme.
-  if (!.lb_bf_rule_b(base, cfg)) return(out)
+  if (!.lb_bf_mm_trigger(base, cfg)) return(out)
 
   .lb_require_fit(base$bundle, sprintf("fold %s", format(fold)), who, spec$id)
   upars <- ad$unconstrain(base$bundle)
@@ -964,27 +1005,34 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   ll_at_mm <- if (is.null(ll_mm)) ll_at else function(draws) ll_mm
   ## The truncGPD pair of the post-MM IS summand `w_s p(y | theta'_s)`,
   ## i.e. `log_weights + log_lik` at the post-MM draws, with `p_max = Inf`
-  ## and no hybrid bound: the weight has no upper bound.
+  ## and no hybrid bound: the weight has no upper bound. Its relESS is
+  ## that of the influence series of the weighted estimate (the iwmm
+  ## weights and the post-MM log-likelihood).
   tg_mm <- if (!is.null(ll_mm) && length(ll_mm) == length(res$log_weights))
-    .lb_bf_truncgpd(as.numeric(res$log_weights) + ll_mm)
-  else .lb_bf_truncgpd(numeric(0))
+    .lb_bf_truncgpd(as.numeric(res$log_weights) + ll_mm,
+                    r_eff = .lb_truncgpd_rel_ess(
+                      ll_mm, base$n_chains,
+                      log_w = as.numeric(res$log_weights)))
+  else .lb_bf_truncgpd(numeric(0), r_eff = NA_real_)
   out$mm <- list(elpd = log(as.numeric(res$expectation)),
                  mcse = .lb_mcse_iwmm(res, ll_at_mm, base$n_chains),
                  mcse_lognormal = .lb_mcse_iwmm(res, ll_at_mm, base$n_chains,
                                                 form = "lognormal"),
                  mcse_truncgpd = tg_mm$mcse, bias_truncgpd = tg_mm$bias,
-                 k_truncgpd = tg_mm$k)
+                 mcse_truncgpd_sdiv = tg_mm$mcse_sdiv,
+                 bias_truncgpd_sdiv = tg_mm$bias_sdiv,
+                 k_truncgpd = tg_mm$k, rel_ess = tg_mm$r_eff)
   out
 }
 
 ## The escalation decision of `brute_mm`:
 ## trigger, then check that the post-MM Pareto-k is at most `loo_kf`.
 ##
-##   use_mm  <=>  rule B fires  AND  k_F <= loo_kf
+##   use_mm  <=>  the trigger fires  AND  k_F <= loo_kf
 ##
 ## The safety part is the only part this function evaluates, because
-## `r$status == "fired"` already means that rule B fired
-## ([.lb_bf_rule_b()]).
+## `r$status == "fired"` already means that the trigger fired
+## ([.lb_bf_mm_trigger()]).
 ##
 ## Without the safety check, MM over-corrects roaches by about -13 nat:
 ## on those folds the trigger fires and `k_F` stays at 1.31 to 3.81, so
@@ -1088,8 +1136,10 @@ est_cvbridge_mmall <- function(ad, spec, full, fold, config, rep_id, sampling,
 ## `mcse_brute` is the delta-form MCSE with uniform weights, and
 ## `mcse_brute_lognormal` its loo Eq. 6 variant.
 ## `k_brute` and the `*_truncgpd_brute` and `*_truncgpd_brute_hybrid`
-## columns are the tail diagnostics of the same vector. The `brute_mm`
-## rule-B trigger reads `k_brute` and `bias_jensen_truncgpd_brute_hybrid`.
+## columns are the tail diagnostics of the same vector; the `_sdiv`
+## columns are the truncGPD pair with the divisor `S`. The
+## moment-matching trigger of `brute_mm` reads `k_brute` and
+## `bias_jensen_truncgpd_brute_hybrid`.
 ## The frame stores them because the audit can apply another threshold
 ## only to a diagnostic that is in the frame.
 #' @noRd
@@ -1103,20 +1153,26 @@ est_brute <- function(ad, spec, full, fold, config, rep_id, sampling,
     mcse_brute_lognormal = as.numeric(r$mcse_lognormal),
     k_brute = as.numeric(r$k),
     bias_jensen_truncgpd_brute = as.numeric(r$bias_truncgpd),
+    bias_jensen_truncgpd_brute_sdiv = as.numeric(r$bias_truncgpd_sdiv),
     mcse_truncgpd_brute = as.numeric(r$mcse_truncgpd),
+    mcse_truncgpd_brute_sdiv = as.numeric(r$mcse_truncgpd_sdiv),
     bias_jensen_truncgpd_brute_hybrid = as.numeric(r$bias_truncgpd_hybrid),
+    bias_jensen_truncgpd_brute_hybrid_sdiv =
+      as.numeric(r$bias_truncgpd_hybrid_sdiv),
     mcse_truncgpd_brute_hybrid = as.numeric(r$mcse_truncgpd_hybrid),
-    k_truncgpd_brute = as.numeric(r$k_truncgpd)),
+    mcse_truncgpd_brute_hybrid_sdiv = as.numeric(r$mcse_truncgpd_hybrid_sdiv),
+    k_truncgpd_brute = as.numeric(r$k_truncgpd),
+    rel_ess_truncgpd_brute = as.numeric(r$rel_ess)),
     "brute")
 }
 
-## The fold refit plus an IWMM correction, triggered by rule B
-## ([.lb_bf_rule_b()]) and kept only when the post-MM check passes
+## The fold refit plus an IWMM correction, triggered by the
+## moment-matching trigger ([.lb_bf_mm_trigger()]) and kept only when the post-MM check passes
 ## ([.lb_bf_mm_applied()]). A fold that does not fire is a passthrough:
 ## the values are the plain brute-force ones, with no iwmm call.
 ##
 ## `*_brute_mm` is the checked result. `*_brute_mmraw` is the MM value
-## on every fold where rule B fired, without the check: the audit
+## on every fold where the trigger fired, without the check: the audit
 ## scores it as the derived row `brute_mmraw`.
 #' @noRd
 est_brute_mm <- function(ad, spec, full, fold, config, rep_id, sampling,
@@ -1145,6 +1201,9 @@ est_brute_mm <- function(ad, spec, full, fold, config, rep_id, sampling,
     mcse_brute_mmraw_lognormal = as.numeric(use$mcse_lognormal %||% NA_real_),
     k_brute_mmraw = .lb_bf_mm_reported_k(r),
     bias_jensen_truncgpd_brute_mmraw = na_if_not(r$mm$bias_truncgpd),
+    bias_jensen_truncgpd_brute_mmraw_sdiv = na_if_not(r$mm$bias_truncgpd_sdiv),
     mcse_truncgpd_brute_mmraw = na_if_not(r$mm$mcse_truncgpd),
-    k_truncgpd_brute_mmraw = na_if_not(r$mm$k_truncgpd)), "brute_mm")
+    mcse_truncgpd_brute_mmraw_sdiv = na_if_not(r$mm$mcse_truncgpd_sdiv),
+    k_truncgpd_brute_mmraw = na_if_not(r$mm$k_truncgpd),
+    rel_ess_truncgpd_brute_mmraw = na_if_not(r$mm$rel_ess)), "brute_mm")
 }

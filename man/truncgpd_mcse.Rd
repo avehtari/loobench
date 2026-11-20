@@ -4,7 +4,7 @@
 \alias{truncgpd_mcse}
 \title{Pareto-corrected (truncGPD) MCSE and Jensen bias of \code{log(mean(exp(x)))}}
 \usage{
-truncgpd_mcse(log_lik, p_max = Inf, p_max_alt = NULL, caps = NULL)
+truncgpd_mcse(log_lik, p_max = Inf, p_max_alt = NULL, caps = NULL, r_eff = 1)
 }
 \arguments{
 \item{log_lik}{numeric S-vector of raw per-draw log-likelihood values.
@@ -24,6 +24,14 @@ draws, \code{(1 - 0.95^(1/M))^(-k)}, with the tail length
 cap \code{tau_M} of the main fields.  \code{"s_pow_k"} is the cap \code{S^k}.  Each
 rule uses the same GPD fit and the same bounds, and adds eight fields
 with the suffix \verb{_<rule>}.  \code{NULL} (the default) adds no field.}
+
+\item{r_eff}{relative efficiency \code{ESS / S} of the summand, one
+positive number.  It divides the draw count in the variance:
+\verb{mcse_log = sqrt(v_total / (S r_eff)) / mu_total}, so every MCSE
+field is \code{1 / sqrt(r_eff)} and every leading-order bias field
+\code{1 / r_eff} times its value at \code{r_eff = 1}.  The tail length \code{M}, the
+cap \code{tau_M} and the higher-order Jensen fields do not change.  The
+default 1 gives the plain-\code{S} value.}
 }
 \value{
 list of 17 fields, plus eight fields per rule of \code{caps}.  The

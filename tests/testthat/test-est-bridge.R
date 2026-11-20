@@ -523,19 +523,19 @@ test_that("a drop-rows fold bundle is refused, not silently mis-indexed", {
 lb_toy_loglik <- function(u, y) stats::dnorm(y, u[, 1L], exp(u[, 2L]),
                                              log = TRUE)
 
-test_that("a fold that rule B does not fire on passes through to brute", {
+test_that("a fold where the moment-matching trigger does not fire passes through to brute", {
   p <- lb_pair(S = 800L)
   y <- 1.4
   ll_mat <- matrix(lb_toy_loglik(p$fold$upars, y), ncol = 1L)
   fold <- lb_norm_bundle(p$fold, target = 1L, log_lik = ll_mat)
   full <- lb_norm_bundle(p$full)
-  ## No `log_lik_upars` member: if rule B fired, the call would fail.
+  ## No `log_lik_upars` member: if the trigger fired, the call would fail.
   ad <- lb_pair_adapter(fold, n_obs = 1L)
   spec <- resolve_model("sleep")
   memo <- memo_new()
   bf <- est_brute(ad, spec, full, 1L, list(), 1L, lb_sampling4, memo)
-  ## Both rule-B thresholds at Inf switch the MM rescue off: rule B fires
-  ## on no fold.
+  ## Both trigger thresholds at Inf switch the MM rescue off: the trigger
+  ## fires on no fold.
   mm <- est_brute_mm(ad, spec, full, 1L,
                      list(bias_gate = Inf, k_gate = Inf), 1L,
                      lb_sampling4, memo)
@@ -549,6 +549,12 @@ test_that("a fold that rule B does not fire on passes through to brute", {
   expect_true(is.na(mm$bias_jensen_truncgpd_brute_mmraw))
   expect_true(is.na(mm$mcse_truncgpd_brute_mmraw))
   expect_true(is.na(mm$k_truncgpd_brute_mmraw))
+  expect_true(is.na(mm$rel_ess_truncgpd_brute_mmraw))
+  ## The relESS column of `brute` is `(mcse_sdiv / mcse)^2`.
+  expect_true(is.finite(bf$rel_ess_truncgpd_brute))
+  expect_equal(bf$rel_ess_truncgpd_brute,
+               (bf$mcse_truncgpd_brute_sdiv / bf$mcse_truncgpd_brute)^2,
+               tolerance = 1e-12)
   ## The passthrough reports the pre-MM diagnostic.
   expect_equal(mm$k_brute_mmraw, .lb_bf_fold(ad, spec, 1L, 1L,
                                                 lb_sampling4, memo)$k,
@@ -577,19 +583,24 @@ test_that("the memoized brute-force fold keeps its bounds for the draws sidecar"
   expect_equal(d$brute$log_lik, as.numeric(ll_fold))
   expect_equal(d$brute$p_max, 0.7)
   expect_equal(d$brute$p_max_full, exp(max(ll_full)))
-  ## The hybrid bound of the stored values gives the stored predictor.
+  ## The hybrid bound of the stored values gives the stored predictor:
+  ## the plain-S fit is the `_sdiv` value, and the relESS of the stored
+  ## log-likelihood gives the default value.
   tg <- truncgpd_mcse(d$brute$log_lik, p_max = d$brute$p_max,
                       p_max_alt = .lb_hybrid_bound(d$brute$p_max,
                                                    d$brute$p_max_full))
   expect_equal(tg$bias_jensen_truncgpd_hybrid,
+               r$bias_truncgpd_hybrid_sdiv, tolerance = 1e-12)
+  expect_equal(tg$bias_jensen_truncgpd_hybrid /
+                 .lb_truncgpd_rel_ess(d$brute$log_lik, r$n_chains),
                r$bias_truncgpd_hybrid, tolerance = 1e-12)
 })
 
-test_that("the brute_mmraw trigger is rule B, on the two stored columns", {
-  ## Rule B (`METHODS.md` §11.2):
-  ##   fire <=> |bias_jensen_truncgpd_brute| > 1 OR k_brute > 1
-  ## Rule A (`k > 0.7`) is not used: it fires unnecessarily on the
-  ## `0.7 < k <= 1` folds the truncGPD correction quantifies as safe.
+test_that("the moment-matching trigger reads the two stored columns", {
+  ## The trigger (`METHODS.md` §7.2):
+  ##   fire <=> |bias_jensen_truncgpd_brute_hybrid| > 1 OR k_brute > 1
+  ## A trigger on `k > 0.7` alone is not used: it fires unnecessarily on
+  ## the `0.7 < k <= 1` folds the truncGPD correction quantifies as safe.
   cfg <- .lb_bf_config(list())
   expect_equal(cfg$bias_gate, 1)
   expect_equal(cfg$k_gate, 1)
@@ -597,35 +608,114 @@ test_that("the brute_mmraw trigger is rule B, on the two stored columns", {
   ## the physical one is ignored.
   base <- function(bias, k) list(bias_truncgpd_hybrid = bias,
                                  bias_truncgpd = -99, k = k)
-  ## Neither condition: no fire. This is the rule-A/rule-B difference,
-  ## because rule A fires at k = 0.9.
-  expect_false(.lb_bf_rule_b(base(-0.2, 0.9), cfg))
-  expect_false(.lb_bf_rule_b(base(-0.99, 0.99), cfg))
+  ## Neither condition: no fire, also at k = 0.9, where a trigger on
+  ## `k > 0.7` alone would fire.
+  expect_false(.lb_bf_mm_trigger(base(-0.2, 0.9), cfg))
+  expect_false(.lb_bf_mm_trigger(base(-0.99, 0.99), cfg))
   ## The bias condition alone, at a low k.
-  expect_true(.lb_bf_rule_b(base(-1.01, 0.1), cfg))
+  expect_true(.lb_bf_mm_trigger(base(-1.01, 0.1), cfg))
   ## It is on the absolute value: the predictor is normally negative.
-  expect_true(.lb_bf_rule_b(base(1.5, 0.1), cfg))
+  expect_true(.lb_bf_mm_trigger(base(1.5, 0.1), cfg))
   ## The k condition alone, at a small bias. This is the condition that
   ## escalates extreme-tail folds independently of the predictor, whose
   ## magnitude is only rank-reliable at extreme k.
-  expect_true(.lb_bf_rule_b(base(-0.01, 1.01), cfg))
+  expect_true(.lb_bf_mm_trigger(base(-0.01, 1.01), cfg))
   ## Neither threshold is inclusive.
-  expect_false(.lb_bf_rule_b(base(-1, 1), cfg))
+  expect_false(.lb_bf_mm_trigger(base(-1, 1), cfg))
   ## A missing input contributes FALSE on its own side; both missing
   ## never fires, and the plain brute value is then reported.
-  expect_true(.lb_bf_rule_b(base(NA_real_, 2), cfg))
-  expect_true(.lb_bf_rule_b(base(-3, NA_real_), cfg))
-  expect_false(.lb_bf_rule_b(base(NA_real_, NA_real_), cfg))
-  expect_false(.lb_bf_rule_b(base(NULL, NULL), cfg))
+  expect_true(.lb_bf_mm_trigger(base(NA_real_, 2), cfg))
+  expect_true(.lb_bf_mm_trigger(base(-3, NA_real_), cfg))
+  expect_false(.lb_bf_mm_trigger(base(NA_real_, NA_real_), cfg))
+  expect_false(.lb_bf_mm_trigger(base(NULL, NULL), cfg))
   ## The two test settings the file uses.
-  expect_true(.lb_bf_rule_b(base(-0.01, 0.01),
-                            .lb_bf_config(list(bias_gate = -1))))
-  expect_false(.lb_bf_rule_b(base(-99, 99),
-                             .lb_bf_config(list(bias_gate = Inf,
-                                                k_gate = Inf))))
+  expect_true(.lb_bf_mm_trigger(base(-0.01, 0.01),
+                                .lb_bf_config(list(bias_gate = -1))))
+  expect_false(.lb_bf_mm_trigger(base(-99, 99),
+                                 .lb_bf_config(list(bias_gate = Inf,
+                                                    k_gate = Inf))))
   ## `loo_kf` is not a `brute_mmraw` registry parameter; it is
   ## this module's default and only the post-MM check uses it.
   expect_equal(cfg$loo_kf, 0.7)
+})
+
+## An autocorrelated held-out log-likelihood vector of 4 chain-major
+## chains: relESS about 0.65, a hybrid ESS bias below -1 and an `_sdiv`
+## bias above -1.
+lb_relss_case <- function() {
+  set.seed(1L)
+  ll <- 2.8 * as.numeric(stats::arima.sim(list(ar = 0.97), 4000L))
+  list(ll = ll, p_max_full = 2 * exp(max(ll)))
+}
+
+test_that("the brute truncGPD pair divides by S relESS; _sdiv divides by S", {
+  cs <- lb_relss_case()
+  st <- .lb_bf_vector_stats(cs$ll, 4L, p_max = Inf, p_max_full = cs$p_max_full)
+  ## relESS, computed independently: the by-chain ESS of the likelihood
+  ## values (the influence of a plain mean is linear in them), clipped.
+  g <- exp(cs$ll - max(cs$ll))
+  r <- posterior::ess_basic(matrix(g, ncol = 4L)) / length(g)
+  r <- max(min(r, 1), 1e-3)
+  expect_equal(st$rel_ess, r, tolerance = 1e-10)
+  expect_lt(r, 1)
+  ## The default MCSE is the `_sdiv` MCSE times 1 / sqrt(relESS), and the
+  ## default bias is the `_sdiv` bias divided by relESS.
+  expect_equal(st$mcse_truncgpd_hybrid, st$mcse_truncgpd_hybrid_sdiv / sqrt(r),
+               tolerance = 1e-12)
+  expect_equal(st$bias_truncgpd_hybrid, st$bias_truncgpd_hybrid_sdiv / r,
+               tolerance = 1e-12)
+  expect_equal(st$mcse_truncgpd, st$mcse_truncgpd_sdiv / sqrt(r),
+               tolerance = 1e-12)
+  expect_equal(st$bias_truncgpd, st$bias_truncgpd_sdiv / r, tolerance = 1e-12)
+  ## The relESS column of a method: `(mcse_sdiv / mcse)^2`.
+  cols <- .lb_bf_int_columns(st, "brute_int_an")
+  expect_equal(cols$rel_ess_truncgpd_brute_int_an, r, tolerance = 1e-10)
+  for (b in c("", "_hybrid"))
+    expect_equal(cols$rel_ess_truncgpd_brute_int_an,
+                 (cols[[sprintf("mcse_truncgpd_brute_int_an%s_sdiv", b)]] /
+                    cols[[sprintf("mcse_truncgpd_brute_int_an%s", b)]])^2,
+                 tolerance = 1e-12)
+  ## The `_sdiv` pair is the plain-S truncGPD pair, and the default pair
+  ## is `truncgpd_mcse(r_eff = relESS)`.
+  hb <- .lb_hybrid_bound(Inf, cs$p_max_full)
+  d1 <- truncgpd_mcse(cs$ll, p_max = Inf, p_max_alt = hb)
+  dr <- truncgpd_mcse(cs$ll, p_max = Inf, p_max_alt = hb, r_eff = r)
+  expect_identical(st$mcse_truncgpd_hybrid_sdiv, d1$mcse_truncgpd_hybrid)
+  expect_identical(st$bias_truncgpd_hybrid_sdiv, d1$bias_jensen_truncgpd_hybrid)
+  expect_equal(st$mcse_truncgpd_hybrid, dr$mcse_truncgpd_hybrid, tolerance = 1e-12)
+  expect_equal(st$bias_truncgpd_hybrid, dr$bias_jensen_truncgpd_hybrid,
+               tolerance = 1e-12)
+  ## `r_eff` changes no other field.
+  expect_identical(dr$k_truncgpd, d1$k_truncgpd)
+  expect_identical(dr$tau_eff_hybrid, d1$tau_eff_hybrid)
+  expect_identical(dr$bias_jensen_higher_truncgpd_hybrid,
+                   d1$bias_jensen_higher_truncgpd_hybrid)
+  expect_error(truncgpd_mcse(cs$ll, r_eff = 0), "r_eff")
+  ## A chain count that does not divide S gives one chain.
+  expect_equal(.lb_truncgpd_rel_ess(cs$ll[-1L], 4L),
+               .lb_truncgpd_rel_ess(cs$ll[-1L], 1L), tolerance = 1e-15)
+})
+
+test_that("the moment-matching trigger reads the ESS bias, not the _sdiv bias", {
+  ## On this fold only the ESS bias is beyond the bias gate. With the k
+  ## condition off, the trigger fires on the bias condition alone.
+  cs <- lb_relss_case()
+  st <- .lb_bf_vector_stats(cs$ll, 4L, p_max = Inf, p_max_full = cs$p_max_full)
+  expect_lt(st$bias_truncgpd_hybrid, -1)
+  expect_gt(st$bias_truncgpd_hybrid_sdiv, -1)
+  cfg <- .lb_bf_config(list(k_gate = Inf))
+  expect_true(.lb_bf_mm_trigger(st, cfg))
+  ## The same fold with the `_sdiv` value in the default field does not
+  ## fire.
+  st_s <- utils::modifyList(st, list(bias_truncgpd_hybrid =
+                                       st$bias_truncgpd_hybrid_sdiv))
+  expect_false(.lb_bf_mm_trigger(st_s, cfg))
+  ## The audit re-derivation reads the default column of a frame.
+  df <- data.frame(bias_jensen_truncgpd_brute_hybrid = st$bias_truncgpd_hybrid,
+                   bias_jensen_truncgpd_brute_hybrid_sdiv =
+                     st$bias_truncgpd_hybrid_sdiv,
+                   k_brute = 0.5)
+  expect_true(.lb_au_brute_mm_trigger(df)$fired)
   expect_null(METHOD_REGISTRY$brute_mm$config$loo_kf)
   expect_null(METHOD_REGISTRY$brute_mm$config$mm_gate)
 })

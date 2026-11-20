@@ -18,7 +18,11 @@ name alone.
 \details{
 \code{gap_cvbridge} is the cross-density gap in nats, not a Pareto-k, and
 \code{bias_jensen_truncgpd_brute} is the truncGPD
-Jensen bias predictor that the \code{brute_mm} rule-B trigger reads.
+Jensen bias predictor that the moment-matching trigger of \code{brute_mm}
+reads.  The \verb{_sdiv} columns of the brute-force truncGPD pair divide the
+variance by \code{S}; the default columns divide by \verb{S relESS}.
 \verb{n_lp_inf_<id>} is the count of log-density evaluations that moment
 matching mapped to \code{-Inf} (\verb{psis_mm_int_<mode>}).
+\verb{rel_ess_truncgpd_<id>} is the relESS of a brute-force truncGPD pair:
+the default MCSE is the \verb{_sdiv} MCSE divided by its square root.
 }

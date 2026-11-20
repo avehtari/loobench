@@ -386,7 +386,8 @@ test_that("compose_hybrids leaves psis_mm and brute_mm to their estimators", {
   ## `psis_mm` and `brute_mm` are estimators; no composite column appears.
   expect_false("elpd_hyb_psis_mm" %in% names(out))
   expect_false("elpd_brute_mm" %in% names(out))
-  ## A frame without the stored flag: rule B alone. k_brute > 1 is FALSE
+  ## A frame without the stored flag: the moment-matching trigger
+  ## alone. k_brute > 1 is FALSE
   ## on both folds, |bias| > 1 on fold 2 only.
   expect_identical(.lb_brute_mm_applied(df)$applied, c(FALSE, TRUE))
 })
@@ -773,7 +774,7 @@ test_that("the bridge arms flag on their own trust gate", {
   expect_equal(.lb_flag_rate(df, "cvbridge")$pct, 75)
 })
 
-test_that("brute uses the dangerous-fold rule with a rule-A fallback", {
+test_that("brute uses the dangerous-fold rule with a k_brute > 0.7 fallback", {
   df <- data.frame(k_brute = c(0.9, 0.9, 0.2, 0.2),
                    bias_jensen_truncgpd_brute = c(2, 0.1, 2, 0.1))
   f <- .lb_flag_rate(df, "brute")

@@ -87,14 +87,19 @@ METHOD_PROGRAM_ROLES <- c("mixis", "int", "isc", "marg")
 #'
 #' `gap_cvbridge` is the cross-density gap in nats, not a Pareto-k, and
 #' `bias_jensen_truncgpd_brute` is the truncGPD
-#' Jensen bias predictor that the `brute_mm` rule-B trigger reads.
+#' Jensen bias predictor that the moment-matching trigger of `brute_mm`
+#' reads.  The `_sdiv` columns of the brute-force truncGPD pair divide the
+#' variance by `S`; the default columns divide by `S relESS`.
 #' `n_lp_inf_<id>` is the count of log-density evaluations that moment
 #' matching mapped to `-Inf` (`psis_mm_int_<mode>`).
+#' `rel_ess_truncgpd_<id>` is the relESS of a brute-force truncGPD pair:
+#' the default MCSE is the `_sdiv` MCSE divided by its square root.
 #'
 #' @format Character vector.
 #' @export
 METHOD_COLUMN_PREFIXES <- c("elpd_", "mcse_", "k_", "k_w_", "k_F_",
-                            "gap_", "bias_", "mm_", "la_isc_", "n_lp_inf_")
+                            "gap_", "bias_", "mm_", "la_isc_", "n_lp_inf_",
+                            "rel_ess_")
 
 ## The default ISC configuration (METHODS.md §8.6): 64 IS points per
 ## estimate, rank-1 lattice with tent transform, 2 random-shift
@@ -429,15 +434,22 @@ METHOD_REGISTRY <- .method_registry(
     ## threshold rule emits the diagnostic that made the decision, so the
     ## audit can apply another threshold without a re-run.
     ## The `_hybrid` pair is the truncGPD pair at the hybrid bound: the
-    ## bias predictor and the `brute_mm` rule-B input.
+    ## bias predictor and the bias input of the moment-matching trigger
+    ## of `brute_mm`. The truncGPD MCSE divides the variance by
+    ## `S relESS` (relESS: the relative by-chain ESS of the likelihood
+    ## values); the `_sdiv` columns are the same pair with the divisor `S`.
+    ## `rel_ess_truncgpd_brute` is that relESS, so the default MCSE is
+    ## `mcse_sdiv / sqrt(rel_ess)`.
     ## `k_truncgpd_brute` is the k of the dangerous-fold rule.
     ## `mcse_brute_lognormal` is the loo Eq. 6 variant of `mcse_brute`.
     columns = c("elpd_brute", "mcse_brute", "mcse_brute_lognormal", "k_brute",
-                "bias_jensen_truncgpd_brute",
-                "mcse_truncgpd_brute",
+                "bias_jensen_truncgpd_brute", "bias_jensen_truncgpd_brute_sdiv",
+                "mcse_truncgpd_brute", "mcse_truncgpd_brute_sdiv",
                 "bias_jensen_truncgpd_brute_hybrid",
-                "mcse_truncgpd_brute_hybrid",
-                "k_truncgpd_brute"),
+                "bias_jensen_truncgpd_brute_hybrid_sdiv",
+                "mcse_truncgpd_brute_hybrid", "mcse_truncgpd_brute_hybrid_sdiv",
+                "k_truncgpd_brute",
+                "rel_ess_truncgpd_brute"),
     needs = "fold_refit",
     cost = "slow",
     description = "Exact CV by refitting the model on the training set"),
@@ -446,7 +458,8 @@ METHOD_REGISTRY <- .method_registry(
     id = "brute_mm", family = "brute",
     estimate = est_ref("brute_mm"),
     ## The first five columns are the checked result: the MM value where
-    ## rule B fired and the post-MM check passed, the `brute` value
+    ## the moment-matching trigger fired and the post-MM check passed, the
+    ## `brute` value
     ## elsewhere. The `*_brute_mmraw` columns are the unchecked MM value
     ## (the derived audit row `brute_mmraw`); the post-MM truncGPD pair
     ## and its k are NA on the folds where MM did not run. The audit reads
@@ -456,12 +469,14 @@ METHOD_REGISTRY <- .method_registry(
                 "elpd_brute_mmraw", "mcse_brute_mmraw",
                 "mcse_brute_mmraw_lognormal", "k_brute_mmraw",
                 "bias_jensen_truncgpd_brute_mmraw",
-                "mcse_truncgpd_brute_mmraw",
-                "k_truncgpd_brute_mmraw"),
+                "bias_jensen_truncgpd_brute_mmraw_sdiv",
+                "mcse_truncgpd_brute_mmraw", "mcse_truncgpd_brute_mmraw_sdiv",
+                "k_truncgpd_brute_mmraw",
+                "rel_ess_truncgpd_brute_mmraw"),
     needs = "fold_refit",
     ## The moment matching is `iwmm::moment_match()`.
     dev_deps = "iwmm",
-    ## Rule B: MM is applied when
+    ## The moment-matching trigger: MM is applied when
     ## `|bias_jensen_truncgpd_brute_hybrid| > bias_gate` or
     ## `k_brute > k_gate`. A plain `k_brute > 0.7` rule
     ## flags too many folds: the truncGPD correction quantifies many
@@ -470,7 +485,7 @@ METHOD_REGISTRY <- .method_registry(
     ## check uses `LB_BF_DEFAULTS$loo_kf` (0.7).
     config = list(bias_gate = 1, k_gate = 1),
     cost = "slow",
-    description = "Fold refit plus IWMM correction (rule B and post-MM check)"),
+    description = "Fold refit plus IWMM correction (trigger and post-MM check)"),
 
   ## ── PSIS ───────────────────────────────────────────────────────────
   method_entry(
@@ -681,10 +696,14 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_brute_int_an", "mcse_brute_int_an",
                 "mcse_brute_int_an_lognormal", "k_brute_int_an",
                 "bias_jensen_truncgpd_brute_int_an",
-                "mcse_truncgpd_brute_int_an",
+                "bias_jensen_truncgpd_brute_int_an_sdiv",
+                "mcse_truncgpd_brute_int_an", "mcse_truncgpd_brute_int_an_sdiv",
                 "bias_jensen_truncgpd_brute_int_an_hybrid",
+                "bias_jensen_truncgpd_brute_int_an_hybrid_sdiv",
                 "mcse_truncgpd_brute_int_an_hybrid",
-                "k_truncgpd_brute_int_an"),
+                "mcse_truncgpd_brute_int_an_hybrid_sdiv",
+                "k_truncgpd_brute_int_an",
+                "rel_ess_truncgpd_brute_int_an"),
     needs = "fold_refit", requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "an"), cost = "slow",
@@ -696,10 +715,14 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_brute_int_qu", "mcse_brute_int_qu",
                 "mcse_brute_int_qu_lognormal", "k_brute_int_qu",
                 "bias_jensen_truncgpd_brute_int_qu",
-                "mcse_truncgpd_brute_int_qu",
+                "bias_jensen_truncgpd_brute_int_qu_sdiv",
+                "mcse_truncgpd_brute_int_qu", "mcse_truncgpd_brute_int_qu_sdiv",
                 "bias_jensen_truncgpd_brute_int_qu_hybrid",
+                "bias_jensen_truncgpd_brute_int_qu_hybrid_sdiv",
                 "mcse_truncgpd_brute_int_qu_hybrid",
-                "k_truncgpd_brute_int_qu"),
+                "mcse_truncgpd_brute_int_qu_hybrid_sdiv",
+                "k_truncgpd_brute_int_qu",
+                "rel_ess_truncgpd_brute_int_qu"),
     needs = "fold_refit", requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "qu"), cost = "slow",
@@ -711,10 +734,14 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_brute_int_la", "mcse_brute_int_la",
                 "mcse_brute_int_la_lognormal", "k_brute_int_la",
                 "bias_jensen_truncgpd_brute_int_la",
-                "mcse_truncgpd_brute_int_la",
+                "bias_jensen_truncgpd_brute_int_la_sdiv",
+                "mcse_truncgpd_brute_int_la", "mcse_truncgpd_brute_int_la_sdiv",
                 "bias_jensen_truncgpd_brute_int_la_hybrid",
+                "bias_jensen_truncgpd_brute_int_la_hybrid_sdiv",
                 "mcse_truncgpd_brute_int_la_hybrid",
-                "k_truncgpd_brute_int_la"),
+                "mcse_truncgpd_brute_int_la_hybrid_sdiv",
+                "k_truncgpd_brute_int_la",
+                "rel_ess_truncgpd_brute_int_la"),
     needs = "fold_refit", requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "la"), cost = "slow",
@@ -731,10 +758,15 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_brute_int_la_isc", "mcse_brute_int_la_isc",
                 "mcse_brute_int_la_isc_lognormal", "k_brute_int_la_isc",
                 "bias_jensen_truncgpd_brute_int_la_isc",
+                "bias_jensen_truncgpd_brute_int_la_isc_sdiv",
                 "mcse_truncgpd_brute_int_la_isc",
+                "mcse_truncgpd_brute_int_la_isc_sdiv",
                 "bias_jensen_truncgpd_brute_int_la_isc_hybrid",
+                "bias_jensen_truncgpd_brute_int_la_isc_hybrid_sdiv",
                 "mcse_truncgpd_brute_int_la_isc_hybrid",
-                "k_truncgpd_brute_int_la_isc"),
+                "mcse_truncgpd_brute_int_la_isc_hybrid_sdiv",
+                "k_truncgpd_brute_int_la_isc",
+                "rel_ess_truncgpd_brute_int_la_isc"),
     needs = "fold_refit", requires_program = "isc", fold_kinds = "logo",
     ## The ISC shells declare the brms data block (`N_1`, `J_1`, `Z_1_*`,
     ## `Xc`), so the method exists on brms cells only.
@@ -748,10 +780,14 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_brute_marg", "mcse_brute_marg",
                 "mcse_brute_marg_lognormal", "k_brute_marg",
                 "bias_jensen_truncgpd_brute_marg",
-                "mcse_truncgpd_brute_marg",
+                "bias_jensen_truncgpd_brute_marg_sdiv",
+                "mcse_truncgpd_brute_marg", "mcse_truncgpd_brute_marg_sdiv",
                 "bias_jensen_truncgpd_brute_marg_hybrid",
+                "bias_jensen_truncgpd_brute_marg_hybrid_sdiv",
                 "mcse_truncgpd_brute_marg_hybrid",
-                "k_truncgpd_brute_marg"),
+                "mcse_truncgpd_brute_marg_hybrid_sdiv",
+                "k_truncgpd_brute_marg",
+                "rel_ess_truncgpd_brute_marg"),
     needs = "marginal_fit", requires_program = "marg", fold_kinds = "logo",
     classes = "brms", cost = "slow",
     description = "Brute force on the fold refit of the marginal model"),
