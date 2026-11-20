@@ -265,8 +265,8 @@ test_that("psis_truncgpd_bias(reff = \"lik\") gives the likelihood-ESS value", {
 # ── PSIS per-fold MCSE ───────────────────────────────────────────────
 
 ## Two log-likelihood columns with a chain-major layout of 4 chains. In
-## column 1 the first chain has a shifted mean, so a chain-aware ESS is
-## smaller than the ESS of the whole series as one chain.
+## column 1 the first chain has a shifted mean, so the chain-aware ESS
+## differs from the ESS of the whole series as one chain.
 rg_psis_infl_case <- function() {
   set.seed(21L)
   S <- 4000L
@@ -286,34 +286,24 @@ rg_psis_infl_case <- function() {
 
 rg_clip <- function(e) if (is.finite(e) && e > 0) max(min(e, 1), 1e-3) else 1
 
-test_that("psis_elpd_fold mcse uses the chain-aware ESS of the influence", {
-  skip(paste("`.lb_ij_reff()` passes a 3-d draws_array to",
-             "`posterior::ess_basic()`, which flattens it to one chain, so",
-             "the chain layout has no effect on the ESS"))
-  cs <- rg_psis_infl_case()
-  d <- psis_elpd_fold(cs$ll, n_chains = cs$n_chains)
-  for (i in 1:2) {
-    infl <- cs$infl[[i]]
-    r <- rg_clip(posterior::ess_basic(matrix(infl, ncol = cs$n_chains)) / cs$S)
-    expect_equal(d$r_eff[i], r, tolerance = 1e-10)
-    expect_equal(d$mcse[i], sqrt(sum(infl^2) / r), tolerance = 1e-10)
-  }
-})
-
-test_that("psis_elpd_fold mcse is sqrt(sum L^2 / r_eff) of the PSIS influence", {
-  ## The expected r_eff is the one-chain ESS of the influence series,
-  ## which is what `.lb_ij_reff()` computes for any chain count.
+test_that("psis_elpd_fold mcse is sqrt(sum L^2 / r_eff) with the chain-aware ESS", {
+  ## The expected r_eff is `ess_basic()` of the influence series as an
+  ## iterations x chains matrix.
   cs <- rg_psis_infl_case()
   S <- cs$S
   ll <- cs$ll
   d <- psis_elpd_fold(ll, n_chains = cs$n_chains)
   for (i in 1:2) {
     infl <- cs$infl[[i]]
-    r <- rg_clip(posterior::ess_basic(infl) / S)
+    r <- rg_clip(posterior::ess_basic(matrix(infl, ncol = cs$n_chains)) / S)
     expect_equal(d$mcse[i], sqrt(sum(infl^2) / r), tolerance = 1e-10,
                  info = sprintf("fold %d", i))
     expect_equal(d$r_eff[i], r, tolerance = 1e-10, info = sprintf("fold %d", i))
   }
+  ## The chain layout has an effect: on column 1 (shifted first chain)
+  ## the one-chain ESS of the same series differs by more than 1 %.
+  r1 <- posterior::ess_basic(cs$infl[[1L]]) / S
+  expect_gt(abs(r1 - d$r_eff[1L]) / d$r_eff[1L], 0.01)
   ## The loo variant is loo's r_eff = 1 plug-in, corrected with the
   ## likelihood r_eff.
   expect_equal(d$mcse_loopkg,
@@ -470,7 +460,7 @@ test_that("the delta form of .lb_mcse_log_mean_exp uses the influence r_eff", {
   expect_lt(r, 1)
   expect_equal(.lb_mcse_log_mean_exp(ll, 4L), sqrt(sum(infl^2) / r),
                tolerance = 1e-12)
-  expect_equal(.lb_mcse_log_mean_exp(ll, 4L), 0.097318125742495404,
+  expect_equal(.lb_mcse_log_mean_exp(ll, 4L), 0.096713530390437313,
                tolerance = 1e-12)
 })
 
@@ -516,8 +506,12 @@ test_that(".lb_dup_mcse_weighted_lme gives the uniform-weight value for equal we
 test_that(".lb_ij_reff reproduces the pinned values", {
   set.seed(99L)
   x <- as.numeric(stats::rnorm(800))
-  expect_equal(.lb_ij_reff(x, 4L), 0.83165341536488735, tolerance = 1e-15)
+  ## The chain count enters the ESS: four chains and one chain differ.
+  expect_equal(.lb_ij_reff(x, 4L), 0.84553748017907338, tolerance = 1e-15)
   expect_equal(.lb_ij_reff(x, 1L), 0.83165341536488735, tolerance = 1e-15)
+  expect_equal(.lb_ij_reff(x, 4L),
+               posterior::ess_basic(matrix(x, ncol = 4L)) / length(x),
+               tolerance = 1e-15)
   ## A chain count that does not divide the length is NA, not a guess.
   expect_true(is.na(.lb_ij_reff(x, 3L)))
   expect_true(is.na(.lb_ij_reff(x, NA_integer_)))
@@ -530,13 +524,16 @@ test_that("ij_total_mcse reproduces the pinned values with .lb_ij_reff", {
   set.seed(7L)
   m <- matrix(stats::rnorm(1000 * 3, -2, 0.6), 1000, 3)
   lo <- suppressWarnings(loo::loo(m, r_eff = 1, save_psis = TRUE))
-  expect_equal(ij_total_mcse(m, lo, 4L), 0.03909104340933757,
+  expect_equal(ij_total_mcse(m, lo, 4L), 0.038673798420995192,
                tolerance = 1e-15)
   expect_equal(ij_total_mcse(m, lo, 1L), 0.03909104340933757,
                tolerance = 1e-15)
-  ## The helper produces the correction that it applies. The literal is
-  ## the stored value of a monotone series under four chains.
-  expect_equal(.lb_ij_reff(seq_len(1000), 4L), 0.001183529490230221,
+  ## The helper produces the correction that it applies. The literals are
+  ## the stored values of a monotone series under four chains and one
+  ## chain.
+  expect_equal(.lb_ij_reff(seq_len(1000), 4L), 0.004226315053841921,
+               tolerance = 1e-12)
+  expect_equal(.lb_ij_reff(seq_len(1000), 1L), 0.001183529490230221,
                tolerance = 1e-12)
 })
 

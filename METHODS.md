@@ -142,8 +142,8 @@ Values from identical draws agree to 1e-12 or better.
   `p̂ = Σ_s w_s g_s` (normalized `w`), `c2 = Σ_s L_s²` with the
   influence `L_s = w_s (g_s / p̂ − 1)`, and `r_eff = ESS_basic(L) / S`,
   clipped to `[1e-3, 1]` (1 when the ESS is not available).  The ESS
-  helper takes the chain count but computes the ESS of the whole series
-  as one chain; a chain count that does not divide `S` also gives one
+  uses the chains: `L` is an iterations × chains matrix of the
+  chain-major draws.  A chain count that does not divide `S` gives one
   chain.  For PSIS the fold MCSE equals the per-fold term of the IJ
   total (§10.7) only when `ESS_basic(L) / S ≤ 1` and the chain count
   divides `S`.  When the chain count does not divide `S`, the IJ total
@@ -1478,7 +1478,11 @@ weights `w_{i,s}`, the influence of draw `s` on fold `i` is
     mcse_ij = sqrt(Σ_s ψ_s² / r_eff_ψ),   r_eff_ψ = ESS_basic(ψ) / S
 
 The influences add per draw before squaring, so the covariance between
-folds stays in the total.  If the ESS is not available, the result is
+folds stays in the total.  `ESS_basic(ψ)` uses the chains: `ψ` is an
+iterations × chains matrix of the chain-major draws, and the bridge
+terms `r_eff_ψ` and `r_eff_i` below use the same ESS.  A chain count
+that does not divide `S` makes the ESS not available.  If the ESS is not
+available, the result is
 `sqrt(Σ_s ψ_s²)`; on any failure it is `NA`.  The RSS understates the
 realized cross-rep SD by 1.4 to 2 times (median `mcse/sd` 0.65,
 against 0.93 for the IJ).  The IJ is a variance estimate only.  The

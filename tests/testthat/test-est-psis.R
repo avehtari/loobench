@@ -164,23 +164,7 @@ test_that("mcse_psis is the influence delta form, mcse_psis_loopkg the loo value
                reff_correct_mcse(m_r1, reff_per_obs(ll3, n_chains = 4L)),
                tolerance = 1e-10)
   ## The default: the per-fold influence term from the loo weights, with
-  ## the one-chain ESS of the influence series, which is what
-  ## `.lb_ij_reff()` computes for any chain count.
-  infl <- lb_psis_fold3_influence(f, ref)
-  e <- posterior::ess_basic(infl) / length(infl)
-  r <- if (is.finite(e) && e > 0) max(min(e, 1), 1e-3) else 1
-  expect_equal(out$mcse_psis, sqrt(sum(infl^2) / r), tolerance = 1e-10)
-})
-
-test_that("mcse_psis uses the chain-aware ESS of the influence series", {
-  skip(paste("`.lb_ij_reff()` passes a 3-d draws_array to",
-             "`posterior::ess_basic()`, which flattens it to one chain, so",
-             "the chain layout has no effect on the ESS"))
-  f <- lb_fixture()
-  ad <- lb_adapter(list(data = data.frame(y = f$y)))
-  ref <- suppressWarnings(loo::loo(f$ll, r_eff = 1, save_psis = TRUE))
-  out <- est_psis(ad, resolve_model("sleep"), f$bundle, 3L, list(), 1L,
-                  lb_sampling, memo_new())
+  ## the chain-aware ESS of the influence series (iterations x chains).
   infl <- lb_psis_fold3_influence(f, ref)
   e <- posterior::ess_basic(matrix(infl, ncol = 4L)) / length(infl)
   r <- if (is.finite(e) && e > 0) max(min(e, 1), 1e-3) else 1

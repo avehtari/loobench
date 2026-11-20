@@ -32,10 +32,10 @@ normalized PSIS weights \code{w_s} and \verb{elpd_i = log sum_s w_s exp(ll_\{s,i
 \verb{L_s = w_s (exp(ll_\{s,i\} - elpd_i) - 1)}, and
 \verb{mcse = sqrt(sum_s L_s^2 / r_eff)} with \code{r_eff = ess_basic(L) / S},
 clipped to \verb{[1e-3, 1]} (1 when the ESS is \code{NA}).  The ESS uses the
-whole series as one chain: the current ESS helper does not use the
-chain layout, and a chain count that does not divide \code{S} also gives
-one chain.  The MCSE equals the per-fold term of \code{\link[=ij_total_mcse]{ij_total_mcse()}}
-only when \code{ess_basic(L) / S <= 1} and the chain count divides \code{S}.
+chains: \code{L} is an iterations x chains matrix (chain-major draws).  A
+chain count that does not divide \code{S} gives one chain.  The MCSE equals
+the per-fold term of \code{\link[=ij_total_mcse]{ij_total_mcse()}} only when
+\code{ess_basic(L) / S <= 1} and the chain count divides \code{S}.
 
 \code{mcse_loopkg} is the value of the loo package: the \code{r_eff = 1} plug-in
 corrected with the per-obs \code{r_eff} of the likelihood,

@@ -8,7 +8,7 @@
 ## `.lb_mcse_log_mean_exp()` (the log-mean-exp MCSE with uniform
 ## weights, used by `brute`), `.lb_dup_mcse_weighted_lme()` (the loo
 ## Eq. 6 log-normal form, which gives the `_lognormal` variant columns),
-## `.lb_ij_reff()` (the `ess_basic` relative
+## `.lb_ij_reff()` (the by-chain `ess_basic` relative
 ## efficiency of an influence series, which [ij_total_mcse()],
 ## `.lb_infl_mcse()` and the per-fold bridge IJ terms share) and
 ## `.lb_es_ess_chains()` (the
@@ -40,8 +40,9 @@
 ##   * The per-fold MCSE of a self-normalized log-mean-exp
 ##     `log sum_s w_s g_s` is the delta form `sqrt(c2 / r_eff)`.  `c2` is
 ##     the sum of squares of the influence series
-##     `L_s = w_s (g_s / p_hat - 1)`, and `r_eff` is the relative ESS of
-##     `L`, clipped to `[1e-3, 1]`.  For PSIS this equals the per-fold
+##     `L_s = w_s (g_s / p_hat - 1)`, and `r_eff` is the relative
+##     by-chain ESS of `L`, clipped to `[1e-3, 1]`.  For PSIS this equals
+##     the per-fold
 ##     term of [ij_total_mcse()] when that ratio is at most 1 and the
 ##     chain count divides `S`.  The log-normal form
 ##     `sqrt(log(1 + c2 / r_eff))` and loo's `r_eff` of the likelihood
@@ -199,13 +200,12 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
 #' `r_eff = 1`.  The MCSE of `log p_hat` is the delta form
 #' `sqrt(c2 / r_eff)`.
 #'
-#' `r_eff` is `ess_basic(L) / S` from [.lb_ij_reff()], clipped to
-#' `[1e-3, 1]` by [.lb_clip_reff()].  [.lb_ij_reff()] takes the chain
-#' count, but its `ess_basic()` call flattens the chains, so the ESS is
-#' that of the whole series as one chain.  A chain count that is not
-#' valid or does not divide `S` gives one chain.  An ESS that is `NA`
-#' gives `r_eff = 1`.  For uniform weights `L` is a linear function of
-#' `g`, so `r_eff` is the relative ESS of `g`.
+#' `r_eff` is `ess_basic(L) / S` from [.lb_ij_reff()], with `L` as an
+#' iterations x chains matrix, clipped to `[1e-3, 1]` by
+#' [.lb_clip_reff()].  A chain count that is not valid or does not
+#' divide `S` gives one chain.  An ESS that is `NA` gives `r_eff = 1`.
+#' For uniform weights `L` is a linear function of `g`, so `r_eff` is the
+#' relative ESS of `g`.
 #'
 #' For PSIS weights the MCSE equals the per-fold term of
 #' [ij_total_mcse()] only when the ESS ratio is at most 1 (no clip) and
@@ -368,10 +368,10 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
 #' `L_s = w_s (exp(ll_{s,i} - elpd_i) - 1)`, and
 #' `mcse = sqrt(sum_s L_s^2 / r_eff)` with `r_eff = ess_basic(L) / S`,
 #' clipped to `[1e-3, 1]` (1 when the ESS is `NA`).  The ESS uses the
-#' whole series as one chain: the current ESS helper does not use the
-#' chain layout, and a chain count that does not divide `S` also gives
-#' one chain.  The MCSE equals the per-fold term of [ij_total_mcse()]
-#' only when `ess_basic(L) / S <= 1` and the chain count divides `S`.
+#' chains: `L` is an iterations x chains matrix (chain-major draws).  A
+#' chain count that does not divide `S` gives one chain.  The MCSE equals
+#' the per-fold term of [ij_total_mcse()] only when
+#' `ess_basic(L) / S <= 1` and the chain count divides `S`.
 #'
 #' `mcse_loopkg` is the value of the loo package: the `r_eff = 1` plug-in
 #' corrected with the per-obs `r_eff` of the likelihood,
@@ -1302,9 +1302,11 @@ mm_gate_diagnostics <- function(lw_before, lw_after, log_lik,
 #' `ess_basic(x) / length(x)` on a chain-major series
 #'
 #' The `r_eff` of an influence series, on the chain-major layout
-#' (chain 1's draws first).  `NA_real_` when the chain count does not
-#' divide the length, and `NA_real_` when the ESS fails or is not
-#' positive, so a caller can fall back to the uncorrected sum of
+#' (chain 1's draws first).  The series goes to `posterior::ess_basic()`
+#' as an iterations x chains matrix, so the ESS uses the chains (split
+#' chains and the between-chain variance).  `NA_real_` when the chain
+#' count does not divide the length, and `NA_real_` when the ESS fails or
+#' is not positive, so a caller can fall back to the uncorrected sum of
 #' squares.
 #'
 #' [ij_total_mcse()], the per-fold MCSE [.lb_infl_mcse()] and the
@@ -1319,12 +1321,11 @@ mm_gate_diagnostics <- function(lw_before, lw_after, log_lik,
   s_draws <- length(x)
   n_ch <- as.integer(n_chains)
   if (is.na(n_ch) || n_ch < 1L || s_draws %% n_ch != 0L) return(NA_real_)
-  len <- s_draws %/% n_ch
-  e <- tryCatch(posterior::ess_basic(
-    posterior::as_draws_array(array(matrix(x, ncol = n_ch),
-                                    dim = c(len, n_ch, 1)))),
-    error = function(e) NA_real_)
-  if (is.finite(e) && e > 0) e / s_draws else NA_real_
+  ## An iterations x chains matrix: `ess_basic()` then splits each chain
+  ## and uses the between-chain variance.
+  e <- tryCatch(as.numeric(posterior::ess_basic(matrix(x, ncol = n_ch))),
+                error = function(e) NA_real_)
+  if (length(e) == 1L && is.finite(e) && e > 0) e / s_draws else NA_real_
 }
 
 #' Covariance-aware cell-total MCSE of a PSIS-family estimator
