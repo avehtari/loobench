@@ -11,8 +11,8 @@
 ##
 ## Usage:
 ##   Rscript exec/run_queue.R [--queue inst/manifest/sweeps.csv]
-##     [--rows 1:20,44] [--tags ref,slow] [--max-masters 5]
-##     [--worker-cap 120] [--claim-cap-cpu-min 2400000]
+##     [--rows 1:20,44] [--tags ref,slow] [--max-masters 3]
+##     [--worker-cap 120] [--claim-cap-cpu-min 2400000] [--min-free-mem-gib 6]
 ##     [--stagger-sec 120] [--poll-sec 120] [--max-tries 3]
 ##     [--state refs_loobench/_queue/state.csv] [--root refs_loobench]
 ##     [--site cluster] [--cmdstan-isc PATH]
@@ -36,7 +36,7 @@
 ## exist; `queue_row_ij_mcse()` stops when it does not, because a
 ## silent `FALSE` would launch 24 rows that `run_task()` then refuses.
 ##
-## The five cluster rules it implements:
+## The six cluster rules it implements:
 ##
 ##   1.   masters started together over-submit, because `squeue` lags 5
 ##        to 30 s under load and each master's respawn loop then sees a
@@ -58,6 +58,14 @@
 ##        started by `exec/run_queue_launch.sh` inside tmux, never with
 ##        a bare `&`, and every master it starts goes through
 ##        `exec/run_sweep_launch.sh`, which does the same.
+##   6.   the login node limits the memory of each user (cgroup
+##        `memory.max`, 20 GiB on Cluster), and one master uses 3-6 GiB.
+##        Above the limit the kernel kills one process, often a master.
+##        The queue starts a master only when `memory.max` minus
+##        `memory.current` is at least `--min-free-mem-gib` (default 6;
+##        0 turns the check off), and `--max-masters` defaults to 3.
+##        Without a readable limit the check is skipped. For more
+##        daemons, raise `--worker-cap`, not `--max-masters`.
 ##
 ## A restart is a normal event. The queue reads `--state` at start:
 ## `done` rows stay done, `running` rows are checked again against tmux
@@ -77,7 +85,7 @@ LB_QUEUE_VALUE_FLAGS <- c("--queue", "--rows", "--tags", "--max-masters",
                           "--worker-cap", "--claim-cap-cpu-min",
                           "--stagger-sec", "--poll-sec", "--max-tries",
                           "--state", "--root", "--site", "--cmdstan-isc",
-                          "--order")
+                          "--order", "--min-free-mem-gib")
 LB_QUEUE_SWITCHES    <- c("--dry-run", "--include-nondefault", "--help")
 LB_QUEUE_ORDERS      <- c("cost-desc", "manifest")
 LB_QUEUE_STATUSES    <- c("pending", "running", "done", "partial", "failed",
@@ -91,6 +99,11 @@ LB_QUEUE_MAX_WORKERS <- 150L
 LB_QUEUE_MIN_WORKERS <- 4L
 ## Masters started closer together than this over-submit (rule 1).
 LB_QUEUE_MIN_STAGGER <- 90L
+## Free login-node memory (GiB) that a new master needs (rule 6): one
+## master uses 3-6 GiB.
+LB_QUEUE_MIN_FREE_MEM_GIB <- 6
+## The memory cgroup of the user on the login node (cgroup v2).
+LB_QUEUE_CGROUP_DIR <- "/sys/fs/cgroup/user.slice/user-%s.slice"
 ## `exit 1` is a broken sweep. It gets one more launch, then it is
 ## `failed` and a human reads the log. `exit 2` is only unfinished, and
 ## its resume loses no work, so it uses `--max-tries`.
@@ -144,8 +157,9 @@ LB_QUEUE_STATE_COLS <- c("row_k", "cell", "S", "tag", "methods", "reps",
 
 LB_QUEUE_USAGE <- paste(
   "usage: Rscript exec/run_queue.R [--queue inst/manifest/sweeps.csv]",
-  "         [--rows 1:20,44] [--tags ref,slow] [--max-masters 5]",
+  "         [--rows 1:20,44] [--tags ref,slow] [--max-masters 3]",
   "         [--worker-cap 120] [--claim-cap-cpu-min 2400000]",
+  "         [--min-free-mem-gib 6]",
   "         [--stagger-sec 120] [--poll-sec 120] [--max-tries 3]",
   "         [--state refs_loobench/_queue/state.csv] [--root refs_loobench]",
   "         [--site cluster] [--cmdstan-isc PATH]",
@@ -264,7 +278,13 @@ queue_parse_args <- function(argv) {
        ## reported: `--max-masters 0` polls for two weeks and launches
        ## nothing, and `--poll-sec 0` polls without a pause.
        max_masters = if (given("--max-masters"))
-         .q_int(val("--max-masters"), "--max-masters", min = 1L) else 5L,
+         .q_int(val("--max-masters"), "--max-masters", min = 1L) else 3L,
+       min_free_mem_gib = if (given("--min-free-mem-gib")) {
+         v <- .q_num(val("--min-free-mem-gib"), "--min-free-mem-gib", min = 0)
+         if (!is.finite(v)) stop("--min-free-mem-gib must be finite",
+                                 call. = FALSE)
+         v
+       } else LB_QUEUE_MIN_FREE_MEM_GIB,
        worker_cap = if (given("--worker-cap"))
          .q_int(val("--worker-cap"), "--worker-cap", min = 1L) else 120L,
        claim_cap_cpu_min = if (given("--claim-cap-cpu-min"))
@@ -815,7 +835,8 @@ queue_state_merge <- function(state, saved) {
     state[[k]][hit] <- saved[[k]][i[hit]]
   ## A launched row holds the resources of its launch. The schedule's
   ## `workers` is the plan (150 for a 400-task row); the launch gave it
-  ## the share of `queue_can_launch()` (24 under five masters). A restart
+  ## the share of `queue_can_launch()` (`worker_cap / max_masters`, 40
+  ## with the defaults). A restart
   ## that used the plan would count 4 running masters as 550 daemons
   ## against a worker cap of 120, and would hold every pending row.
   launched <- hit & saved$status[i] %in% c("running", "done", "partial",
@@ -895,8 +916,9 @@ queue_launch_workers <- function(n_tasks, cpus, walltime_min, used_workers,
 
 #' May this row start now, and with how many daemons?
 #'
-#' Four checks, in the order in which they can refuse: the master count,
-#' the worker cap, the CPU-min cap, and "one master per cell" (two
+#' Five checks, in the order in which they can refuse: the master count,
+#' the free login-node memory (rule 6), the worker cap, the CPU-min cap,
+#' and "one master per cell" (two
 #' masters on one cell race on the same checkpoint directory and
 #' double-count each other's SLURM jobs; `run_sweep_launch.sh` guard 2
 #' refuses it anyway, this avoids the wasted attempt).
@@ -906,7 +928,7 @@ queue_launch_workers <- function(n_tasks, cpus, walltime_min, used_workers,
 #' slot that other pending rows can still fill. Without the reserve the
 #' first row of a cost-desc queue takes all 120 daemons, `--max-masters`
 #' never limits anything, and the queue runs one master at a time. With
-#' the reserve, five masters of ~24 daemons each fill the same cap. The
+#' the reserve, three masters of ~40 daemons each fill the same cap. The
 #' last tasks of one row run at the same time as the fits of the next,
 #' and a row that is the only one left still gets the whole cap.
 #'
@@ -914,12 +936,20 @@ queue_launch_workers <- function(n_tasks, cpus, walltime_min, used_workers,
 #' @param cand one planned row.
 #' @param args [queue_parse_args()] result.
 #' @param n_other_pending pending rows other than this one.
+#' @param mem_free_gib free memory of the user cgroup in GiB, from
+#'   [q_mem_free_gib()]; `NA` skips the check.
 #' @return `list(ok, workers, reason)`.
-queue_can_launch <- function(state, cand, args, n_other_pending = 0L) {
+queue_can_launch <- function(state, cand, args, n_other_pending = 0L,
+                             mem_free_gib = NA_real_) {
   run <- state[state$status %in% "running", , drop = FALSE]
   no <- function(reason) list(ok = FALSE, workers = 0L, reason = reason)
   if (nrow(run) >= args$max_masters)
     return(no(sprintf("max-masters %d reached", args$max_masters)))
+  min_mem <- args$min_free_mem_gib %||% 0
+  if (min_mem > 0 && length(mem_free_gib) == 1L && !is.na(mem_free_gib) &&
+      mem_free_gib < min_mem)
+    return(no(sprintf("login-node memory: %.1f GiB free, a master needs %g",
+                      mem_free_gib, min_mem)))
   if (as.character(cand$cell) %in% run$cell)
     return(no(sprintf("cell %s already running", cand$cell)))
   used_w <- sum(as.numeric(run$workers), na.rm = TRUE)
@@ -944,6 +974,39 @@ q_log <- function(fmt, ...) {
   cat(sprintf("[queue %s] %s\n", format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
               sprintf(fmt, ...)))
   utils::flush.console()
+}
+
+## Free memory of the user cgroup on this node, in GiB: `memory.max`
+## minus the memory that the kernel cannot free. `memory.current` also
+## counts the file page cache, which the kernel frees near the limit, so
+## the `file` line of `memory.stat` (less `shmem`, which it cannot free
+## without swap) is subtracted. `NA` when the files are missing or the
+## limit is `max` (no limit), so the check of rule 6 is skipped.
+q_mem_free_gib <- function(dir = NULL) {
+  if (is.null(dir)) {
+    uid <- tryCatch(suppressWarnings(system2("id", "-u", stdout = TRUE)),
+                    error = function(e) character(0))
+    if (length(uid) != 1L || !nzchar(uid)) return(NA_real_)
+    dir <- sprintf(LB_QUEUE_CGROUP_DIR, uid)
+  }
+  rd <- function(f) tryCatch(
+    suppressWarnings(readLines(file.path(dir, f), n = 1L, warn = FALSE)),
+    error = function(e) NA_character_)
+  mx <- suppressWarnings(as.numeric(rd("memory.max")))
+  cur <- suppressWarnings(as.numeric(rd("memory.current")))
+  if (length(mx) != 1L || length(cur) != 1L || is.na(mx) || is.na(cur))
+    return(NA_real_)
+  st <- tryCatch(suppressWarnings(readLines(file.path(dir, "memory.stat"),
+                                            warn = FALSE)),
+                 error = function(e) character(0))
+  stat <- function(key) {
+    v <- suppressWarnings(as.numeric(sub("^\\S+\\s+", "",
+                                         grep(paste0("^", key, " "), st,
+                                              value = TRUE)[1L])))
+    if (length(v) == 1L && !is.na(v)) v else 0
+  }
+  used <- cur - max(0, stat("file") - stat("shmem"))
+  (mx - used) / 1024^3
 }
 
 ## `tmux has-session -t =name` is an exact match; the `=` prefix stops a
@@ -1092,9 +1155,9 @@ queue_summary_md <- function(state, args, progress = NULL, now = Sys.time()) {
     "",
     sprintf("Updated: %s", format(now, "%Y-%m-%d %H:%M:%S")),
     sprintf("Queue: %s (%d rows selected)", args$queue, nrow(state)),
-    sprintf("Caps: %d masters, %d workers, %.0f CPU-min, stagger %d s",
+    sprintf("Caps: %d masters, %d workers, %.0f CPU-min, stagger %d s, free login-node memory %g GiB",
             args$max_masters, args$worker_cap, args$claim_cap_cpu_min,
-            args$stagger_sec),
+            args$stagger_sec, args$min_free_mem_gib %||% 0),
     "",
     "## Counts",
     "",
@@ -1204,23 +1267,40 @@ queue_step_finish <- function(state, args, alive = q_tmux_alive,
 #' @param state,schedule,args the usual three.
 #' @param exec_dir directory that holds `run_sweep_launch.sh`.
 #' @param poll poll counter, used only to rate-limit the "waits" lines.
-#' @param alive,launch,sleep_fn,log_fn injectable externals.
+#' @param alive,launch,sleep_fn,log_fn,mem_free injectable externals;
+#'   `mem_free()` gives the free login-node memory in GiB or `NA`.
 #' @return The new state.
 queue_step_launch <- function(state, schedule, args, exec_dir, poll = 1L,
                               alive = q_tmux_alive, launch = q_launch,
-                              sleep_fn = Sys.sleep, log_fn = q_log) {
+                              sleep_fn = Sys.sleep, log_fn = q_log,
+                              mem_free = q_mem_free_gib) {
+  mem_logged <- FALSE
   one <- function(state, k) {
     cand <- schedule[match(state$row_k[k], schedule$row_k), , drop = FALSE]
     n_other <- sum(state$status == "pending") - 1L
-    dec <- queue_can_launch(state, cand, args, n_other)
+    ## The session and the memory are read only when a master slot is
+    ## free. The memory is read at each candidate: a master that started
+    ## in this poll has loaded its packages during the stagger sleep. A
+    ## running session is adopted below; it already holds its memory.
+    slot <- sum(state$status == "running") < args$max_masters
+    is_alive <- slot && isTRUE(alive(cand$session))
+    mem <- if (!slot || is_alive) NA_real_
+           else tryCatch(mem_free(), error = function(e) NA_real_)
+    dec <- queue_can_launch(state, cand, args, n_other, mem)
     if (!dec$ok) {
-      if (poll %% 10L == 1L)
+      ## The memory state is the same for every row: one line per poll.
+      is_mem <- startsWith(dec$reason, "login-node memory")
+      if (is_mem && !mem_logged) {
+        log_fn("launches wait: %s", dec$reason)
+        mem_logged <<- TRUE
+      } else if (!is_mem && poll %% 10L == 1L) {
         log_fn("row %d (%s) waits: %s", cand$row_k, cand$session, dec$reason)
+      }
       return(state)
     }
     ## A running session of this name is this row's own master from an
     ## earlier start of the queue. Adopt it; never start a second.
-    if (isTRUE(alive(cand$session))) {
+    if (is_alive) {
       state$status[k] <- "running"
       ## The row records the share of the budget that a launch would
       ## have given it, as the launch below does. The schedule's
@@ -1297,6 +1377,11 @@ if (!exists("LB_SOURCING_FOR_TEST")) {
   q_log("order          = %s   site = %s", args$order, args$site)
   q_log("caps           = %d masters, %d workers, %.0f CPU-min",
         args$max_masters, args$worker_cap, args$claim_cap_cpu_min)
+  mem_now <- q_mem_free_gib()
+  q_log("login memory   = need %g GiB free per new master; now %s GiB free",
+        args$min_free_mem_gib, format(round(mem_now, 1), nsmall = 1))
+  if (is.na(mem_now) && args$min_free_mem_gib > 0)
+    q_log("WARNING: no readable cgroup memory limit; the memory check is off")
   q_log("stagger/poll   = %d s / %d s   max-tries = %d", args$stagger_sec,
         args$poll_sec, args$max_tries)
   q_log("cmdstan-isc    = %s", args$cmdstan_isc)
@@ -1359,7 +1444,8 @@ if (!exists("LB_SOURCING_FOR_TEST")) {
       alive = function(...) FALSE,
       launch = function(...) list(ok = TRUE, status = 0L, output = ""),
       sleep_fn = function(...) invisible(NULL),
-      log_fn = function(...) invisible(NULL))
+      log_fn = function(...) invisible(NULL),
+      mem_free = function() NA_real_)
     first <- sim[sim$status == "running", , drop = FALSE]
     cat(sprintf("first wave on an empty cluster: %d master(s), %d worker(s), %.0f CPU-min\n",
                 nrow(first), sum(first$workers), sum(first$claim_cpu_min)))

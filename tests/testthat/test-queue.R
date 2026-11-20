@@ -15,6 +15,11 @@ Q <- local({
              envir = env)
   env
 })
+## The launch step reads the login-node cgroup by default. The tests
+## must not depend on the machine that runs them: no memory limit unless
+## a test passes `mem_free`. The real reader is kept for its own tests.
+real_mem_free_gib <- Q$q_mem_free_gib
+assign("q_mem_free_gib", function(...) NA_real_, envir = Q)
 
 EXEC     <- testthat::test_path("..", "..", "exec")
 MANIFEST <- testthat::test_path("..", "..", "inst", "manifest", "sweeps.csv")
@@ -66,7 +71,8 @@ launch_ok <- function(...) list(ok = TRUE, status = 0L, output = "")
 test_that("queue_parse_args fills the documented defaults", {
   a <- Q$queue_parse_args(character(0))
   expect_equal(a$queue, file.path("inst", "manifest", "sweeps.csv"))
-  expect_equal(a$max_masters, 5L)
+  expect_equal(a$max_masters, 3L)
+  expect_equal(a$min_free_mem_gib, 6)
   expect_equal(a$worker_cap, 120L)
   expect_equal(a$claim_cap_cpu_min, 2400000)
   expect_equal(a$stagger_sec, 120L)
@@ -505,6 +511,87 @@ test_that("two masters never run on one cell", {
   expect_false(dec$ok)
   expect_match(dec$reason, "already running")
   expect_true(Q$queue_can_launch(state, sched[3L, ], args)$ok)
+})
+
+test_that("a launch needs free login-node memory", {
+  args <- Q$queue_parse_args(c("--worker-cap", "120"))
+  sched <- fake_schedule(2)
+  state <- Q$queue_state_new(sched)
+  low <- Q$queue_can_launch(state, sched[1L, ], args, mem_free_gib = 5.9)
+  expect_false(low$ok)
+  expect_match(low$reason, "login-node memory: 5.9 GiB free, a master needs 6")
+  expect_true(Q$queue_can_launch(state, sched[1L, ], args, mem_free_gib = 6)$ok)
+  ## No readable limit: no check.
+  expect_true(Q$queue_can_launch(state, sched[1L, ], args)$ok)
+  ## 0 turns the check off.
+  off <- Q$queue_parse_args(c("--min-free-mem-gib", "0"))
+  expect_true(Q$queue_can_launch(state, sched[1L, ], off, mem_free_gib = 0.1)$ok)
+  expect_equal(Q$queue_parse_args(c("--min-free-mem-gib", "8.5"))$min_free_mem_gib, 8.5)
+  expect_error(Q$queue_parse_args(c("--min-free-mem-gib", "-1")))
+})
+
+test_that("the launch step launches nothing while memory is low, but adopts", {
+  args <- Q$queue_parse_args(c("--worker-cap", "120",
+                               "--state", file.path(tempdir(), "qmem.csv")))
+  sched <- fake_schedule(3)
+  state <- Q$queue_state_new(sched)
+  launched <- character(0)
+  launch_rec <- function(cand, ...) {
+    launched <<- c(launched, cand$session)
+    list(ok = TRUE, status = 0L, output = "")
+  }
+  out <- Q$queue_step_launch(state, sched, args, "exec", poll = 1L,
+                             alive = function(...) FALSE, launch = launch_rec,
+                             sleep_fn = no_sleep, log_fn = quiet,
+                             mem_free = function() 2)
+  expect_equal(sum(out$status == "running"), 0L)
+  expect_length(launched, 0L)
+  ## A master that already runs (a restart of the queue) is adopted,
+  ## although the memory is low: it already holds its memory.
+  out2 <- Q$queue_step_launch(state, sched, args, "exec", poll = 1L,
+                              alive = function(s) s == sched$session[1L],
+                              launch = launch_rec, sleep_fn = no_sleep,
+                              log_fn = quiet, mem_free = function() 2)
+  expect_equal(out2$status[out2$row_k == sched$row_k[1L]], "running")
+  expect_length(launched, 0L)
+})
+
+test_that("q_mem_free_gib reads the cgroup files and gives NA without a limit", {
+  d <- withr::local_tempdir()
+  writeLines("21474836480", file.path(d, "memory.max"))
+  writeLines(as.character(14 * 1024^3), file.path(d, "memory.current"))
+  expect_equal(real_mem_free_gib(d), 6)
+  ## The file page cache can be freed: it does not count as used.
+  writeLines(as.character(19.5 * 1024^3), file.path(d, "memory.current"))
+  writeLines(c("anon 6442450944", sprintf("file %.0f", 14 * 1024^3),
+               sprintf("shmem %.0f", 0.5 * 1024^3)),
+             file.path(d, "memory.stat"))
+  expect_equal(real_mem_free_gib(d), 20 - 19.5 + 13.5)
+  ## Above the limit: negative, so a launch is refused.
+  unlink(file.path(d, "memory.stat"))
+  writeLines(as.character(21 * 1024^3), file.path(d, "memory.current"))
+  expect_equal(real_mem_free_gib(d), -1)
+  writeLines("garbage", file.path(d, "memory.current"))
+  expect_true(is.na(real_mem_free_gib(d)))
+  writeLines("max", file.path(d, "memory.max"))
+  expect_true(is.na(real_mem_free_gib(d)))
+  expect_true(is.na(real_mem_free_gib(file.path(d, "missing"))))
+  expect_error(Q$queue_parse_args(c("--min-free-mem-gib", "Inf")), "finite")
+})
+
+test_that("with the default caps the first wave is 3 masters of 40 daemons", {
+  args <- Q$queue_parse_args(c("--state", file.path(tempdir(), "qdef.csv"),
+                               "--claim-cap-cpu-min", "9999999"))
+  sched <- fake_schedule(6)
+  sched$n_tasks <- 400L
+  state <- Q$queue_state_new(sched)
+  out <- Q$queue_step_launch(state, sched, args, "exec", poll = 1L,
+                             alive = function(...) FALSE, launch = launch_ok,
+                             sleep_fn = no_sleep, log_fn = quiet,
+                             mem_free = function() 20)
+  run <- out[out$status == "running", ]
+  expect_equal(nrow(run), 3L)
+  expect_equal(sum(run$workers), 120L)
 })
 
 ## ── 5. the state file ─────────────────────────────────────────────────
