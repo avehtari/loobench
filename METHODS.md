@@ -403,14 +403,20 @@ Post-MM diagnostics (§10.1):
   truncated-GPD fit of that summand at the paired draws
   (`p_max = Inf`).  It has values on the folds where MM ran and NA
   elsewhere.  It uses the sign convention of §10.4:
-  `+ mcse_tg² / (2 r_eff)` with `r_eff = ESS_mean(w_s p(y | θ_s)) / S`.
+  `+ mcse_tg² / (2 r_eff)`.  `r_eff` is the influence r_eff of the
+  post-MM weighted estimate (§1.4): `ESS_basic(L) / S` by chains of
+  `L_s = w_s (g_s / p̂ − 1)` with the post-MM weights and the paired
+  log-likelihood, clipped to `[1e-3, 1]`.  It is `NA` when no
+  log-likelihood pairs with the post-MM weights.  The variant
+  `bias_jensen_truncgpd_psis_mm_wlik` divides by
+  `ESS_mean(w_s p(y | θ_s)) / S` instead.
   The same fit gives the truncated-GPD `k_F`.  The column is not a
   bias predictor, and the audit does not read it.  It shows how such a
   term grows as `k_F` approaches 1.
 - Config: `k_threshold = 0.7`, `tail_reff = "one"` (§4).
 - Columns: `elpd_psis_mm`, `mcse_psis_mm`, `mcse_psis_mm_loopkg`,
   `k_psis_mm`, `k_w_psis_mm`, `k_F_psis_mm`,
-  `bias_jensen_truncgpd_psis_mm`,
+  `bias_jensen_truncgpd_psis_mm`, `bias_jensen_truncgpd_psis_mm_wlik`,
   `mm_psis_mm_applied`.
 - No post-MM check: the method reports the MM value on every fold
   where MM ran.  `psis_mm_int_<m>` (§8.13) is the same method on the
@@ -1188,8 +1194,8 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
   steps of the integrated MM run.  There is no variant with a post-MM
   check.
 - Columns: `elpd_<id>`, `mcse_<id>`, `mcse_<id>_loopkg`, `k_<id>`,
-  `k_w_<id>`, `k_F_<id>`, `bias_jensen_truncgpd_<id>`, `mm_<id>_applied`,
-  `n_lp_inf_<id>`.
+  `k_w_<id>`, `k_F_<id>`, `bias_jensen_truncgpd_<id>`,
+  `bias_jensen_truncgpd_<id>_wlik`, `mm_<id>_applied`, `n_lp_inf_<id>`.
 
 ## 9. Composites
 

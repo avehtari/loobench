@@ -184,7 +184,7 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 #' @noRd
 .lb_mm_gate <- function(lw_post, log_lik, n_chains) {
   if (is.null(lw_post) || length(lw_post) != length(log_lik))
-    return(list(k_F = NA_real_, bias_tg = NA_real_))
+    return(list(k_F = NA_real_, bias_tg = NA_real_, bias_tg_wlik = NA_real_))
   tg <- tryCatch(truncgpd_mcse(lw_post + log_lik, p_max = Inf),
                  error = function(e) NULL)
   out <- mm_gate_diagnostics(lw_before = NULL, lw_after = lw_post,
@@ -192,16 +192,23 @@ LB_MM_TAIL_REFF <- c("one", "ess")
                              n_chains = n_chains)
   ## The Jensen term of the same truncated-GPD fit, in the sign
   ## convention of the PSIS predictor (`psis_truncgpd_bias()`):
-  ## `+ mcse_tg^2 / (2 r_eff)`, with `r_eff = ESS_mean(w * lik) / S`
-  ## clamped to [1e-3, 1] (`out$ess` is that ESS). It is not a usable
-  ## bias predictor: the MM summand has no upper bound, so the term
-  ## grows without limit as k_F approaches 1. The `psis_mm` column
-  ## exists to show that; the audit never reads it.
+  ## `+ mcse_tg^2 / (2 r_eff)`. It is not a usable bias predictor: the MM
+  ## summand has no upper bound, so the term grows without limit as k_F
+  ## approaches 1. The `psis_mm` column exists to show that; the audit
+  ## never reads it.
+  ##
+  ## `bias_tg` divides by the r_eff of the influence series of the
+  ## post-MM weighted estimate (the weights `lw_post` and the paired
+  ## log-likelihood; [.lb_truncgpd_rel_ess()]). `bias_tg_wlik` divides by
+  ## `ESS_mean(w * lik) / S` clamped to [1e-3, 1] (`out$ess` is that ESS),
+  ## a variant column.
   b <- if (is.null(tg)) NA_real_ else as.numeric(tg$bias_jensen_truncgpd)
-  r_eff <- if (isTRUE(is.finite(out$ess) && out$ess > 0))
+  r_wlik <- if (isTRUE(is.finite(out$ess) && out$ess > 0))
     out$ess / length(lw_post) else 1
-  r_eff <- max(min(r_eff, 1), 1e-3)
-  out$bias_tg <- if (is.finite(b)) -b / r_eff else NA_real_
+  r_wlik <- max(min(r_wlik, 1), 1e-3)
+  r_infl <- .lb_truncgpd_rel_ess(log_lik, n_chains, log_w = lw_post)
+  out$bias_tg <- if (is.finite(b)) -b / r_infl else NA_real_
+  out$bias_tg_wlik <- if (is.finite(b)) -b / r_wlik else NA_real_
   out
 }
 
@@ -235,7 +242,8 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 ## with a finite log weight and one chain; see [.lb_mm_run_loo()].
 #' @noRd
 .lb_mm_post_gate <- function(lw_post, ll_post, n_chains, gate_finite = FALSE) {
-  if (is.null(ll_post)) return(list(k_F = NA_real_, bias_tg = NA_real_))
+  if (is.null(ll_post))
+    return(list(k_F = NA_real_, bias_tg = NA_real_, bias_tg_wlik = NA_real_))
   if (isTRUE(gate_finite) && !all(is.finite(lw_post))) {
     keep <- is.finite(lw_post)
     return(.lb_mm_gate(lw_post[keep], ll_post[keep], 1L))
@@ -253,8 +261,8 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 ## The `log_lik_i_upars` closure records every vector that it returns,
 ## so that [.lb_mm_select_loglik()] can find the log-likelihood that
 ## pairs with the post-MM weights. Returns `list(mm, lw_post, ll_post,
-## k_w, k_F, bias_tg)`; `ll_post` is NULL when no candidate matched, and
-## then `k_F` and `bias_tg` are NA.
+## k_w, k_F, bias_tg, bias_tg_wlik)`; `ll_post` is NULL when no
+## candidate matched, and then `k_F`, `bias_tg` and `bias_tg_wlik` are NA.
 ##
 ## `gate_finite = TRUE` (both sources of `.lb_mm_source()`) fits the
 ## check on the draws with a finite post-MM log weight only. A draw
@@ -290,7 +298,8 @@ LB_MM_TAIL_REFF <- c("one", "ess")
   gate <- .lb_mm_post_gate(lw_post, ll_post, n_chains, gate_finite)
   list(mm = mm, lw_post = lw_post, ll_post = ll_post,
        k_w = as.numeric(mm$diagnostics$pareto_k[1L]),
-       k_F = as.numeric(gate$k_F), bias_tg = as.numeric(gate$bias_tg))
+       k_F = as.numeric(gate$k_F), bias_tg = as.numeric(gate$bias_tg),
+       bias_tg_wlik = as.numeric(gate$bias_tg_wlik))
 }
 
 # ── Log-likelihood at perturbed unconstrained draws ────────────────────
@@ -549,7 +558,9 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 ##                                         "fired"
 ##   k_w, k_F                    post-MM diagnostics, NA unless "fired"
 ##   bias_tg                     truncated-GPD Jensen term of the post-MM
-##                               summand, NA unless "fired"
+##                               summand, divided by the influence r_eff;
+##                               NA unless "fired"
+##   bias_tg_wlik                the same term divided by `ESS(w lik) / S`
 ##   n_lp_inf                    log-density evaluations mapped to `-Inf`
 ##                               (one draw can count in several steps); 0 for
 ##                               a fold where MM does not fire
@@ -589,6 +600,7 @@ LB_MM_TAIL_REFF <- c("one", "ess")
                mcse_loopkg = as.numeric(psis$mcse_loopkg), k = as.numeric(psis$k))
   out <- list(status = "not_fired", base = base, mm = NULL,
               k_w = NA_real_, k_F = NA_real_, bias_tg = NA_real_,
+              bias_tg_wlik = NA_real_,
               n_lp_inf = 0L)
   if (!.lb_mm_fired(base$k, cfg$k_threshold)) return(out)
 
@@ -652,6 +664,7 @@ LB_MM_TAIL_REFF <- c("one", "ess")
   out$k_w <- run$k_w
   out$k_F <- run$k_F
   out$bias_tg <- run$bias_tg
+  out$bias_tg_wlik <- run$bias_tg_wlik
   ## `mcse` is the delta form of the influence series of the post-MM
   ## weights and the paired log-likelihood (`.lb_infl_mcse()`), the
   ## convention of the pre-MM `mcse`. The shift does not change it. It
@@ -695,6 +708,7 @@ est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
     k_w_psis_mm = as.numeric(r$k_w),
     k_F_psis_mm = as.numeric(r$k_F),
     bias_jensen_truncgpd_psis_mm = as.numeric(r$bias_tg %||% NA_real_),
+    bias_jensen_truncgpd_psis_mm_wlik = as.numeric(r$bias_tg_wlik %||% NA_real_),
     mm_psis_mm_applied = applied), "psis_mm")
 }
 
@@ -722,11 +736,13 @@ est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
   out <- list(as.numeric(use$elpd), as.numeric(use$mcse),
               as.numeric(use$mcse_loopkg %||% NA_real_),
               .lb_mm_reported_k(r), as.numeric(r$k_w), as.numeric(r$k_F),
-              as.numeric(r$bias_tg %||% NA_real_), applied,
+              as.numeric(r$bias_tg %||% NA_real_),
+              as.numeric(r$bias_tg_wlik %||% NA_real_), applied,
               as.integer(r$n_lp_inf %||% 0L))
   names(out) <- sprintf(c("elpd_%s", "mcse_%s", "mcse_%s_loopkg", "k_%s",
                           "k_w_%s", "k_F_%s",
-                          "bias_jensen_truncgpd_%s", "mm_%s_applied",
+                          "bias_jensen_truncgpd_%s",
+                          "bias_jensen_truncgpd_%s_wlik", "mm_%s_applied",
                           "n_lp_inf_%s"), id)
   .lb_assert_columns(out, id)
 }

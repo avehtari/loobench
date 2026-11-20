@@ -376,17 +376,40 @@ test_that("k_F uses the log-lik at the draws behind the post-MM weights", {
 test_that("the post-MM Jensen term comes from the truncGPD fit at the paired draws", {
   t <- lb_mm_toy(seed = 1L, n = 6L, outlier = 14)
   tg <- truncgpd_mcse(t$run$lw_post + t$ll_split, p_max = Inf)
-  ## PSIS sign convention: + mcse_tg^2 / (2 r_eff), r_eff = ESS(w lik) / S.
+  b <- -as.numeric(tg$bias_jensen_truncgpd)
+  ## PSIS sign convention: + mcse_tg^2 / (2 r_eff).
+  ## The `_wlik` variant: r_eff = ESS(w lik) / S.
   ess <- mm_gate_diagnostics(NULL, t$run$lw_post, t$ll_split)$ess
-  r_eff <- max(min(ess / length(t$ll_split), 1), 1e-3)
+  r_wlik <- max(min(ess / length(t$ll_split), 1), 1e-3)
+  expect_equal(t$run$bias_tg_wlik, b / r_wlik, tolerance = 1e-12)
+  ## The default: the r_eff of the influence series of the post-MM
+  ## weighted estimate, computed here independently.
+  infl_reff <- function(lw, ll, n_ch) {
+    w <- exp(lw - max(lw))
+    w <- w / sum(w)
+    g <- exp(ll - max(ll))
+    L <- w * (g / sum(w * g) - 1)
+    e <- posterior::ess_basic(matrix(L, ncol = n_ch)) / length(L)
+    if (is.finite(e) && e > 0) max(min(e, 1), 1e-3) else 1
+  }
+  r_infl <- infl_reff(t$run$lw_post, t$ll_split, 1L)
   expect_gt(t$run$bias_tg, 0)
-  expect_equal(t$run$bias_tg, -as.numeric(tg$bias_jensen_truncgpd) / r_eff,
+  expect_equal(t$run$bias_tg, b / r_infl, tolerance = 1e-12)
+  ## With 4 chains the chain layout enters the influence r_eff.
+  g4 <- .lb_mm_gate(t$run$lw_post, t$ll_split, 4L)
+  expect_equal(g4$bias_tg, b / infl_reff(t$run$lw_post, t$ll_split, 4L),
+               tolerance = 1e-12)
+  ess4 <- mm_gate_diagnostics(NULL, t$run$lw_post, t$ll_split, n_chains = 4L)$ess
+  expect_equal(g4$bias_tg_wlik,
+               b / max(min(ess4 / length(t$ll_split), 1), 1e-3),
                tolerance = 1e-12)
   expect_equal(t$run$k_F, .lb_mm_gate(t$run$lw_post, t$ll_split, 1L)$k_F,
                tolerance = 1e-12)
   ## On its NA path, the post-MM check returns the term as NA, never an
   ## error.
   expect_true(is.na(.lb_mm_gate(NULL, t$ll_split, 1L)$bias_tg))
+  expect_true(is.na(.lb_mm_gate(NULL, t$ll_split, 1L)$bias_tg_wlik))
+  expect_true(is.na(.lb_mm_post_gate(t$run$lw_post, NULL, 1L)$bias_tg))
 })
 
 # ── Stan parameter names ───────────────────────────────────────────────

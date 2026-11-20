@@ -339,6 +339,9 @@ test_that("the post-MM mcse is NA when no log-likelihood pairs with the weights"
   expect_true(is.na(out$mcse_psis_mm_int_an))
   expect_true(is.finite(out$mcse_psis_mm_int_an_loopkg))
   expect_true(is.na(out$k_F_psis_mm_int_an))
+  ## The post-MM Jensen term needs the paired log-likelihood too.
+  expect_true(is.na(out$bias_jensen_truncgpd_psis_mm_int_an))
+  expect_true(is.na(out$bias_jensen_truncgpd_psis_mm_int_an_wlik))
 })
 
 test_that("the _loopkg MCSE is loo's mcse_elpd_loo, the default the influence form", {

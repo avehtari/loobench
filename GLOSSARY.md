@@ -187,7 +187,8 @@ the group effects.
 
 | column | meaning | method(s) |
 |---|---|---|
-| `bias_jensen_truncgpd_psis_mm` | Jensen term `+ mcse_tg² / (2 r_eff)` of the truncGPD fit of the post-MM integrand, `p_max = Inf`; NA where MM did not run. Not a bias predictor; the audit does not read it. | `psis_mm` |
+| `bias_jensen_truncgpd_psis_mm` | Jensen term `+ mcse_tg² / (2 r_eff)` of the truncGPD fit of the post-MM integrand, `p_max = Inf`, with `r_eff` the influence r_eff of the post-MM weighted estimate; NA where MM did not run or no log-likelihood pairs with the post-MM weights. Not a bias predictor; the audit does not read it. | `psis_mm` |
+| `bias_jensen_truncgpd_psis_mm_wlik` | The same term with `r_eff = ESS_mean(w lik) / S`. A variant. | `psis_mm` |
 | `elpd_psis_mm` | Post-MM elpd where MM ran (`k_psis > 0.7`), else the PSIS elpd. | `psis_mm` |
 | `k_F_psis_mm` | Post-MM Pareto k̂ of the integrand `w_s p(y \| θ_s)` (functional side). | `psis_mm` |
 | `k_psis_mm` | `max(k_w, k_F)` where MM ran, else `k_psis`. | `psis_mm` |
@@ -313,7 +314,8 @@ of `psis_mm` (§3.3), with the method id as suffix, plus
 
 | column | meaning | method(s) |
 |---|---|---|
-| `bias_jensen_truncgpd_<id>` | Jensen term of the truncGPD fit of the post-MM summand, where MM ran; `NA` elsewhere. The audit does not read it. | `<id>` |
+| `bias_jensen_truncgpd_<id>` | Jensen term of the truncGPD fit of the post-MM summand, where MM ran, divided by the influence r_eff of the post-MM weighted estimate; `NA` elsewhere. The audit does not read it. | `<id>` |
+| `bias_jensen_truncgpd_<id>_wlik` | The same term divided by `ESS_mean(w lik) / S`. A variant. | `<id>` |
 | `elpd_<id>` | MM elpd on the integrated fold log-likelihood where MM ran, the plain integrated PSIS elpd elsewhere. | `<id>` |
 | `k_<id>` | `max(k_w, k_F)` where MM ran, the plain integrated `k̂` elsewhere. | `<id>` |
 | `k_F_<id>` | Post-MM functional k̂, on the draws with nonzero post-MM weight. | `<id>` |

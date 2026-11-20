@@ -71,6 +71,7 @@ stub_psis_mm <- function() {
          mcse_psis_mm_loopkg = 0.11,
          k_psis_mm = 0.2, k_w_psis_mm = 0.1, k_F_psis_mm = 0.1,
          bias_jensen_truncgpd_psis_mm = NA_real_,
+         bias_jensen_truncgpd_psis_mm_wlik = NA_real_,
          mm_psis_mm_applied = FALSE)
 }
 
