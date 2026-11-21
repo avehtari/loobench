@@ -12,7 +12,7 @@
 ## Usage:
 ##   Rscript exec/run_queue.R [--queue inst/manifest/sweeps.csv]
 ##     [--rows 1:20,44] [--tags ref,slow] [--max-masters 3]
-##     [--worker-cap 120] [--claim-cap-cpu-min 2400000] [--min-free-mem-gib 6]
+##     [--worker-cap 120] [--claim-cap-cpu-min 2400000] [--min-free-mem-gib 2]
 ##     [--stagger-sec 120] [--poll-sec 120] [--max-tries 3]
 ##     [--state refs_loobench/_queue/state.csv] [--root refs_loobench]
 ##     [--site cluster] [--cmdstan-isc PATH]
@@ -59,10 +59,10 @@
 ##        a bare `&`, and every master it starts goes through
 ##        `exec/run_sweep_launch.sh`, which does the same.
 ##   6.   the login node limits the memory of each user (cgroup
-##        `memory.max`, 20 GiB on Cluster), and one master uses 3-6 GiB.
-##        Above the limit the kernel kills one process, often a master.
-##        The queue starts a master only when `memory.max` minus
-##        `memory.current` is at least `--min-free-mem-gib` (default 6;
+##        `memory.max`, 20 GiB on Cluster), and one master used about
+##        0.5 GiB (measured for 1200-2400 tasks). Above the limit the kernel kills one process, often a
+##        master. The queue starts a master only when `memory.max` minus
+##        `memory.current` is at least `--min-free-mem-gib` (default 2;
 ##        0 turns the check off), and `--max-masters` defaults to 3.
 ##        Without a readable limit the check is skipped. For more
 ##        daemons, raise `--worker-cap`, not `--max-masters`.
@@ -100,8 +100,9 @@ LB_QUEUE_MIN_WORKERS <- 4L
 ## Masters started closer together than this over-submit (rule 1).
 LB_QUEUE_MIN_STAGGER <- 90L
 ## Free login-node memory (GiB) that a new master needs (rule 6): one
-## master uses 3-6 GiB.
-LB_QUEUE_MIN_FREE_MEM_GIB <- 6
+## master used about 0.5 GiB for 1200-2400 tasks; the rest is a margin
+## for larger masters and other processes of the user.
+LB_QUEUE_MIN_FREE_MEM_GIB <- 2
 ## The memory cgroup of the user on the login node (cgroup v2).
 LB_QUEUE_CGROUP_DIR <- "/sys/fs/cgroup/user.slice/user-%s.slice"
 ## `exit 1` is a broken sweep. It gets one more launch, then it is
@@ -159,7 +160,7 @@ LB_QUEUE_USAGE <- paste(
   "usage: Rscript exec/run_queue.R [--queue inst/manifest/sweeps.csv]",
   "         [--rows 1:20,44] [--tags ref,slow] [--max-masters 3]",
   "         [--worker-cap 120] [--claim-cap-cpu-min 2400000]",
-  "         [--min-free-mem-gib 6]",
+  "         [--min-free-mem-gib 2]",
   "         [--stagger-sec 120] [--poll-sec 120] [--max-tries 3]",
   "         [--state refs_loobench/_queue/state.csv] [--root refs_loobench]",
   "         [--site cluster] [--cmdstan-isc PATH]",

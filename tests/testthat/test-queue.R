@@ -72,7 +72,7 @@ test_that("queue_parse_args fills the documented defaults", {
   a <- Q$queue_parse_args(character(0))
   expect_equal(a$queue, file.path("inst", "manifest", "sweeps.csv"))
   expect_equal(a$max_masters, 3L)
-  expect_equal(a$min_free_mem_gib, 6)
+  expect_equal(a$min_free_mem_gib, 2)
   expect_equal(a$worker_cap, 120L)
   expect_equal(a$claim_cap_cpu_min, 2400000)
   expect_equal(a$stagger_sec, 120L)
@@ -517,10 +517,10 @@ test_that("a launch needs free login-node memory", {
   args <- Q$queue_parse_args(c("--worker-cap", "120"))
   sched <- fake_schedule(2)
   state <- Q$queue_state_new(sched)
-  low <- Q$queue_can_launch(state, sched[1L, ], args, mem_free_gib = 5.9)
+  low <- Q$queue_can_launch(state, sched[1L, ], args, mem_free_gib = 1.9)
   expect_false(low$ok)
-  expect_match(low$reason, "login-node memory: 5.9 GiB free, a master needs 6")
-  expect_true(Q$queue_can_launch(state, sched[1L, ], args, mem_free_gib = 6)$ok)
+  expect_match(low$reason, "login-node memory: 1.9 GiB free, a master needs 2")
+  expect_true(Q$queue_can_launch(state, sched[1L, ], args, mem_free_gib = 2)$ok)
   ## No readable limit: no check.
   expect_true(Q$queue_can_launch(state, sched[1L, ], args)$ok)
   ## 0 turns the check off.
@@ -543,7 +543,7 @@ test_that("the launch step launches nothing while memory is low, but adopts", {
   out <- Q$queue_step_launch(state, sched, args, "exec", poll = 1L,
                              alive = function(...) FALSE, launch = launch_rec,
                              sleep_fn = no_sleep, log_fn = quiet,
-                             mem_free = function() 2)
+                             mem_free = function() 1)
   expect_equal(sum(out$status == "running"), 0L)
   expect_length(launched, 0L)
   ## A master that already runs (a restart of the queue) is adopted,
@@ -551,7 +551,7 @@ test_that("the launch step launches nothing while memory is low, but adopts", {
   out2 <- Q$queue_step_launch(state, sched, args, "exec", poll = 1L,
                               alive = function(s) s == sched$session[1L],
                               launch = launch_rec, sleep_fn = no_sleep,
-                              log_fn = quiet, mem_free = function() 2)
+                              log_fn = quiet, mem_free = function() 1)
   expect_equal(out2$status[out2$row_k == sched$row_k[1L]], "running")
   expect_length(launched, 0L)
 })
