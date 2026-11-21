@@ -1506,6 +1506,36 @@ test_that("the shipped function carries nothing from the master", {
   expect_error(.lb_shippable("not a function"), "must be a function")
 })
 
+test_that("the shipped function carries no source references", {
+  ## mirai_map() serializes the function once per task. A srcref holds
+  ## its whole source file, so the master's memory would grow by about
+  ## 1 MiB per task and function.
+  src <- c("function(x, k = 1) {",
+           "  g <- function(y) y + k",
+           "  g(x)",
+           "}",
+           paste0("# ", strrep("x", 1e5)))
+  f <- eval(parse(text = src, keep.source = TRUE))
+  expect_false(is.null(attr(f, "srcref")))
+  expect_gt(length(serialize(f, NULL)), 1e5)
+  s <- .lb_shippable(f)
+  expect_null(attr(s, "srcref"))
+  expect_null(attr(body(s), "srcref"))
+  expect_null(attr(body(s), "srcfile"))
+  expect_null(attr(body(s), "wholeSrcref"))
+  ## The inner `function` call: its 4th element is the srcref.
+  expect_null(body(s)[[2]][[3]][[4]])
+  expect_identical(formals(s), formals(f))
+  expect_lt(length(serialize(s, NULL)), 1e4)
+  expect_identical(s(1), 2)
+  ## Under `load_all()` only: an installed package has no srcrefs.
+  for (h in list(.lb_task_wrapper, run_task_on_daemon)) {
+    sh <- .lb_shippable(h)
+    expect_null(attr(sh, "srcref"))
+    expect_lt(length(serialize(sh, NULL)), 5e4)
+  }
+})
+
 # ── Task wall time of a finished task ──────────────────────────────────
 
 test_that("run_task_on_daemon reports the task's wall on the worker", {

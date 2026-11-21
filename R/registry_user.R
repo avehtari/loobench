@@ -203,15 +203,23 @@ read_cells <- function(path) {
   ns <- topenv(environment())
   share_names <- c("model_entry", "ref_entry", "SAMPLING_DEFAULTS",
                    grep("^RESOURCES_", ls(ns, all.names = TRUE), value = TRUE))
-  share <- stats::setNames(lapply(share_names, get, envir = ns), share_names)
+  ## `removeSource()`: a function of the file (`p_max`) has the file
+  ## environment as its enclosure, and a sweep sends the cells to its
+  ## daemons once per task (`.lb_read_methods_file()`).
+  share <- stats::setNames(
+    lapply(share_names, function(nm) {
+      x <- get(nm, envir = ns)
+      if (is.function(x)) utils::removeSource(x) else x
+    }),
+    share_names)
   ## A renamed constant stops with an error that gives its current name.
   old <- get(".LB_OLD_RESOURCE_NAMES", envir = ns)
   renamed <- lapply(stats::setNames(names(old), names(old)), function(nm) {
     from <- nm
     to <- old[[nm]]
-    function() stop(sprintf(
+    utils::removeSource(function() stop(sprintf(
       "%s is now %s (the field `sbatch` is now `resources`)", from, to),
-      call. = FALSE)
+      call. = FALSE))
   })
   env <- tryCatch(
     .lb_dup_source_file(path, share = share, bindings = renamed),

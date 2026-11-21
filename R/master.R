@@ -1285,8 +1285,15 @@ run_task_on_daemon <- function(task_row, pkg_dir, runtime = list()) {
 ## is sent with it and nothing is looked up in a namespace that does not
 ## exist on the daemon yet. A `worker_fn` must therefore take every input
 ## through its arguments.
+##
+## The source references are removed too. Under `devtools::load_all()`
+## each one holds its whole source file (about 1 MiB), and `mirai_map()`
+## serializes the function once per task. The queued payloads stay in
+## the master process until a daemon takes them: two such functions add
+## about 2 MiB of master memory per task.
 .lb_shippable <- function(f) {
   if (!is.function(f)) stop("worker_fn must be a function")
+  f <- utils::removeSource(f)
   environment(f) <- globalenv()
   f
 }

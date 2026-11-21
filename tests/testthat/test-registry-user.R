@@ -32,6 +32,18 @@ test_that("read_cells() returns entries and registers nothing", {
   expect_length(MODEL_REGISTRY, n0)
 })
 
+test_that("a cell with a function field stays small when it is serialized", {
+  ## `p_max` has the file environment as its enclosure, and the sweep
+  ## sends the cells to its daemons once per task. The package functions
+  ## in that environment carry no source reference (`removeSource()`).
+  f <- local_cells_file(sub("reference = ref_entry(\"cvbridge_mm\")",
+                            "reference = ref_entry(\"cvbridge_mm\"), p_max = function(y) 1",
+                            SLEEP_COPY, fixed = TRUE))
+  my <- read_cells(f)
+  expect_true(is.function(my$mysleep$p_max))
+  expect_lt(length(serialize(my, NULL)), 100000L)
+})
+
 test_that("the old field sbatch and the old SBATCH_* names give the new name", {
   expect_error(model_entry("x", "brms", "loo", "gaussian", "d.rds", "p.stan",
                            sbatch = RESOURCES_DEFAULT),
