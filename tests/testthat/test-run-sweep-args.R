@@ -384,7 +384,6 @@ test_that("--test carries its own rep count; a manifest row takes `reps`", {
 test_that("a partial sweep exits 2, a broken one exits 1", {
   ## The caller of a sweep is a shell script, and the status is all it
   ## can act on: 1 needs a diagnosis, 2 needs the same command again.
-  ## `tools/cluster_runs_summary.sh` renders a 2 as FAIL(2).
   status <- lb_sweep_env$sweep_exit_status
 
   ## Complete.
@@ -838,8 +837,7 @@ test_that("the banner and the sweep manifest carry sig_figs", {
   expect_equal(eb$sig_figs, 10L)
   expect_true("--sig-figs" %in% b$argv)
 
-  ## The banner is the interface `tools/cluster_runs_summary.sh::cfg_of()`
-  ## parses, so the other keys must not change.
+  ## Status scripts parse the banner, so the other keys must not change.
   for (key in c("models", "methods", "S", "reps", "root", "site", "workers",
                 "job_name", "tasks", "ij_mcse"))
     expect_true(any(grepl(sprintf("^  %s = ", key), lb)),

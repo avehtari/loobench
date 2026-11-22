@@ -123,7 +123,9 @@ queue_launch_with_stubs <- function(queue_args = character(0),
                file.path(d, "pids"))
   withr::local_envvar(PATH = paste(bin, Sys.getenv("PATH"), sep = ":"),
                       STUB_DIR = d, LOOBENCH_DIR = pkg,
-                      LOOBENCH_SKIP_MODULES = "1",
+                      LOOBENCH_SKIP_SLURM_CHECK = "1",
+                      LOOBENCH_SHELL_SETUP = NA, LOOBENCH_PRECHECK = NA,
+                      LOOBENCH_LAUNCH_ENV = NA,
                       LOOBENCH_QUEUE_SESSION = "lbqtest",
                       LOOBENCH_QUEUE_DIR = queue_dir,
                       LOOBENCH_DAEMON_LOG_DIR = daemon_log_dir)

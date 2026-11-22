@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run_queue_launch.sh --- detached tmux launcher for exec/run_queue.R on
-# Cluster, plus its status and stop modes.
+# the login node of a SLURM cluster, plus its status and stop modes.
 #
 # usage:
 #   run_queue_launch.sh [-- <run_queue.R args...>]
@@ -28,14 +28,26 @@
 #     the squeue-lag race;
 #   * a master that keeps running keeps writing fold checkpoints, and a
 #     restarted queue adopts it (`tmux has-session` + the EXIT= line).
-# To stop one master use `make sweep-kill SESSION=<q...> CONFIRM=1`.
+# To stop one master use `exec/run_sweep_launch.sh kill <q...> --confirm`.
+#
+# The settings of the cluster are the ones of run_sweep_launch.sh
+# (LOOBENCH_SHELL_SETUP, LOOBENCH_PRECHECK, LOOBENCH_SITE and
+# `exec/launch_env.sh`); see its header. The queue session passes them
+# on to the masters that it starts.
 
 set -u -o pipefail
 
 # The package tree: LOOBENCH_DIR, else the tree that holds this script,
 # so that a launch from a test tree runs in that tree.
 LOOBENCH_DIR="${LOOBENCH_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-MODULES="${LOOBENCH_MODULES:-cluster/2025.1-gcc scicomp-r-env fftw/3.3.10}"
+
+# Local settings of this cluster (see the header).
+LAUNCH_ENV="${LOOBENCH_LAUNCH_ENV:-$LOOBENCH_DIR/exec/launch_env.sh}"
+if [ -f "$LAUNCH_ENV" ]; then
+  # shellcheck disable=SC1090
+  . "$LAUNCH_ENV"
+fi
+SHELL_SETUP="${LOOBENCH_SHELL_SETUP:-}"
 SESSION="${LOOBENCH_QUEUE_SESSION:-lbqueue}"
 STATE_DIR="${LOOBENCH_QUEUE_DIR:-refs_loobench/_queue}"
 SUMMARY="$LOOBENCH_DIR/$STATE_DIR/summary.md"
@@ -193,7 +205,7 @@ status_mode() {
   fi
   echo
   echo "state : $STATE"
-  echo "more  : make runs-status   # the masters the queue started"
+  echo "more  : pgrep -af run_sweep.R   # the masters on this login node"
 }
 
 # ── stop mode ─────────────────────────────────────────────────────────
@@ -267,9 +279,9 @@ esac
 command -v tmux >/dev/null 2>&1 || die "tmux is not on the PATH"
 [ -d "$LOOBENCH_DIR" ] || die "LOOBENCH_DIR does not exist: $LOOBENCH_DIR"
 [ -f "$LOOBENCH_DIR/exec/run_queue.R" ] \
-  || die "$LOOBENCH_DIR/exec/run_queue.R not found (run 'make deploy' first)"
+  || die "$LOOBENCH_DIR/exec/run_queue.R not found (copy the package tree first)"
 [ -f "$LOOBENCH_DIR/exec/run_sweep_launch.sh" ] \
-  || die "$LOOBENCH_DIR/exec/run_sweep_launch.sh not found (run 'make deploy' first)"
+  || die "$LOOBENCH_DIR/exec/run_sweep_launch.sh not found (copy the package tree first)"
 
 # ── guard: one queue only ─────────────────────────────────────────────
 if tmux has-session -t "=$SESSION" 2>/dev/null; then
@@ -299,26 +311,23 @@ esac
 mkdir -p "$LOOBENCH_DIR/logs" "$LOOBENCH_DIR/$STATE_DIR"
 LOG="logs/queue_$(date +%Y%m%d_%H%M%S).log"
 
-# Populate MODULEPATH (a non-login shell skips /etc/profile) and load the
-# canonical module set before tmux, so a new tmux server inherits the
-# environment. The same preamble runs inside the session.
-# Without it `tmux new-session -d` from a single `ssh '...'` fails with
-# `command not found: Rscript`.
-set +u
-# shellcheck disable=SC1091
-source /etc/profile
-if type module >/dev/null 2>&1; then
-  module --ignore_cache load $MODULES
+# Run the shell setup before tmux, so a new tmux server inherits the
+# environment. The same setup runs inside the session, so an existing
+# server with another environment cannot break the run. `set -u` is
+# relaxed for the setup: profile scripts and module functions read
+# variables they do not always define.
+if [ -n "$SHELL_SETUP" ]; then
+  set +u
+  eval "$SHELL_SETUP" || { set -u; die "LOOBENCH_SHELL_SETUP failed: $SHELL_SETUP"; }
   set -u
-elif [ "${LOOBENCH_SKIP_MODULES:-0}" = "1" ]; then
-  set -u
-  echo "note: LOOBENCH_SKIP_MODULES=1, no module environment loaded" >&2
-else
-  set -u
-  die "no 'module' command: this launcher runs on the Cluster login node.
-  From the local machine use: make queue-launch
-  For a plan without a cluster:  make queue-dry-run
-  To override on a site without modules: LOOBENCH_SKIP_MODULES=1"
+fi
+command -v Rscript >/dev/null 2>&1 \
+  || die "Rscript is not on the PATH. Set LOOBENCH_SHELL_SETUP to the shell code that makes it available."
+# Without `sbatch` this is not the login node of a SLURM cluster, and the
+# tmux session would run the queue and its masters on this machine.
+if ! command -v sbatch >/dev/null 2>&1 && [ "${LOOBENCH_SKIP_SLURM_CHECK:-0}" != "1" ]; then
+  die "no 'sbatch' on the PATH: this launcher runs on the login node of a SLURM cluster.
+  To run here on purpose: LOOBENCH_SKIP_SLURM_CHECK=1"
 fi
 
 ARGS_Q=""
@@ -337,7 +346,17 @@ if [ -n "${LOOBENCH_DAEMON_LOG_DIR+set}" ]; then
 else
   ENV_EXPORT="${ENV_EXPORT}unset LOOBENCH_DAEMON_LOG_DIR; "
 fi
-INNER="set -o pipefail; source /etc/profile; module --ignore_cache load $MODULES; \
+# The settings that a child launcher (the queue starts run_sweep_launch.sh)
+# and the R process read, when they are set.
+for v in LOOBENCH_SHELL_SETUP LOOBENCH_PRECHECK LOOBENCH_LAUNCH_ENV \
+         POSTERIOR_DIR IWMM_DIR; do
+  if [ -n "${!v:-}" ]; then
+    ENV_EXPORT="${ENV_EXPORT}export $v=$(printf %q "${!v}"); "
+  fi
+done
+SETUP_INNER=""
+[ -n "$SHELL_SETUP" ] && SETUP_INNER="$SHELL_SETUP; "
+INNER="set -o pipefail; ${SETUP_INNER}\
 cd $(printf %q "$LOOBENCH_DIR") || exit 1; \
 ${ENV_EXPORT}export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1; \
 echo \"== run_queue $SESSION on \$(hostname) \$(date)\" | tee -a $LOG_Q; \
@@ -351,10 +370,9 @@ tmux has-session -t "=$SESSION" 2>/dev/null \
 
 echo "launched run_queue.R in tmux session '$SESSION'"
 echo "  args    : ${QUEUE_ARGS[*]}"
-echo "  attach  : ssh login.cluster.example -t 'tmux attach -t $SESSION'"
+echo "  attach  : ssh $(hostname) -t 'tmux attach -t $SESSION'"
 echo "  log     : $LOOBENCH_DIR/$LOG"
 echo "  state   : $STATE"
 echo "  summary : $SUMMARY"
-echo "  status  : make queue-status     # summary.md + log tail"
-echo "  masters : make runs-status      # what the queue started"
-echo "  stop    : make queue-stop CONFIRM=1   # stops the queue, not the masters"
+echo "  status  : exec/run_queue_launch.sh status   # summary.md + log tail"
+echo "  stop    : exec/run_queue_launch.sh stop --confirm   # the queue, not the masters"

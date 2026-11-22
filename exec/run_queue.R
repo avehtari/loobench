@@ -1,10 +1,10 @@
 #!/usr/bin/env Rscript
 ## run_queue.R --- the unattended sweep queue over `inst/manifest/sweeps.csv`.
 ##
-## One R process on the Cluster login node, inside one tmux session. It
-## launches `exec/run_sweep.R` masters as child processes and keeps the
-## pool inside the worker cap and the CPU-minute budget until every row
-## of `inst/manifest/sweeps.csv` is done. It must run for two weeks
+## One R process on the login node of a SLURM cluster, inside one tmux
+## session. It launches `exec/run_sweep.R` masters as child processes and
+## keeps the pool inside the worker cap and the CPU-minute budget until
+## every row of `inst/manifest/sweeps.csv` is done. It must run for two weeks
 ## without a human, so it holds no cluster state of its own. It derives
 ## all of its state again from `state.csv`, the tmux session list and the
 ## `EXIT=` line of the log of each master.
@@ -41,16 +41,17 @@
 ##   1.   masters started together over-submit, because `squeue` lags 5
 ##        to 30 s under load and each master's respawn loop then sees a
 ##        deficit. `--stagger-sec` is clamped to a minimum of 90 s.
-##   2.   the per-user daemon ceiling. `--worker-cap 120` is the safe
-##        limit for this project: the queue never claims more daemons
+##   2.   the per-user daemon ceiling. `--worker-cap` (default 120) is
+##        the limit: the queue never claims more daemons
 ##        than that across its running masters.
 ##        The cap is a ceiling and not a target. A row also never gets
 ##        fewer than `min(n_tasks, 150)` daemons when the cap allows it
 ##        (with too few daemons a sweep runs for days).
-##   3.   the per-user CPU-minute budget:
-##        `workers x cpus x walltime_min <= GrpTRESRunMins`. The default
-##        claim cap is 2,400,000 = 0.8 x 3,000,000, so a sweep that the
-##        user launches by hand still fits in the budget next to the queue.
+##   3.   the per-user CPU-minute budget of the cluster account:
+##        `workers x cpus x walltime_min <= --claim-cap-cpu-min`. Set
+##        the cap below the limit of the account (for example 0.8 x
+##        `GrpTRESRunMins`), so that a sweep that the user launches by
+##        hand still fits next to the queue. Default: no cap.
 ##   4.   a bulk `scancel` causes task failures in the master. The queue
 ##        never cancels anything. `run_queue_launch.sh stop` kills the
 ##        queue only; the running masters continue until they finish.
@@ -59,7 +60,7 @@
 ##        a bare `&`, and every master it starts goes through
 ##        `exec/run_sweep_launch.sh`, which does the same.
 ##   6.   the login node limits the memory of each user (cgroup
-##        `memory.max`, 20 GiB on Cluster), and one master used about
+##        `memory.max`), and one master used about
 ##        0.5 GiB (measured for 1200-2400 tasks). Above the limit the kernel kills one process, often a
 ##        master. The queue starts a master only when `memory.max` minus
 ##        `memory.current` is at least `--min-free-mem-gib` (default 2;
@@ -148,7 +149,7 @@ LB_QUEUE_TASK_LONG_H <- 16
 ## hour. The margin covers the per-task full fit (which `est_worker_h`
 ## does not model), a slow node and the tail of the fold wall-time spread.
 LB_QUEUE_TIME_MARGIN <- 1.5
-## Cluster's maximum walltime on the `batch` partitions.
+## The maximum walltime of a task in hours, a common partition limit.
 LB_QUEUE_MAX_TIME_H <- 24L
 
 LB_QUEUE_STATE_COLS <- c("row_k", "cell", "S", "tag", "methods", "reps",

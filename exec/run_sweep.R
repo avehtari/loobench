@@ -11,7 +11,7 @@
 ##   Rscript exec/run_sweep.R --models <ids|all> --methods <ids|headline|reference>
 ##     --S 4000 --reps 100 [--reps-from 1] [--tag <suffix>] [--root refs_loobench]
 ##     [--workers N --batch-size B --time HH:MM:SS --mem 8G --cpus 4 --job-name J]
-##     [--site cluster|local] [--controls-file F] [--cmdstan PATH]
+##     [--site <name>|local | --site-file F] [--controls-file F] [--cmdstan PATH]
 ##     [--test] [--dry-run] [--manifest-row K] [--allow-reduced-reps]
 ##     [--keep-ckpts] [--keep-draws] [--ij-mcse] [--sig-figs N] [--cells-file cells.R]
 ##     [--methods-file methods.R]
@@ -24,7 +24,7 @@
 ##      unfinished sweep exits 2)
 ##   2  PARTIAL: no task failed, but reps are still missing. The
 ##      `INCOMPLETE:` line says how many. Re-run the same command to
-##      resume. `tools/cluster_runs_summary.sh` shows it as `FAIL(2)`.
+##      resume.
 ##
 ## Storage (the `/home` space quota and the `/scratch` inode quota). The
 ## results root is on `/scratch/$USER`, through the symlink that
@@ -142,7 +142,7 @@
 ##                        carries its own rep count and does not need
 ##                        the flag.
 ##   --site S             where the daemons run: `local` (this machine),
-##                        a built-in site such as `cluster` (SLURM daemons). Default:
+##                        the name of a built-in site (SLURM daemons). Default:
 ##                        `LOOBENCH_SITE_FILE` or `LOOBENCH_SITE` (both
 ##                        set is an error), else `local`.
 ##                        `exec/run_sweep_launch.sh` and

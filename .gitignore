@@ -48,8 +48,14 @@ tests/fixtures/*.rds
 /plan
 /validation
 /mk/local.mk
+/mk/cluster.mk
+/mk/queue.mk
+/mk/probe.mk
 /inst/sites/*
-/exec/*cluster*
+/exec/*.sbatch
+/exec/launch_env.sh
+/tools/*.sh
+/.Renviron
 
 # testthat artifacts, cluster logs
 tests/testthat/_problems/

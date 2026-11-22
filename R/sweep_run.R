@@ -24,9 +24,8 @@
   rep_ids <- plan$rep_ids
 
   ## ── Banner ────────────────────────────────────────────────────────
-  ## `tools/cluster_runs_summary.sh::cfg_of()` parses these `key = value`
-  ## lines out of the log for the finished-sweep table. Keep the key
-  ## names stable.
+  ## Status scripts parse these `key = value` lines out of the log.
+  ## Keep the key names stable.
   lb_log("\u2500\u2500 sweep settings \u2500\u2500")
   ## `lb_sweep_banner_lines()` builds the lines, so the tests can check
   ## them. `%s` on a whole line, never the line as a format string: a

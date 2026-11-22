@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run_sweep_launch.sh --- detached tmux launcher for exec/run_sweep.R on
-# Cluster, and the matching safe kill.
+# the login node of a SLURM cluster, and the matching safe kill.
 #
 # usage:
 #   run_sweep_launch.sh <session-name> -- <run_sweep.R args...>
@@ -22,22 +22,45 @@
 #   * a tmux session of the same name exists, or
 #   * a run_sweep.R master is already running on a cell that overlaps
 #     the requested `--models` with the same `--S` and `--tag`
-#     (`~/bin/cluster_audit.sh check run_sweep` plus a per-cell
-#     comparison). Another S or tag is another sweep directory.
+#     (`LOOBENCH_PRECHECK`, when set, plus a per-cell comparison).
+#     Another S or tag is another sweep directory.
 # The second test stops a duplicate launch: two masters on one (cell, S)
 # cell double-submit daemons and race on the same checkpoint directory.
 #
-# The module preamble must be identical to the daemon preamble in
-# `R/cluster.R`. Without it a `tmux new-session -d` spawned from a single
-# `ssh '...'` fails at once with `command not found: Rscript`.
+# The shell setup must load the same R as the `shell_setup` lines of the
+# site. Without it a `tmux new-session -d` spawned from a single
+# `ssh '...'` can fail at once with `command not found: Rscript`.
+#
+# Settings of the cluster, read from the environment:
+#   LOOBENCH_SHELL_SETUP  shell code that makes `Rscript` available, for
+#                         example `source /etc/profile; module load r`.
+#                         The launcher runs it before tmux and again
+#                         inside the session. Empty: `Rscript` must be on
+#                         the PATH already.
+#   LOOBENCH_PRECHECK     optional command that checks the cluster state
+#                         before a launch, called as
+#                         `$LOOBENCH_PRECHECK check run_sweep`; a non-zero
+#                         exit means that a master is already running.
+#   LOOBENCH_SITE, LOOBENCH_SITE_FILE
+#                         the site of the masters (see run_sweep.R).
+# A file `exec/launch_env.sh` in the package tree (or the file in
+# LOOBENCH_LAUNCH_ENV) is sourced first, so it can set these values for
+# one cluster. `inst/examples/launch_env.sh` is an example.
 
 set -u -o pipefail
 
 # The package tree: LOOBENCH_DIR, else the tree that holds this script,
 # so that a launch from a test tree runs in that tree.
 LOOBENCH_DIR="${LOOBENCH_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-CLUSTER_AUDIT="${CLUSTER_AUDIT:-$HOME/bin/cluster_audit.sh}"
-MODULES="${LOOBENCH_MODULES:-cluster/2025.1-gcc scicomp-r-env fftw/3.3.10}"
+
+# Local settings of this cluster (see the header).
+LAUNCH_ENV="${LOOBENCH_LAUNCH_ENV:-$LOOBENCH_DIR/exec/launch_env.sh}"
+if [ -f "$LAUNCH_ENV" ]; then
+  # shellcheck disable=SC1090
+  . "$LAUNCH_ENV"
+fi
+SHELL_SETUP="${LOOBENCH_SHELL_SETUP:-}"
+PRECHECK="${LOOBENCH_PRECHECK:-}"
 
 # The master is the R process that runs the file. A shell whose command
 # line contains "run_sweep.R" is not the master (a pattern that matches
@@ -227,12 +250,12 @@ SWEEP_ARGS=("$@")
 # given. A master in tmux on a login node with local daemons would run
 # the whole sweep on the login node. So the launcher passes a site: the
 # one in the arguments (`--site` or `--site-file`), else
-# `LOOBENCH_SITE_FILE` as `--site-file`, else `LOOBENCH_SITE`, else
-# `cluster`. Both variables set is an error. The site file goes on the
+# `LOOBENCH_SITE_FILE` as `--site-file`, else `LOOBENCH_SITE`, else it
+# stops. Both variables set is an error. The site file goes on the
 # command line, because a tmux session can start with the environment
 # of the tmux server instead of this shell. A `--test` run gets no
 # site; on a login node run_sweep.R then stops (login-node guard,
-# R/sweep_cli.R). Run smoke tests as a job: `make sweep-test`.
+# R/sweep_cli.R). Run smoke tests as a SLURM job.
 HAS_SITE=0
 for a in "${SWEEP_ARGS[@]}"; do
   case "$a" in --site|--site=*|--site-file|--site-file=*|--test) HAS_SITE=1 ;; esac
@@ -246,16 +269,18 @@ if [ "$HAS_SITE" = "0" ]; then
     SITE_FILE_ABS="$(cd "$(dirname "$LOOBENCH_SITE_FILE")" && pwd)/$(basename "$LOOBENCH_SITE_FILE")"
     SWEEP_ARGS+=(--site-file "$SITE_FILE_ABS")
     echo "site: no --site in the arguments; added --site-file $SITE_FILE_ABS"
+  elif [ -n "${LOOBENCH_SITE:-}" ]; then
+    SWEEP_ARGS+=(--site "$LOOBENCH_SITE")
+    echo "site: no --site in the arguments; added --site $LOOBENCH_SITE"
   else
-    SWEEP_ARGS+=(--site "${LOOBENCH_SITE:-cluster}")
-    echo "site: no --site in the arguments; added --site ${LOOBENCH_SITE:-cluster}"
+    die "no site: give --site or --site-file after '--', or set LOOBENCH_SITE or LOOBENCH_SITE_FILE"
   fi
 fi
 
 command -v tmux >/dev/null 2>&1 || die "tmux is not on the PATH"
 [ -d "$LOOBENCH_DIR" ] || die "LOOBENCH_DIR does not exist: $LOOBENCH_DIR"
 [ -f "$LOOBENCH_DIR/exec/run_sweep.R" ] \
-  || die "$LOOBENCH_DIR/exec/run_sweep.R not found (run 'make deploy' first)"
+  || die "$LOOBENCH_DIR/exec/run_sweep.R not found (copy the package tree first)"
 
 # ── guard 1: a session of this name ────────────────────────────────────
 if tmux has-session -t "=$SESSION" 2>/dev/null; then
@@ -286,15 +311,17 @@ fi
 [ -n "$WANT_CELLS" ] || die "the arguments carry neither --models nor --manifest-row"
 
 AUDIT_SAYS_BUSY=0
-if [ -x "$CLUSTER_AUDIT" ]; then
-  if "$CLUSTER_AUDIT" check run_sweep >/dev/null 2>&1; then
-    echo "audit: no run_sweep master running"
+if [ -n "$PRECHECK" ]; then
+  if [ -x "$PRECHECK" ]; then
+    if "$PRECHECK" check run_sweep >/dev/null 2>&1; then
+      echo "precheck: no run_sweep master running"
+    else
+      AUDIT_SAYS_BUSY=1
+      echo "precheck: a run_sweep master is already running; comparing its cells"
+    fi
   else
-    AUDIT_SAYS_BUSY=1
-    echo "audit: a run_sweep master is already running; comparing its cells"
+    echo "WARNING: LOOBENCH_PRECHECK is not an executable file: $PRECHECK" >&2
   fi
-else
-  echo "WARNING: $CLUSTER_AUDIT not found; install cluster_audit.sh in ~/bin on the cluster" >&2
 fi
 
 RUNNING=$(master_lines)
@@ -309,42 +336,36 @@ if [ -n "$RUNNING" ]; then
     if cells_overlap "$WANT_CELLS" "$have"; then
       echo "run_sweep_launch.sh: a master already runs cell(s) that overlap '$WANT_CELLS':" >&2
       echo "  $line" >&2
-      echo "  make runs-status   # what is running where" >&2
+      echo "  pgrep -af run_sweep.R   # the masters on this login node" >&2
       exit 4
     fi
   done <<< "$RUNNING"
   echo "note: other run_sweep masters are running, none on '$WANT_CELLS'"
 elif [ "$AUDIT_SAYS_BUSY" = "1" ]; then
-  echo "note: the audit flagged a master that this login node cannot see; check 'make runs-status'" >&2
+  echo "note: the precheck flagged a master that this login node cannot see" >&2
 fi
 
 # ── launch ────────────────────────────────────────────────────────────
 mkdir -p "$LOOBENCH_DIR/logs"
 LOG="logs/sweep_${SESSION}.log"
 
-# Populate MODULEPATH (a non-login shell skips /etc/profile) and load the
-# canonical module set before tmux, so a new tmux server inherits the
-# environment. The same preamble runs inside the session, so an existing
-# server with another environment cannot break the sweep.
-# `set -u` is relaxed for the two lines: /etc/profile and the module
-# function read variables they do not always define.
-set +u
-# shellcheck disable=SC1091
-source /etc/profile
-if type module >/dev/null 2>&1; then
-  module --ignore_cache load $MODULES
+# Run the shell setup before tmux, so a new tmux server inherits the
+# environment. The same setup runs inside the session, so an existing
+# server with another environment cannot break the run. `set -u` is
+# relaxed for the setup: profile scripts and module functions read
+# variables they do not always define.
+if [ -n "$SHELL_SETUP" ]; then
+  set +u
+  eval "$SHELL_SETUP" || { set -u; die "LOOBENCH_SHELL_SETUP failed: $SHELL_SETUP"; }
   set -u
-elif [ "${LOOBENCH_SKIP_MODULES:-0}" = "1" ]; then
-  set -u
-  echo "note: LOOBENCH_SKIP_MODULES=1, no module environment loaded" >&2
-else
-  set -u
-  # Without `module` this is not a Cluster login node, and a tmux session
-  # started here would run a real sweep on the local machine. Long jobs go
-  # to the cluster.
-  die "no 'module' command: this launcher runs on the Cluster login node.
-  From the local machine use: make sweep ARGS=\"...\"
-  To override on a site without modules: LOOBENCH_SKIP_MODULES=1"
+fi
+command -v Rscript >/dev/null 2>&1 \
+  || die "Rscript is not on the PATH. Set LOOBENCH_SHELL_SETUP to the shell code that makes it available."
+# Without `sbatch` this is not the login node of a SLURM cluster, and the
+# tmux session would run the whole run on this machine.
+if ! command -v sbatch >/dev/null 2>&1 && [ "${LOOBENCH_SKIP_SLURM_CHECK:-0}" != "1" ]; then
+  die "no 'sbatch' on the PATH: this launcher runs on the login node of a SLURM cluster.
+  To run here on purpose: LOOBENCH_SKIP_SLURM_CHECK=1"
 fi
 
 ARGS_Q=$(printf ' %q' "${SWEEP_ARGS[@]}")
@@ -362,7 +383,17 @@ if [ -n "${LOOBENCH_DAEMON_LOG_DIR+set}" ]; then
 else
   ENV_EXPORT="${ENV_EXPORT}unset LOOBENCH_DAEMON_LOG_DIR; "
 fi
-INNER="set -o pipefail; source /etc/profile; module --ignore_cache load $MODULES; \
+# The settings that a child launcher (the queue starts run_sweep_launch.sh)
+# and the R process read, when they are set.
+for v in LOOBENCH_SHELL_SETUP LOOBENCH_PRECHECK LOOBENCH_LAUNCH_ENV \
+         POSTERIOR_DIR IWMM_DIR; do
+  if [ -n "${!v:-}" ]; then
+    ENV_EXPORT="${ENV_EXPORT}export $v=$(printf %q "${!v}"); "
+  fi
+done
+SETUP_INNER=""
+[ -n "$SHELL_SETUP" ] && SETUP_INNER="$SHELL_SETUP; "
+INNER="set -o pipefail; ${SETUP_INNER}\
 cd $(printf %q "$LOOBENCH_DIR") || exit 1; \
 ${ENV_EXPORT}export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1; \
 echo \"== run_sweep $SESSION on \$(hostname) \$(date)\" | tee -a $LOG_Q; \
@@ -376,8 +407,7 @@ tmux has-session -t "=$SESSION" 2>/dev/null \
 
 echo "launched run_sweep.R in tmux session '$SESSION'"
 echo "  args    : ${SWEEP_ARGS[*]}"
-echo "  attach  : ssh login.cluster.example -t 'tmux attach -t $SESSION'"
+echo "  attach  : ssh $(hostname) -t 'tmux attach -t $SESSION'"
 echo "  log     : $LOOBENCH_DIR/$LOG"
-echo "  tail    : ssh login.cluster.example \"tail -5 $LOOBENCH_DIR/$LOG\" | tr '\\r' '\\n' | tail -5"
-echo "  status  : make runs-status"
+echo "  tail    : ssh $(hostname) \"tail -5 $LOOBENCH_DIR/$LOG\" | tr '\\r' '\\n' | tail -5"
 echo "  kill    : exec/run_sweep_launch.sh kill $SESSION <job-name> --confirm"

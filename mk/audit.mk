@@ -4,11 +4,10 @@
 # variable is `?=`, so the Makefile's own settings have priority and
 # nothing here overrides them.
 #
-# `audit-table` runs on the local machine, on a results tree that is
-# already local. `audit-table-cluster` runs the same CLI as one sbatch
-# job on Cluster and `fetch-audit` brings the three artifacts back. Use
-# the cluster target whenever the tree is on Cluster: the table reads
-# thousands of per-rep files, which is not login-node work.
+# `audit-table` runs on this machine, on a results tree that is already
+# local. The table reads thousands of per-rep files. For a tree on a
+# cluster, run `exec/build_audit.R` as one SLURM job there (not on the
+# login node) and copy the three artifacts back.
 #
 #   make audit-table                      every registry cell with a reference
 #   make audit-table ROOT=refs_loobench   another results root
@@ -21,10 +20,10 @@
 # was skipped, 1 when the table is empty. `make` stops on 1 and on 2, so
 # the target is usable as a check in a chain of make steps.
 #
-# `S` is the method draw count. The top-level Makefile already sets
-# `S ?= 400` for the smoke-test targets, so a plain `S ?= 4000` here would
-# never apply. `$(origin S)` is "command line" only when the caller
-# passed `S=...`; `PROBE_S` in mk/probe.mk uses the same construction.
+# `S` is the method draw count. Another make file can set `S ?= 400`
+# for its smoke tests, and then a plain `S ?= 4000` here would never
+# apply. `$(origin S)` is "command line" only when the caller passed
+# `S=...`.
 
 REFS_ROOT   ?= refs_loobench
 ROOT        ?= $(REFS_ROOT)
@@ -45,29 +44,7 @@ AUDIT_ARGS   = --root $(ROOT) --out $(OUT) --S $(AUDIT_S) \
                $(if $(strip $(ARM_PRIORITY)),--arm-priority $(ARM_PRIORITY)) \
                $(if $(strip $(DRY)),--dry-run)
 
-.PHONY: audit-table audit-table-help audit-table-show audit-table-test \
-        audit-table-cluster audit-table-cluster-log fetch-audit
-
-AUDIT_OUT_REMOTE ?= $(REFS_ROOT)/_audit
-
-audit-table-cluster: deploy ## submit exec/build_audit.sbatch (one job, no login-node work)
-	$(DEPLOY_SUBMIT) submit --dir $(CLUSTER_DIR) --job exec/build_audit.sbatch \
-	  --tag audit --export S=$(AUDIT_S) --export REF_S=$(AUDIT_REF_S) \
-	  --export OUT=$(AUDIT_OUT_REMOTE) \
-	  $(if $(strip $(CELLS_AUDIT)),--export CELLS=$(subst $(COMMA),+,$(CELLS_AUDIT))) \
-	  $(if $(strip $(METHODS_AUDIT)),--export METHODS=$(subst $(COMMA),+,$(METHODS_AUDIT))) \
-	  $(if $(strip $(DRIFT)),--export DRIFT=1) \
-	  $(if $(strip $(ARM_PRIORITY)),--export ARM_PRIORITY=$(subst $(COMMA),+,$(ARM_PRIORITY)))
-
-audit-table-cluster-log: ## print the log of the last cluster audit build
-	$(DEPLOY_SUBMIT) log audit
-
-fetch-audit: ## copy the three audit artifacts back, without the tree they came from
-	mkdir -p $(OUT)
-	rsync -az --include 'audit_table.rds' --include 'audit_report.md' \
-	  --include 'reference_drift_table.rds' --exclude '*' \
-	  $(CLUSTER):~/$(CLUSTER_DIR)/$(AUDIT_OUT_REMOTE)/ $(OUT)/
-	@ls -la $(OUT) | tail -4
+.PHONY: audit-table audit-table-help audit-table-show audit-table-test
 
 audit-table: ## build $(OUT)/audit_table.rds and audit_report.md from $(ROOT)
 	REFS_ROOT=$(REFS_ROOT) Rscript exec/build_audit.R $(AUDIT_ARGS)

@@ -563,9 +563,9 @@ lb_config_label <- function(config) {
 ## this mistake easy. A local sweep therefore stops when the site was
 ## not chosen on purpose and the machine looks like a login node:
 ## `sbatch` is on the PATH and the process is not inside a SLURM job.
-## `--site`, `site =` and `LOOBENCH_SITE` choose on purpose. The package
-## jobs that run local daemons (`exec/sweep_test.sbatch`,
-## and `sweep_job_script()` jobs) run inside a job and pass `--site local`.
+## `--site`, `site =` and `LOOBENCH_SITE` choose on purpose. The jobs
+## that run local daemons (`sweep_job_script()` jobs) run inside a job
+## and pass `--site local`.
 ##
 ## The job id comes from `slurm_job_id()` (R/cluster.R): that file is
 ## the one place that reads the SLURM environment.
@@ -675,8 +675,8 @@ lb_dispatch_key_parts <- function(key) {
 
 ## The `key = value` lines of the effective-config banner
 ##
-## `tools/cluster_runs_summary.sh::cfg_of()` greps these lines out of the
-## master log, so the key names are an interface. The environment lines
+## Status scripts grep these lines out of the master log, so the key
+## names are an interface. The environment lines
 ## (`git_sha`, `posterior`, `cmdstan`, `dev_deps`) stay in the main body.
 ## The lines here are a pure function of the parsed arguments and the
 ## plan, so the tests can check them.
@@ -697,8 +697,7 @@ lb_sweep_banner_lines <- function(args, plan) {
     sprintf("  reps_source = %s  allow_reduced_reps = %s", args$reps_source,
             args$allow_reduced_reps),
     ## The IJ switch changes the task shape (one task per rep) and the
-    ## columns of the output. The banner that
-    ## `tools/cluster_runs_summary.sh` parses therefore shows it.
+    ## columns of the output, so the banner shows it.
     sprintf("  ij_mcse = %s", args$ij_mcse),
     ## The CSV precision changes the draws that every estimator reads, so
     ## a finished sweep must say which precision produced it.
@@ -1257,8 +1256,8 @@ LB_REFERENCE_MIN_TIME <- "24:00:00"
 .lb_max_mem <- function(mems) mems[[which.max(vapply(mems, .lb_mem_gb, numeric(1)))]]
 
 ## SLURM truncates the job name in `squeue`'s default width, so keep it
-## to <= 12 characters. The same rule is mirrored in
-## `tools/cluster_runs_summary.sh::jobname_for`; change both together.
+## to <= 12 characters. A status script that derives the job name from
+## the cells must follow the same rule.
 lb_job_name <- function(cells) {
   clean <- gsub("[^A-Za-z0-9]", "", cells)
   if (length(cells) == 1L) return(sprintf("lb_%s", substr(clean[1L], 1L, 8L)))
@@ -1446,7 +1445,6 @@ lb_mixed_schema_msg <- function(cell, dir, cols, n_folds, n_todo) {
 ##
 ## The caller acts differently on 1 and 2. If a partial sweep exits 0,
 ## a half-finished cell is reported as complete.
-## `tools/cluster_runs_summary.sh` renders a 2 as `FAIL(2)`.
 ##
 ## `--test` dispatches only the first fold batch of each rep, so its reps
 ## are missing by construction, and every correct smoke test would exit

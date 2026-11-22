@@ -13,9 +13,9 @@ LAUNCHER <- normalizePath(testthat::test_path("..", "..", "exec", "run_sweep_lau
 
 ## Run the launcher with `sweep_args`; return its exit status, its output
 ## and the command line that the tmux session would run.
-launch_with_stubs <- function(sweep_args, site = NA, site_file = NA,
+launch_with_stubs <- function(sweep_args, site = "mycluster", site_file = NA,
                               manifest = NULL, master = NULL,
-                              daemon_log_dir = NA) {
+                              daemon_log_dir = NA, shell_setup = NA) {
   d <- withr::local_tempdir()
   bin <- file.path(d, "bin")
   dir.create(bin)
@@ -50,8 +50,9 @@ launch_with_stubs <- function(sweep_args, site = NA, site_file = NA,
   Sys.chmod(file.path(bin, c("tmux", "pgrep", "ps")), "0755")
   withr::local_envvar(PATH = paste(bin, Sys.getenv("PATH"), sep = ":"),
                       STUB_DIR = d, LOOBENCH_DIR = pkg,
-                      LOOBENCH_SKIP_MODULES = "1",
-                      CLUSTER_AUDIT = file.path(d, "no_audit"),
+                      LOOBENCH_SKIP_SLURM_CHECK = "1",
+                      LOOBENCH_SHELL_SETUP = shell_setup, LOOBENCH_PRECHECK = NA,
+                      LOOBENCH_LAUNCH_ENV = NA,
                       LOOBENCH_SITE = site, LOOBENCH_SITE_FILE = site_file,
                       LOOBENCH_DAEMON_LOG_DIR = daemon_log_dir)
   out <- suppressWarnings(system2("bash", c(LAUNCHER, "lbtest", "--", sweep_args),
@@ -84,13 +85,32 @@ test_that("the launcher passes LOOBENCH_DAEMON_LOG_DIR to the session", {
   expect_false(grepl("export LOOBENCH_DAEMON_LOG_DIR", r$inner, fixed = TRUE))
 })
 
-test_that("the launcher adds --site cluster when no site is given", {
+test_that("the launcher adds --site from LOOBENCH_SITE when no site is given", {
   skip_launcher()
-  r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis"))
+  r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis"),
+                         site = "mycluster")
   expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
-  expect_true(grepl("exec/run_sweep.R --models sleep --methods psis --site cluster",
+  expect_true(grepl("exec/run_sweep.R --models sleep --methods psis --site mycluster",
                     r$inner, fixed = TRUE))
-  expect_true(any(grepl("added --site cluster", r$out, fixed = TRUE)))
+  expect_true(any(grepl("added --site mycluster", r$out, fixed = TRUE)))
+})
+
+test_that("the launcher stops when no site is given", {
+  skip_launcher()
+  r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis"), site = NA)
+  expect_equal(r$status, 2L)
+  expect_true(any(grepl("no site", r$out, fixed = TRUE)))
+  expect_identical(r$inner, "")
+})
+
+test_that("the launcher runs LOOBENCH_SHELL_SETUP before tmux and in the session", {
+  skip_launcher()
+  withr::local_envvar(LB_TEST_SETUP_MARK = NA)
+  r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis", "--site", "x"),
+                         shell_setup = "export LB_TEST_SETUP_MARK=1")
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(grepl("set -o pipefail; export LB_TEST_SETUP_MARK=1; ", r$inner,
+                    fixed = TRUE))
 })
 
 test_that("the guard refuses a second master on the same cell, S and tag", {
@@ -139,7 +159,7 @@ test_that("the launcher keeps a given --site and a --test run unchanged", {
 test_that("the launcher keeps a given --site-file and adds no --site", {
   skip_launcher()
   r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis",
-                           "--site-file", "/x/site.R"), site = "cluster")
+                           "--site-file", "/x/site.R"), site = "mycluster")
   expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
   expect_true(grepl("--site-file /x/site.R", r$inner, fixed = TRUE))
   expect_false(grepl("--site ", r$inner, fixed = TRUE))
@@ -150,9 +170,9 @@ test_that("the launcher passes --methods-file to run_sweep.R unchanged", {
   ## The tmux session runs in LOOBENCH_DIR, so the caller gives an
   ## absolute path; the launcher changes no argument of run_sweep.R.
   r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis,is_raw",
-                           "--methods-file", "/p/methods.R", "--site", "cluster"))
+                           "--methods-file", "/p/methods.R", "--site", "mycluster"))
   expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
-  expect_true(grepl("--methods-file /p/methods.R --site cluster",
+  expect_true(grepl("--methods-file /p/methods.R --site mycluster",
                     r$inner, fixed = TRUE))
   ## `printf %q` escapes the comma of a list value; run_sweep.R reads
   ## `psis\,is_raw` as the two ids.
@@ -164,14 +184,14 @@ test_that("a --manifest-row launch reads the manifest of the package tree", {
   ## The duplicate-master guard needs the cell of the row. It reads
   ## `$LOOBENCH_DIR/inst/manifest/sweeps.csv`, so a launch from another
   ## working directory finds the file.
-  r <- launch_with_stubs(c("--manifest-row", "2", "--site", "cluster"),
+  r <- launch_with_stubs(c("--manifest-row", "2", "--site", "mycluster"),
                          manifest = c('"cell","methods","S","reps"',
                                       '"sleep","psis",4000,100',
                                       '"roaches","psis",4000,100'))
   expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
   expect_true(any(grepl("cells from manifest row 2: roaches", r$out,
                         fixed = TRUE)))
-  expect_true(grepl("--manifest-row 2 --site cluster", r$inner, fixed = TRUE))
+  expect_true(grepl("--manifest-row 2 --site mycluster", r$inner, fixed = TRUE))
 })
 
 test_that("the launcher passes LOOBENCH_SITE_FILE as an absolute --site-file", {
@@ -180,18 +200,19 @@ test_that("the launcher passes LOOBENCH_SITE_FILE as an absolute --site-file", {
   f <- file.path(d, "site.R")
   writeLines('site <- site_entry("x")', f)
   withr::local_dir(d)
-  r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis"), site_file = "site.R")
+  r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis"), site = NA,
+                         site_file = "site.R")
   expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
   expect_true(grepl(paste("--site-file", normalizePath(f)), r$inner, fixed = TRUE))
   expect_false(grepl("--site ", r$inner, fixed = TRUE))
   ## Both variables set, or a missing file: the launcher stops, nothing starts.
   r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis"),
-                         site = "cluster", site_file = f)
+                         site = "mycluster", site_file = f)
   expect_equal(r$status, 2L)
   expect_true(any(grepl("both set", r$out, fixed = TRUE)))
   expect_identical(r$inner, "")
   r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis"),
-                         site_file = file.path(d, "none.R"))
+                         site = NA, site_file = file.path(d, "none.R"))
   expect_equal(r$status, 2L)
   expect_true(any(grepl("not found", r$out, fixed = TRUE)))
 })
