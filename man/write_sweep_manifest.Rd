@@ -17,7 +17,7 @@ write_sweep_manifest(dir, args = list(), git_sha = NULL, dev_deps = NULL)
 \item{dev_deps}{Named character vector: the source commit of each
 development checkout. \code{NULL} reads them from the directories in
 \code{\link[=lb_config]{lb_config()}} (a git SHA, or the \code{.lb_source_sha} stamp that
-\verb{make deploy-deps} writes; \code{NA} when the directory does not exist).}
+the deploy step writes; \code{NA} when the directory does not exist).}
 }
 \value{
 The path written, invisibly.

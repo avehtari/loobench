@@ -73,8 +73,8 @@ and sampler.}
 
 \item{root}{Results root.}
 
-\item{site}{\code{"local"} (daemons on this machine), \code{"cluster"} or
-another built-in SLURM site, or a SLURM site of your own:
+\item{site}{\code{"local"} (daemons on this machine), the name of a
+built-in SLURM site, or a SLURM site of your own:
 a \code{\link[=site_entry]{site_entry()}} or \code{\link[=read_site]{read_site()}} result. When \code{site} is not given
 and the machine looks
 like a cluster login node (\code{sbatch} on the PATH, not inside a SLURM

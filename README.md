@@ -72,18 +72,19 @@ source checkout of it at `IWMM_DIR` (see "Settings").  The sweeps use iwmm commi
 topipa/iwmm main `f005221` plus the two fixes of the split step in the
 pull requests topipa/iwmm#20 and topipa/iwmm#21.  Each
 `_sweep_manifest.json` records the commit of every checkout in
-`dev_deps`.  On a deployed copy, that commit comes from the stamp file
-`.lb_source_sha`, which `make deploy-deps` writes after a verified
-rsync.
+`dev_deps`.  On a copy of a checkout without `.git`, that commit comes
+from the first line of the stamp file `.lb_source_sha` in the copy.
 
 Work from a source checkout.  In R, start in the repository root and
 load the package with `devtools::load_all(".")`.  The scripts in
 `exec/` load it with `devtools::load_all(".", quiet = TRUE)` and then
 call `lb_load_dev_deps()`.  That function loads the source checkouts of
 `posterior` and `iwmm` from `POSTERIOR_DIR` and `IWMM_DIR`.  It skips
-a directory that does
-not exist and then uses the installed package.  Run all commands from
-the repository root.
+a variable that is not set and a directory that does not exist, and
+then uses the installed package.  Run all commands from the repository
+root.  R reads the file `.Renviron` of the working directory at start,
+so a `.Renviron` in the repository root can set the two variables for
+every R process of the package (masters, job scripts and daemons).
 
 ## Data sources
 
@@ -122,7 +123,7 @@ model-specific files are prepared versions of the original data.
 | `R/audit.R`, `R/audit_report.R` | the audit table and the markdown report                |
 | `R/config.R`, `R/io.R`  | settings (`lb_config()`) and output paths                      |
 | `R/id_alias.R`          | the read-time id map (`GLOSSARY.md` §6)                        |
-| `exec/`                 | command-line scripts and their `.sbatch` wrappers              |
+| `exec/`                 | command-line scripts and the tmux launchers                    |
 | `inst/stan/`            | Stan programs and `.stanfunctions` include files               |
 | `inst/extdata/`         | cell data (`.rds`, `.csv`)                                     |
 | `inst/manifest/`        | asset and sweep tables, the id map tables, and their README    |
@@ -235,8 +236,8 @@ r$ok; r$checks; r$methods
   Run it on a machine where Stan models compile in reasonable time.
 - From the command line, `exec/check_cell.R` calls the same function
   (`--cell a,b`, `--cells-file F`, `--fit`, `--S N`; exit status 0 all
-  passed, 1 a check failed, 2 usage error), and
-  `exec/check_cell.sbatch` runs it as a Cluster job.
+  passed, 1 a check failed, 2 usage error).  With `--fit`, run it as a
+  SLURM job on a cluster.
 
 A cell can also be outside the package, in a cells file: an R file
 that assigns a list of `model_entry()` results to `cells`. Read it in R
@@ -364,9 +365,9 @@ as.data.frame(res)  # reps done and output directory per cell
   and checks the output columns.
 - `site = "local"` (the default) runs the daemons on this machine.
   `workers` sets their number; the default is the task count, up to
-  150.  `site = "cluster"` (a built-in site file) submits SLURM daemons
-  (next subsection).  On another SLURM cluster, give a site entry:
-  `site = read_site("site.R")` (`USER_GUIDE.md` section 10.1).
+  150.  A SLURM site submits SLURM daemons (next subsection): give a
+  site entry, `site = read_site("site.R")` (`USER_GUIDE.md` section
+  10.1), or the name of a site file in `LOOBENCH_SITE_DIR`.
 - `run_sweep()` returns when the dispatch ends.  It skips the reps that
   are on disk, so the same call resumes a sweep.
 - The daemons load the package from the same source checkout as the
@@ -381,7 +382,7 @@ Run a smoke test (`smoke = TRUE`) before every full sweep.
 
 ```sh
 Rscript exec/run_sweep.R --models <ids|all> --methods <ids|headline|reference> \
-  --S 4000 --reps 100 [--tag <suffix>] [--root refs_loobench] [--site cluster|local | --site-file F] \
+  --S 4000 --reps 100 [--tag <suffix>] [--root refs_loobench] [--site <name>|local | --site-file F] \
   [--workers N] [--time HH:MM:SS] [--mem 8G] [--cpus 4] [--job-name J] [--test] [--dry-run] \
   [--cells-file F] [--methods-file F]
 ```
@@ -410,15 +411,27 @@ Rscript exec/run_sweep.R --models sleep --methods headline --site local --worker
 
 ### On a SLURM cluster
 
+A SLURM site says how a daemon job starts on one cluster: the
+`#SBATCH` account and partition, the shell lines that make R and
+CmdStan available, the R library and the CmdStan path.  Write it as a
+site file, an R file that assigns a `site_entry()` result to `site`.
+`inst/examples/site_slurm.R` is an example; `?site_entry` and
+`USER_GUIDE.md` section 10.1 give the fields.  Give the site to a sweep
+in one of these ways:
+
+- `site = read_site("site.R")` in R, `--site-file site.R` on the
+  command line;
+- put the file as `<name>.R` in the directory `LOOBENCH_SITE_DIR`, then
+  give `site = "<name>"` (`--site <name>`).
+
 A sweep runs on a cluster in one of two modes.
 
-1. Master on the login node, daemons as SLURM jobs (Cluster).  Give
-   `site = "cluster"` (`--site cluster`).  The R session is the master:
-   it submits the daemons and must keep running until the sweep ends.
-   Run it in a detached tmux session on the login node, for example
+1. Master on the login node, daemons as SLURM jobs.  Give the site of
+   the cluster.  The R session is the master: it submits the daemons
+   and must keep running until the sweep ends.  Run it in a detached
+   tmux session on the login node, for example
    `Rscript -e 'devtools::load_all("."); run_sweep(...)'`.  The
-   compute nodes must reach the login node over TCP.  `make sweep`
-   starts this mode from the local machine (below).
+   compute nodes must reach the login node over TCP.
 2. Master and daemons in one allocation.  The job runs the master with
    local daemons (`--site local`), each with 4 cores.  Use this mode
    where the cluster limits the number of jobs per user.
@@ -428,41 +441,32 @@ A sweep runs on a cluster in one of two modes.
    sweep flags (`USER_GUIDE.md` section 10).  Submit it with
    `sbatch --parsable`.
 
-The Makefile targets work from the local machine.  They use these
-Makefile variables: `CLUSTER` (default `login.cluster.example`), `CLUSTER_DIR`
-(package root on the cluster, relative to `$HOME`), `REFS_ROOT`,
-`SCRATCH_BASE`, and `CMDSTAN` (an optional CmdStan path on the
-cluster).  `sweep-test` and `audit-table-cluster` submit through the
-script in `DEPLOY_SUBMIT`, which is not part of this package.
-
-| target                         | action                                                   |
-|--------------------------------|----------------------------------------------------------|
-| `make setup-remote`            | one time: put `$(REFS_ROOT)` on scratch, through a symlink |
-| `make deploy`                  | rsync the package to the cluster, then compare md5 sums  |
-| `make deploy-deps`             | rsync the `posterior` and `iwmm` checkouts |
-| `make sweep-test ARGS="..."`   | `run_sweep.R ARGS --test --site local` as one sbatch job |
-| `make sweep-test-log`          | print the log of the last `sweep-test`                   |
-| `make sweep ARGS="..."`        | deploy, then start the master in a tmux session          |
-| `make runs-status`             | table of the running sweeps                              |
-| `make sweep-kill SESSION=...`  | stop a master and its daemons (`CONFIRM=1` to act)       |
-| `make fetch-results`           | copy the per-rep files and sweep manifests back          |
-| `make prune-daemon-logs`       | list old daemon-log directories (`CONFIRM=1` deletes)    |
-
-Order of work:
+For mode 1, `exec/run_sweep_launch.sh` starts the master in a detached
+tmux session on the login node, so the master continues when the SSH
+connection closes:
 
 ```sh
-make sweep-test ARGS="--models sleep --methods headline"
-make sweep-test-log
-make runs-status
-make sweep ARGS="--models sleep --methods headline --S 4000 --reps 100"
+exec/run_sweep_launch.sh lb_sleep -- --models sleep --methods headline --S 4000 --reps 100
+exec/run_sweep_launch.sh kill lb_sleep --confirm
 ```
 
-`make sweep` runs `exec/run_sweep_launch.sh <session> -- <args>` on
-the cluster.  The launcher starts the master in a detached tmux
-session, so the master continues when the SSH connection closes.  It
-refuses to start when another master runs on an overlapping cell.
-Stop a sweep with `make sweep-kill` or
-`exec/run_sweep_launch.sh kill <session> [<job-name>] --confirm`.
+The launcher refuses to start when another master runs on an
+overlapping cell.  It reads these environment variables:
+
+| variable               | use                                                       |
+|------------------------|-----------------------------------------------------------|
+| `LOOBENCH_SHELL_SETUP` | shell code that makes `Rscript` available, for example `source /etc/profile; module load r` |
+| `LOOBENCH_SITE`, `LOOBENCH_SITE_FILE` | the site, when the arguments give none     |
+| `LOOBENCH_PRECHECK`    | optional command, run as `$LOOBENCH_PRECHECK check run_sweep` before a launch |
+| `LOOBENCH_SKIP_SLURM_CHECK` | `1` starts the launcher on a machine without `sbatch` |
+
+The launcher first sources `exec/launch_env.sh` of the package tree,
+when that file exists.  Copy `inst/examples/launch_env.sh` there and
+set the values of your cluster.  `exec/run_queue_launch.sh` starts the
+sweep queue (`exec/run_queue.R`) in the same way.
+
+The package has no targets that copy the tree to a cluster.  Add your
+own make file to `mk/`: the `Makefile` includes every `mk/*.mk` file.
 
 In mode 1 each SLURM daemon writes its stdout and stderr to
 `logs/daemons/<job-name>/<jobid>.out` below the package root
@@ -471,15 +475,11 @@ failed task try, with the first 200 characters of the error.  The
 daemon log has the full output, for example the compiler messages of
 a failed Stan compile.  Find the job id of a task with `sacct`, or
 search the directory with `grep -l`.  The logs of a large sweep use
-up to about 700 MB.  On Cluster, set `LOOBENCH_DAEMON_LOG_DIR` to a
-directory on `/scratch/$USER`; then the logs do not count against
-the `/home` space quota.  They use one inode for each daemon job.  Set
-the variable in `~/.zshenv`, because the `make` targets run a
-non-interactive zsh over ssh.  A relative value is relative to the
-package root.  The launchers pass the variable to the tmux session.
-`make prune-daemon-logs` lists the directories older than 30 days;
-`CONFIRM=1` deletes them.  It refuses a directory whose name is not
-`daemons`.
+up to about 700 MB.  On a cluster with a small home quota, set
+`LOOBENCH_DAEMON_LOG_DIR` to a directory on the scratch file system;
+then the logs do not count against the home quota.  They use one inode
+for each daemon job.  A relative value is relative to the package
+root.  The launchers pass the variable to the tmux session.
 In mode 2, and with `--site local`, the daemons write to the master's
 output instead, so the sbatch log holds both.
 
@@ -553,15 +553,13 @@ skips a cell, 1 when the table is empty.
 | target                     | action                                                      |
 |----------------------------|-------------------------------------------------------------|
 | `make audit-table`         | build the audit on this machine from `ROOT` into `OUT`      |
-| `make audit-table-cluster` | build the audit as one sbatch job, into `$(REFS_ROOT)/_audit` |
-| `make fetch-audit OUT=dir` | copy the three audit files from the cluster to `dir`        |
 | `make audit-table-show`    | print `$(OUT)/audit_report.md`                              |
 | `make audit-table-help`    | print the flags of `exec/build_audit.R`                     |
 
 The audit targets take `ROOT`, `OUT`, `S`, `CELLS_AUDIT`,
-`METHODS_AUDIT`, `MD`, `DRIFT=1` and `DRY=1`.  Use
-`audit-table-cluster` when the results are on the cluster: the build
-reads thousands of per-rep files.
+`METHODS_AUDIT`, `MD`, `DRIFT=1` and `DRY=1`.  When the results are
+on a cluster, run `exec/build_audit.R` there as one SLURM job (the
+build reads thousands of per-rep files) and copy the three files back.
 
 One row of `audit_table.rds` is one (cell, method) at one method S.
 It names the reference that the audit scored the row against (`ref`, as
@@ -580,7 +578,7 @@ A downstream analysis or notebook reads `audit_table.rds`, and
 `reference_drift_table.rds` when it needs the drift, from one audit
 directory with `readRDS()`.  The table has a `provenance`
 attribute with the results root, the build time and the arguments.
-Copy the audit directory with `make fetch-audit OUT=<dir>`.
+Copy the audit directory as a whole.
 
 ## Tests
 
@@ -599,11 +597,11 @@ make test
 | variable             | default                           | use                          |
 |----------------------|-----------------------------------|------------------------------|
 | `REFS_ROOT`          | `refs_loobench`                   | the results root             |
-| `CLUSTER_DIR`         | `~/src/loobench`                 | package root on the cluster  |
 | `LOOBENCH_SITE`      | `local`                           | `local` or a built-in site   |
 | `LOOBENCH_SITE_FILE` | empty                             | a site file (`read_site()`) |
-| `POSTERIOR_DIR`      | `~/src/posterior`                | `posterior` source           |
-| `IWMM_DIR`           | `~/src/iwmm`                     | `iwmm` source                |
+| `LOOBENCH_SITE_DIR`  | empty                             | a directory of site files `<name>.R` (built-in sites) |
+| `POSTERIOR_DIR`      | empty (installed `posterior`)     | `posterior` source checkout  |
+| `IWMM_DIR`           | empty (installed `iwmm`)          | `iwmm` source checkout       |
 | `LOOBENCH_PROTECTED_ROOTS` | empty                       | `:`-separated directories that loobench never writes into |
 | `LOOBENCH_DAEMON_LOG_DIR`  | `logs/daemons`              | SLURM daemon logs; `""` turns them off |
 
@@ -616,9 +614,9 @@ machine that looks like a cluster login node, such a sweep stops
 before it writes anything.  A machine looks like a login node when
 `sbatch` is on the PATH and the process is not inside a SLURM job.
 Give `--site local` (`site = "local"`) to run there on purpose.
-`exec/run_sweep_launch.sh` (the tmux launcher behind `make sweep`)
-always passes a site: the `--site` or `--site-file` in its arguments,
-else `LOOBENCH_SITE_FILE` as an absolute `--site-file`, else
-`LOOBENCH_SITE`, else `cluster`.  The daemons
+`exec/run_sweep_launch.sh` (the tmux launcher) always passes a site:
+the `--site` or `--site-file` in its arguments, else
+`LOOBENCH_SITE_FILE` as an absolute `--site-file`, else
+`LOOBENCH_SITE`; else it stops.  The daemons
 get the values of `lb_config()`, including `IWMM_DIR`, in their job
 environment.

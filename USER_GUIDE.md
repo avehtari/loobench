@@ -105,8 +105,9 @@ the package from this checkout.
 You can also keep source checkouts of `posterior` and `iwmm`.
 `lb_load_dev_deps()` loads each checkout that exists, and uses the
 installed package for the others.  It looks in `POSTERIOR_DIR` and
-`IWMM_DIR`; without these variables, in `~/src/posterior` and
-`~/src/iwmm`.
+`IWMM_DIR`; without these variables it uses the installed packages.
+A `.Renviron` file in the loobench directory can set the two
+variables: R reads it when it starts in that directory.
 
 Start each R session with:
 
@@ -747,10 +748,10 @@ must keep running until the sweep ends.  Use one of two modes.
 
 2. Daemons as SLURM jobs.  The master runs on the login node in a
    `tmux` session and submits each daemon as a SLURM job.  Each daemon
-   job requests the `resources` of the cell.  loobench has a built-in
-   site for the cluster, `site = "cluster"` (`inst/sites/cluster.R`, also
-   an example of a site file).  On another cluster, write a site file
-   (section 10.1).  `README.md` describes this mode.  The compute nodes
+   job requests the `resources` of the cell.  Write a site file for
+   your cluster (section 10.1; `inst/examples/site_slurm.R` is an
+   example).  `README.md` describes this mode and the tmux launcher
+   `exec/run_sweep_launch.sh`.  The compute nodes
    must be able to open a TCP connection to the login node.  If they
    cannot, use mode 1.
 

@@ -10,7 +10,7 @@ slurm_job_id()
 A single string; \code{""} when this process is not a SLURM job.
 }
 \description{
-\code{""} outside SLURM, so every caller does nothing on a local machine.
+\code{""} outside SLURM, so every caller does nothing outside a SLURM job.
 Both spellings are read: SLURM sets \code{SLURM_JOB_ID}, and some job
 scripts use \code{SLURM_JOBID}.
 }

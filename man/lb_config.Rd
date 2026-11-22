@@ -18,10 +18,13 @@ refuse a destination inside one of them.}
 \item{\code{refs_root}}{results root, the directory of all sweep
 directories, from \code{REFS_ROOT}, default \code{refs_loobench}. Never
 \verb{refs/}.}
-\item{\code{cluster_dir}}{package root on the cluster, from
-\code{CLUSTER_DIR}, default \verb{~/src/loobench}, path-expanded.}
-\item{\code{site}}{\code{local} or a built-in site (\code{cluster}), from \code{LOOBENCH_SITE},
+\item{\code{site}}{\code{local} or the name of a built-in site, from \code{LOOBENCH_SITE},
 default \code{local}.}
+\item{\code{site_dir}}{a directory of site files \verb{<name>.R}, from
+\code{LOOBENCH_SITE_DIR}, path-expanded; default \code{""} (none). A
+file there is a built-in site: \verb{--site <name>} and
+\code{read_site("<name>")} find it, before the files in
+\verb{inst/sites/}.}
 \item{\code{site_file}}{a site file (\code{\link[=read_site]{read_site()}}) for
 \code{exec/run_sweep.R} when no \code{--site} or \code{--site-file} is given,
 from \code{LOOBENCH_SITE_FILE}, path-expanded; default \code{""} (none).
@@ -33,10 +36,10 @@ the SLURM daemons, from \code{LOOBENCH_DAEMON_LOG_DIR}, default
 the package root). Each daemon writes
 \verb{<daemon_log_dir>/<job_name>/<jobid>.out}. \code{""} turns the logs
 off: SLURM then writes \verb{slurm-<jobid>.out} in the working
-directory, and the daemon's own output is discarded. On
-Cluster, a directory on \verb{/scratch/$USER} keeps the logs
-out of the \verb{/home} space quota; they use one inode for each
-daemon job.}
+directory, and the daemon's own output is discarded. On a
+cluster with a small home quota, a directory on the scratch
+file system keeps the logs out of that quota; they use one
+inode for each daemon job.}
 }
 }
 \description{

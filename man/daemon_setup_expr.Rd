@@ -8,7 +8,7 @@ daemon_setup_expr(pkg_dir, posterior_version = .lb_posterior_version())
 }
 \arguments{
 \item{pkg_dir}{Package directory on the daemon, e.g.
-\verb{~/src/loobench}.}
+\verb{/path/to/loobench}.}
 
 \item{posterior_version}{The master's \code{posterior} version. Defaults to
 the version loaded in the master's session. \code{NULL} disables the
@@ -36,10 +36,10 @@ The fourth step is a version assertion. A daemon that loaded another
 \code{posterior} than the master must fail the task with an error. Without
 the check, an older \code{posterior} on the cluster (e.g. 1.6.1, without
 \code{gpdfit}) gives different results without an error.
-\verb{make deploy-deps} keeps the checkouts at the same version; this
-check finds a missed deploy.
+Copy the master's checkouts to the cluster after each change; this
+check finds a copy that was missed.
 }
 \examples{
-e <- daemon_setup_expr("~/src/loobench", "1.7.1")
+e <- daemon_setup_expr("/path/to/loobench", "1.7.1")
 is.call(e)
 }

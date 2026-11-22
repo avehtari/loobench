@@ -19,7 +19,7 @@ sweep_job_script(
 )
 }
 \arguments{
-\item{site}{\code{"cluster"} (a built-in site), or a \code{\link[=site_entry]{site_entry()}} /
+\item{site}{The name of a built-in site, or a \code{\link[=site_entry]{site_entry()}} /
 \code{\link[=read_site]{read_site()}} object.}
 
 \item{sweep_args}{The flags of \code{exec/run_sweep.R}, one element per

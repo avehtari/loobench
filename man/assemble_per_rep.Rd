@@ -34,8 +34,8 @@ after a successful write. The directory is removed only after the
 per-rep file has been read back from disk with \code{n_folds} rows
 (\code{.lb_prune_ckpts()}); anything else keeps the checkpoints and logs
 why. This saves inodes on the cluster file system: the largest
-cells write 1000 folds x 100 reps, and \verb{/scratch} is capped at
-about 1 M inodes. The prune never deletes the only copy of the
+cells write 1000 folds x 100 reps, and a scratch file system can
+have an inode quota of about 1 M. The prune never deletes the only copy of the
 work. The sidecars \verb{<cell>_rep<NNN>_ij.rds},
 \verb{<cell>_rep<NNN>_fitdiag.rds} and \verb{<cell>_rep<NNN>_draws.rds} are
 next to the directory, not in it, and stay after the prune.}

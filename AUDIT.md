@@ -346,9 +346,6 @@ Exit status:
 | `audit-table-help` | print the flags, the exit codes and the `make` variables |
 | `audit-table-show` | print `$(OUT)/audit_report.md` |
 | `audit-table-test` | run the unit tests whose file name contains `audit` |
-| `audit-table-cluster` | deploy, then submit `exec/build_audit.sbatch` as one job |
-| `audit-table-cluster-log` | print the log of the last cluster build |
-| `fetch-audit` | copy the three output files from the cluster into `$(OUT)` |
 
 | variable | default | flag |
 |---|---|---|
@@ -361,19 +358,14 @@ Exit status:
 | `MD` | empty | `--md` |
 | `DRIFT` | empty | `--drift` when set |
 | `DRY` | empty | `--dry-run` when set |
-| `ARM_PRIORITY` | empty | `--arm-priority`; cluster target only |
+| `ARM_PRIORITY` | empty | `--arm-priority` |
 
 - `make` stops on exit status 1 and on 2.  Thus `audit-table` can be
   a check in a pipeline.
-- The cluster job writes into `refs_loobench/_audit` on the cluster.
-  `fetch-audit` copies only `audit_table.rds`, `audit_report.md` and
+- When the results tree is on a cluster, run `exec/build_audit.R`
+  there as one SLURM job; the audit reads thousands of small files.
+  Then copy only `audit_table.rds`, `audit_report.md` and
   `reference_drift_table.rds`.
-- Use the cluster target when the results tree is on the cluster.
-  The audit reads thousands of small files.
-- `exec/build_audit.sbatch` is a SLURM job script.  Its module line is
-  specific to one site.
-- The target `make audit` is not the audit table.  It checks the
-  cluster state before a launch.
 
 ### 1.7 Result files with other method ids
 

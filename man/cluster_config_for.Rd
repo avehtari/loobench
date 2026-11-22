@@ -5,7 +5,7 @@
 \title{\code{mirai} cluster configuration of one site}
 \usage{
 cluster_config_for(
-  site = "cluster",
+  site,
   job_name = "loobench",
   time = "04:00:00",
   mem = "16G",
@@ -15,7 +15,7 @@ cluster_config_for(
 )
 }
 \arguments{
-\item{site}{\code{"cluster"} (a built-in site), \code{"local"}, or a \code{\link[=site_entry]{site_entry()}} /
+\item{site}{\code{"local"}, the name of a built-in site, or a \code{\link[=site_entry]{site_entry()}} /
 \code{\link[=read_site]{read_site()}} object.}
 
 \item{job_name}{SLURM \code{--job-name}; \code{count_slurm_jobs()} counts by it.}
@@ -43,7 +43,7 @@ the preamble of \code{.lb_cluster_preamble()}: \code{mirai} wraps it in an
 \code{sbatch} heredoc, so every daemon is one SLURM job that starts in that
 environment. \code{"local"} returns \code{NULL}, which is the master's signal to
 host daemons in process with \code{mirai::daemons(n)}. Only \code{--test} and
-short local machine checks use it. Long sweeps run on the cluster.
+short checks on this machine use it. Long sweeps run on a cluster.
 }
 \details{
 \code{time}, \code{mem} and \code{cpus} come from the cell's \code{resources} field
@@ -55,9 +55,9 @@ until they stop.
 }
 \examples{
 is.null(cluster_config_for("local", "lb", "04:00:00", "16G", 4L))
-cfg <- cluster_config_for("cluster", "lb", "04:00:00", "16G", 4L,
-                          log_dir = "")
-grepl("scicomp-r-env", cfg$args[[1L]], fixed = TRUE)
+ex <- read_site(lb_path("examples", "site_slurm.R"))
+cfg <- cluster_config_for(ex, "lb", "04:00:00", "16G", 4L, log_dir = "")
+grepl("module load r", cfg$args[[1L]], fixed = TRUE)
 my <- site_entry("mycluster", shell_setup = "module load r",
                  account = "myproject")
 cfg <- cluster_config_for(my, "lb", "04:00:00", "16G", 4L, log_dir = "")

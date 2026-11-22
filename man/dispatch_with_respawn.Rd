@@ -95,7 +95,7 @@ so an external watcher can tell a running master from a stopped one
 whose daemons are still queued.
 }
 
-\code{cluster_cfg = NULL} selects local daemons: \code{--test} and local machine
+\code{cluster_cfg = NULL} selects local daemons: \code{--test} and short local
 checks. Daemons that the caller started are left alone, and the
 respawn code is inactive, because there is no SLURM queue to count.
 

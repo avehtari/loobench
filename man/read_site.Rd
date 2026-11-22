@@ -20,12 +20,14 @@ It runs in an environment that has the base R functions and
 so a site file can take a value from the environment.
 }
 \details{
-The built-in sites are the site files of the package
-(\verb{inst/sites/<name>.R}, for example \code{"cluster"});
-\code{read_site("cluster")} reads one.
+The built-in sites are the site files \verb{<name>.R} in the directory
+\code{LOOBENCH_SITE_DIR} (\code{\link[=lb_config]{lb_config()}}) and in \verb{inst/sites/} of the
+package source; \code{read_site("<name>")} reads one. The package ships
+no built-in site. \code{inst/examples/site_slurm.R} is an example site
+file.
 }
 \examples{
-read_site("cluster")
+read_site(lb_path("examples", "site_slurm.R"))
 f <- tempfile(fileext = ".R")
 writeLines(c('site <- site_entry("mycluster",',
              '  shell_setup = c("source /etc/profile", "module load r"),',
