@@ -81,10 +81,8 @@ test_that("queue_parse_args fills the documented defaults", {
   expect_equal(a$max_tries, 3L)
   expect_equal(a$order, "cost-desc")
   expect_equal(a$site, "")
+  expect_equal(a$site_file, "")
   expect_equal(a$cmdstan_isc, "")
-  ## The site comes from LOOBENCH_SITE when --site is not given.
-  withr::with_envvar(c(LOOBENCH_SITE = "local"),
-                     expect_equal(Q$queue_parse_args(character(0))$site, "local"))
   expect_equal(a$state, file.path("refs_loobench", "_queue", "state.csv"))
   expect_equal(a$summary, file.path("refs_loobench", "_queue", "summary.md"))
   expect_false(a$dry_run)
@@ -906,6 +904,40 @@ test_that("an adopted row holds the budget share, not the planned pool", {
   expect_lte(sum(run$claim_cpu_min), args$claim_cap_cpu_min)
 })
 
+test_that("queue_resolve_site takes the flags, else the environment, else stops", {
+  cfg <- function(site = "", file = "") list(site_env = site, site_file = file)
+  a <- Q$queue_parse_args(character(0))
+  expect_error(Q$queue_resolve_site(a, cfg()), "give --site <name> or --site-file")
+  expect_identical(Q$queue_resolve_site(a, cfg(site = "local"))$site, "local")
+  expect_error(Q$queue_resolve_site(a, cfg("local", "/x/site.R")), "both set")
+  f <- withr::local_tempfile(fileext = ".R")
+  writeLines('site <- site_entry("mycluster")', f)
+  r <- Q$queue_resolve_site(a, cfg(file = f))
+  expect_identical(r$site_file, normalizePath(f))
+  expect_identical(Q$queue_site_argv(r), c("--site-file", normalizePath(f)))
+  ## A flag wins over the environment; both flags are an error.
+  b <- Q$queue_parse_args(c("--site", "local"))
+  expect_identical(Q$queue_resolve_site(b, cfg(file = f))$site_file, "")
+  expect_identical(Q$queue_site_argv(Q$queue_resolve_site(b, cfg())), c("--site", "local"))
+  expect_error(Q$queue_resolve_site(Q$queue_parse_args(c("--site", "x", "--site-file", f)),
+                                    cfg()), "not both")
+  expect_error(Q$queue_resolve_site(Q$queue_parse_args(c("--site-file", "/no/such.R")),
+                                    cfg()), "not found")
+  expect_error(Q$queue_site_argv(a), "no site")
+})
+
+test_that("a row passes the site file of the queue to its master", {
+  f <- withr::local_tempfile(fileext = ".R")
+  writeLines('site <- site_entry("mycluster")', f)
+  args <- Q$queue_resolve_site(Q$queue_parse_args(c("--site-file", f)),
+                               list(site_env = "", site_file = ""))
+  lc <- Q$queue_launch_cmd(fake_schedule(1)[1L, ], 40L, args, EXEC)
+  i <- match("--site-file", lc$args)
+  expect_false(is.na(i))
+  expect_identical(lc$args[[i + 1L]], normalizePath(f))
+  expect_false("--site" %in% lc$args)
+})
+
 ## ── 7. the launch command line ────────────────────────────────────────
 
 test_that("the launcher command carries the manifest row and the tag", {
@@ -932,7 +964,7 @@ test_that("the launcher command carries the manifest row and the tag", {
 })
 
 test_that("--sig-figs is passed only on rows whose manifest sets it", {
-  args <- Q$queue_parse_args(character(0))
+  args <- Q$queue_parse_args(c("--site", "local"))
   sched <- fake_schedule(1)
   ## A schedule without the column passes nothing.
   expect_false("--sig-figs" %in% Q$queue_launch_cmd(sched[1L, ], 40L, args, EXEC)$args)
@@ -954,7 +986,7 @@ test_that("the real schedule carries sig_figs 18 on the pupil_group intmm row on
 })
 
 test_that("--batch-size is passed only for a row the queue sized", {
-  args <- Q$queue_parse_args(character(0))
+  args <- Q$queue_parse_args(c("--site", "local"))
   sched <- fake_schedule(1)
   ## `batch_arg = NA` is "let the master's own rule decide". An
   ## all_folds row and a fast row are both that case, and neither may
@@ -985,7 +1017,8 @@ test_that("the call of the launcher quotes every argument", {
   writeLines(c("#!/bin/sh",
                sprintf("printf '%%s\\n' \"$@\" > %s", shQuote(seen))), sh)
   Sys.chmod(sh, "0755")
-  args <- Q$queue_parse_args(c("--cmdstan-isc", file.path(d, "cmdstan la isc")))
+  args <- Q$queue_parse_args(c("--cmdstan-isc", file.path(d, "cmdstan la isc"),
+                               "--site", "local"))
   sched <- fake_schedule(1)
   sched$needs_isc <- TRUE
   res <- Q$q_launch(sched[1L, ], 40L, args, exec_dir)
@@ -1018,7 +1051,7 @@ test_that("a launcher refusal leaves the row pending", {
 ## ── 8. the summary ────────────────────────────────────────────────────
 
 test_that("summary.md reports the counts, the running rows and the failures", {
-  args <- Q$queue_parse_args(character(0))
+  args <- Q$queue_parse_args(c("--site", "local"))
   sched <- fake_schedule(4)
   state <- Q$queue_state_new(sched)
   state$status <- c("running", "done", "failed", "pending")
@@ -1147,7 +1180,7 @@ test_that("the schedule passes --ij-mcse on exactly the IJ rows", {
   expect_true(all(is.na(s$batch_arg[s$ij_mcse])))
   expect_true(all(s$n_tasks[s$ij_mcse] == s$reps[s$ij_mcse]))
 
-  args <- Q$queue_parse_args(c("--queue", MANIFEST))
+  args <- Q$queue_parse_args(c("--queue", MANIFEST, "--site", "local"))
   has_flag <- vapply(seq_len(nrow(s)), function(i)
     "--ij-mcse" %in% Q$queue_launch_cmd(s[i, , drop = FALSE], 40L, args,
                                         EXEC)$args, logical(1))

@@ -84,7 +84,9 @@ a variable that is not set and a directory that does not exist, and
 then uses the installed package.  Run all commands from the repository
 root.  R reads the file `.Renviron` of the working directory at start,
 so a `.Renviron` in the repository root can set the two variables for
-every R process of the package (masters, job scripts and daemons).
+every R process of the package (masters, job scripts and daemons).  A
+value in `.Renviron` replaces the value of the shell.  To keep a value
+that the shell sets, write `POSTERIOR_DIR=${POSTERIOR_DIR-~/src/posterior}`.
 
 ## Data sources
 
@@ -460,8 +462,8 @@ overlapping cell.  It reads these environment variables:
 | `LOOBENCH_PRECHECK`    | optional command, run as `$LOOBENCH_PRECHECK check run_sweep` before a launch |
 | `LOOBENCH_SKIP_SLURM_CHECK` | `1` starts the launcher on a machine without `sbatch` |
 
-The launcher first sources `exec/launch_env.sh` of the package tree,
-when that file exists.  Copy `inst/examples/launch_env.sh` there and
+The launcher first sources `exec/launch_env.sh` of the package tree
+(or the file in `LOOBENCH_LAUNCH_ENV`), when that file exists.  Copy `inst/examples/launch_env.sh` there and
 set the values of your cluster.  `exec/run_queue_launch.sh` starts the
 sweep queue (`exec/run_queue.R`) in the same way.
 

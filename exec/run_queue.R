@@ -15,7 +15,7 @@
 ##     [--worker-cap 120] [--claim-cap-cpu-min 2400000] [--min-free-mem-gib 2]
 ##     [--stagger-sec 120] [--poll-sec 120] [--max-tries 3]
 ##     [--state refs_loobench/_queue/state.csv] [--root refs_loobench]
-##     [--site <name>] [--cmdstan-isc PATH]
+##     [--site <name> | --site-file F] [--cmdstan-isc PATH]
 ##     [--order cost-desc|manifest] [--include-nondefault] [--dry-run]
 ##
 ## The queue is no second scheduler. SLURM schedules the daemons;
@@ -85,7 +85,7 @@
 LB_QUEUE_VALUE_FLAGS <- c("--queue", "--rows", "--tags", "--max-masters",
                           "--worker-cap", "--claim-cap-cpu-min",
                           "--stagger-sec", "--poll-sec", "--max-tries",
-                          "--state", "--root", "--site", "--cmdstan-isc",
+                          "--state", "--root", "--site", "--site-file", "--cmdstan-isc",
                           "--order", "--min-free-mem-gib")
 LB_QUEUE_SWITCHES    <- c("--dry-run", "--include-nondefault", "--help")
 LB_QUEUE_ORDERS      <- c("cost-desc", "manifest")
@@ -164,7 +164,7 @@ LB_QUEUE_USAGE <- paste(
   "         [--min-free-mem-gib 2]",
   "         [--stagger-sec 120] [--poll-sec 120] [--max-tries 3]",
   "         [--state refs_loobench/_queue/state.csv] [--root refs_loobench]",
-  "         [--site <name>] [--cmdstan-isc PATH]",
+  "         [--site <name> | --site-file F] [--cmdstan-isc PATH]",
   "         [--order cost-desc|manifest] [--include-nondefault] [--dry-run]",
   "exit status: 0 all rows done, 1 otherwise",
   sep = "\n")
@@ -200,6 +200,44 @@ LB_QUEUE_USAGE <- paste(
 }
 
 .q_split <- function(x) loobench:::.lb_split_ids(x)
+
+#' The site of the masters
+#'
+#' `--site` or `--site-file` (not both); without them `LOOBENCH_SITE` or
+#' `LOOBENCH_SITE_FILE` of [lb_config()] (not both). The site file
+#' becomes an absolute path: the masters run in the package root.
+#'
+#' @param args [queue_parse_args()] result.
+#' @param cfg [lb_config()] result.
+#' @return `args` with `site` or `site_file` set.
+queue_resolve_site <- function(args, cfg = lb_config()) {
+  if (nzchar(args$site) && nzchar(args$site_file))
+    stop("run_queue.R: give --site or --site-file, not both", call. = FALSE)
+  if (!nzchar(args$site) && !nzchar(args$site_file)) {
+    if (nzchar(cfg$site_env) && nzchar(cfg$site_file))
+      stop(paste0("run_queue.R: LOOBENCH_SITE and LOOBENCH_SITE_FILE are both set; ",
+                  "unset one, or give --site or --site-file"), call. = FALSE)
+    args$site <- cfg$site_env
+    args$site_file <- cfg$site_file
+  }
+  if (!nzchar(args$site) && !nzchar(args$site_file))
+    stop(paste0("run_queue.R: give --site <name> or --site-file F, or set ",
+                "LOOBENCH_SITE or LOOBENCH_SITE_FILE"), call. = FALSE)
+  if (nzchar(args$site_file)) {
+    if (!file.exists(args$site_file))
+      stop(sprintf("run_queue.R: site file not found: %s", args$site_file),
+           call. = FALSE)
+    args$site_file <- normalizePath(args$site_file, mustWork = TRUE)
+  }
+  args
+}
+
+## The site flag of a master's command line.
+queue_site_argv <- function(args) {
+  if (nzchar(args$site_file %||% "")) c("--site-file", args$site_file)
+  else if (nzchar(args$site %||% "")) c("--site", args$site)
+  else stop("run_queue.R: no site; call queue_resolve_site() first", call. = FALSE)
+}
 
 #' Expand a `--rows` specification
 #'
@@ -301,9 +339,10 @@ queue_parse_args <- function(argv) {
          .q_int(val("--max-tries"), "--max-tries", min = 1L) else 3L,
        state = state, root = root,
        summary = file.path(dirname(state), "summary.md"),
-       ## The site of the masters: `--site`, else `LOOBENCH_SITE`. The
-       ## main body stops when neither is given.
-       site = if (given("--site")) val("--site") else Sys.getenv("LOOBENCH_SITE", ""),
+       ## The site of the masters; `queue_resolve_site()` applies the
+       ## environment and stops when no site is given.
+       site = if (given("--site")) val("--site") else "",
+       site_file = if (given("--site-file")) val("--site-file") else "",
        ## A CmdStan build with `laplace_latent_solve_tol` for the rows of
        ## `psis_int_la_isc`; "" passes no `--cmdstan` to those masters.
        cmdstan_isc = if (given("--cmdstan-isc")) val("--cmdstan-isc") else "",
@@ -664,9 +703,9 @@ queue_row_needs_isc <- function(row, ids = character(0)) {
 queue_plan_row <- function(row, args, env = queue_sweep_env(),
                            fold_count = env$lb_fold_count, log_fn = q_log) {
   argv <- c("--manifest-row", as.character(row$row_k),
-            "--tag", as.character(row$tag), "--site", args$site)
+            "--tag", as.character(row$tag), queue_site_argv(args))
   a <- env$parse_sweep_args(argv, manifest_path = args$queue,
-                            root_default = args$root, site_default = args$site)
+                            root_default = args$root, site_default = "local")
   p <- env$.lb_plan_sweep_args(a, fold_count = fold_count)
   cl <- p$cells[[1L]]
   nf <- as.integer(cl$n_folds)
@@ -705,7 +744,7 @@ queue_plan_row <- function(row, args, env = queue_sweep_env(),
     a <- env$parse_sweep_args(c(argv, "--batch-size", as.character(batch_arg)),
                               manifest_path = args$queue,
                               root_default = args$root,
-                              site_default = args$site)
+                              site_default = "local")
     p <- env$.lb_plan_sweep_args(a, fold_count = fold_count)
     cl <- p$cells[[1L]]
   }
@@ -1110,7 +1149,7 @@ queue_launch_cmd <- function(cand, workers, args, exec_dir = "exec") {
                   if (length(batch_arg) == 1L && !is.na(batch_arg))
                     c("--batch-size", as.character(batch_arg)),
                   "--time", as.character(cand$time),
-                  "--site", args$site,
+                  queue_site_argv(args),
                   if (isTRUE(cand$needs_isc) && nzchar(args$cmdstan_isc))
                     c("--cmdstan", args$cmdstan_isc))
   list(cmd = file.path(exec_dir, "run_sweep_launch.sh"),
@@ -1373,9 +1412,7 @@ if (!exists("LB_SOURCING_FOR_TEST")) {
     cat(LB_QUEUE_USAGE, "\n", sep = "")
     quit(status = 0L)
   }
-  args <- queue_parse_args(argv)
-  if (!nzchar(args$site))
-    stop("run_queue.R: give --site <name> or set LOOBENCH_SITE", call. = FALSE)
+  args <- queue_resolve_site(queue_parse_args(argv))
   exec_dir <- lb_queue_exec_dir()
   env <- queue_sweep_env(exec_dir)
 
@@ -1383,7 +1420,8 @@ if (!exists("LB_SOURCING_FOR_TEST")) {
   q_log("queue          = %s", args$queue)
   q_log("state          = %s", args$state)
   q_log("root           = %s", args$root)
-  q_log("order          = %s   site = %s", args$order, args$site)
+  q_log("order          = %s   site = %s", args$order,
+        if (nzchar(args$site_file)) args$site_file else args$site)
   q_log("caps           = %d masters, %d workers, %.0f CPU-min",
         args$max_masters, args$worker_cap, args$claim_cap_cpu_min)
   mem_now <- q_mem_free_gib()
@@ -1412,6 +1450,11 @@ if (!exists("LB_SOURCING_FOR_TEST")) {
   q_log("planned: %d row(s), %d skipped, %.0f est_worker_h",
         nrow(schedule), sum(schedule$status == "skipped"),
         sum(schedule$est_worker_h, na.rm = TRUE))
+  n_isc <- sum(schedule$needs_isc %in% TRUE)
+  if (n_isc > 0L && !nzchar(args$cmdstan_isc))
+    q_log(paste0("WARNING: %d row(s) need a CmdStan build with ",
+                 "laplace_latent_solve_tol, and no --cmdstan-isc is given; ",
+                 "their masters use the CmdStan of the site"), n_isc)
 
   ## ── the schedule table (printed by every run, not only --dry-run) ──
   ## `batch` is folds per task and `task_h` the per-task wall-time estimate

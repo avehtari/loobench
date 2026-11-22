@@ -35,7 +35,7 @@ inst/stan/**/*
 /refs_loobench/
 /refs_loobench
 
-# large gate-1 fixtures (fetched via `make fetch-fixtures`)
+# large gate-1 fixtures (not in the repository)
 tests/fixtures/*.rds
 !tests/fixtures/README.md
 
@@ -43,8 +43,8 @@ tests/fixtures/*.rds
 /AGENTS.md
 /CLAUDE.md
 
-# local links to files of another checkout (not part of this repository;
-# `make deploy` copies the linked files)
+# local links to files of another checkout (not part of this repository):
+# site files, job scripts, make files and settings of one cluster
 /plan
 /validation
 /mk/local.mk

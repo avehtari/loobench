@@ -351,7 +351,7 @@ LOG="logs/sweep_${SESSION}.log"
 
 # Run the shell setup before tmux, so a new tmux server inherits the
 # environment. The same setup runs inside the session, so an existing
-# server with another environment cannot break the run. `set -u` is
+# server with another environment cannot break the master. `set -u` is
 # relaxed for the setup: profile scripts and module functions read
 # variables they do not always define.
 if [ -n "$SHELL_SETUP" ]; then
@@ -362,7 +362,7 @@ fi
 command -v Rscript >/dev/null 2>&1 \
   || die "Rscript is not on the PATH. Set LOOBENCH_SHELL_SETUP to the shell code that makes it available."
 # Without `sbatch` this is not the login node of a SLURM cluster, and the
-# tmux session would run the whole run on this machine.
+# tmux session would run the whole sweep on this machine.
 if ! command -v sbatch >/dev/null 2>&1 && [ "${LOOBENCH_SKIP_SLURM_CHECK:-0}" != "1" ]; then
   die "no 'sbatch' on the PATH: this launcher runs on the login node of a SLURM cluster.
   To run here on purpose: LOOBENCH_SKIP_SLURM_CHECK=1"
@@ -384,15 +384,31 @@ else
   ENV_EXPORT="${ENV_EXPORT}unset LOOBENCH_DAEMON_LOG_DIR; "
 fi
 # The settings that a child launcher (the queue starts run_sweep_launch.sh)
-# and the R process read, when they are set.
-for v in LOOBENCH_SHELL_SETUP LOOBENCH_PRECHECK LOOBENCH_LAUNCH_ENV \
-         LOOBENCH_SITE_DIR POSTERIOR_DIR IWMM_DIR; do
+# and the R process read. Each one is exported when it is set and unset
+# when it is not, so the environment of a running tmux server does not
+# leak into the session. A relative path becomes absolute: the session
+# runs in LOOBENCH_DIR.
+for v in LOOBENCH_SITE_FILE LOOBENCH_SITE_DIR LOOBENCH_LAUNCH_ENV; do
   if [ -n "${!v:-}" ]; then
-    ENV_EXPORT="${ENV_EXPORT}export $v=$(printf %q "${!v}"); "
+    case "${!v}" in
+      /*) ;;
+      *) printf -v "$v" '%s/%s' "$PWD" "${!v}" ;;
+    esac
   fi
 done
+for v in LOOBENCH_SHELL_SETUP LOOBENCH_PRECHECK LOOBENCH_LAUNCH_ENV \
+         LOOBENCH_SITE LOOBENCH_SITE_FILE LOOBENCH_SITE_DIR \
+         POSTERIOR_DIR IWMM_DIR; do
+  if [ -n "${!v+set}" ]; then
+    ENV_EXPORT="${ENV_EXPORT}export $v=$(printf %q "${!v}"); "
+  else
+    ENV_EXPORT="${ENV_EXPORT}unset $v; "
+  fi
+done
+# The setup ends with a line break, so a comment or a final `;` or `&`
+# in it cannot change the commands after it.
 SETUP_INNER=""
-[ -n "$SHELL_SETUP" ] && SETUP_INNER="$SHELL_SETUP; "
+[ -n "$SHELL_SETUP" ] && SETUP_INNER="$SHELL_SETUP"$'\n'
 INNER="set -o pipefail; ${SETUP_INNER}\
 cd $(printf %q "$LOOBENCH_DIR") || exit 1; \
 ${ENV_EXPORT}export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1; \

@@ -107,7 +107,9 @@ You can also keep source checkouts of `posterior` and `iwmm`.
 installed package for the others.  It looks in `POSTERIOR_DIR` and
 `IWMM_DIR`; without these variables it uses the installed packages.
 A `.Renviron` file in the loobench directory can set the two
-variables: R reads it when it starts in that directory.
+variables: R reads it when it starts in that directory.  Write
+`POSTERIOR_DIR=${POSTERIOR_DIR-~/src/posterior}` to keep a value that
+the shell sets.
 
 Start each R session with:
 

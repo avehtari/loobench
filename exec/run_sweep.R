@@ -120,7 +120,7 @@
 ##                        file back with `n_folds` rows. Keeping them costs
 ##                        one inode per fold per rep for the whole
 ##                        sweep, and a large sweep can use up the
-##                        `/scratch` inode quota.
+##                        inode quota of the file system.
 ##   --keep-draws         keep the per-draw values: each rep also writes
 ##                        `<cell>_rep<NNN>_draws.rds` (`R/draws.R`) with
 ##                        the held-out log-likelihood of every fold at the

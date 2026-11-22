@@ -10,8 +10,9 @@
 # same R as the `shell_setup` lines of your site file.
 : "${LOOBENCH_SHELL_SETUP:=source /etc/profile; module load r cmdstan}"
 
-# The site of the masters: a site file (see inst/examples/site_slurm.R)
-# or the name of a built-in site in inst/sites/.
+# The site of the masters: a site file (see inst/examples/site_slurm.R),
+# or LOOBENCH_SITE with the name of a built-in site. Set only one of the
+# two variables: the launchers stop when both are set.
 : "${LOOBENCH_SITE_FILE:=$HOME/loobench_site.R}"
 
 # Optional: a command that checks the cluster state before a launch. It

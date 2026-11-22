@@ -275,6 +275,29 @@ case " ${QUEUE_ARGS[*]-} " in
   *" --state "*) ;;
   *) QUEUE_ARGS+=(--state "$STATE_DIR/state.csv") ;;
 esac
+# The site of the masters: the `--site` or `--site-file` in the
+# arguments, else LOOBENCH_SITE_FILE as an absolute `--site-file`, else
+# LOOBENCH_SITE; else stop. It goes on the command line, because a tmux
+# session can start with the environment of the tmux server.
+HAS_SITE=0
+for a in ${QUEUE_ARGS[@]+"${QUEUE_ARGS[@]}"}; do
+  case "$a" in --site|--site=*|--site-file|--site-file=*) HAS_SITE=1 ;; esac
+done
+if [ "$HAS_SITE" = "0" ]; then
+  if [ -n "${LOOBENCH_SITE_FILE:-}" ]; then
+    [ -z "${LOOBENCH_SITE:-}" ] \
+      || die "LOOBENCH_SITE and LOOBENCH_SITE_FILE are both set; unset one, or give --site or --site-file"
+    [ -f "$LOOBENCH_SITE_FILE" ] || die "LOOBENCH_SITE_FILE not found: $LOOBENCH_SITE_FILE"
+    SITE_FILE_ABS="$(cd "$(dirname "$LOOBENCH_SITE_FILE")" && pwd)/$(basename "$LOOBENCH_SITE_FILE")"
+    QUEUE_ARGS+=(--site-file "$SITE_FILE_ABS")
+    echo "site: no --site in the arguments; added --site-file $SITE_FILE_ABS"
+  elif [ -n "${LOOBENCH_SITE:-}" ]; then
+    QUEUE_ARGS+=(--site "$LOOBENCH_SITE")
+    echo "site: no --site in the arguments; added --site $LOOBENCH_SITE"
+  else
+    die "no site: give --site or --site-file after '--', or set LOOBENCH_SITE or LOOBENCH_SITE_FILE"
+  fi
+fi
 
 command -v tmux >/dev/null 2>&1 || die "tmux is not on the PATH"
 [ -d "$LOOBENCH_DIR" ] || die "LOOBENCH_DIR does not exist: $LOOBENCH_DIR"
@@ -313,7 +336,7 @@ LOG="logs/queue_$(date +%Y%m%d_%H%M%S).log"
 
 # Run the shell setup before tmux, so a new tmux server inherits the
 # environment. The same setup runs inside the session, so an existing
-# server with another environment cannot break the run. `set -u` is
+# server with another environment cannot break the queue. `set -u` is
 # relaxed for the setup: profile scripts and module functions read
 # variables they do not always define.
 if [ -n "$SHELL_SETUP" ]; then
@@ -347,15 +370,31 @@ else
   ENV_EXPORT="${ENV_EXPORT}unset LOOBENCH_DAEMON_LOG_DIR; "
 fi
 # The settings that a child launcher (the queue starts run_sweep_launch.sh)
-# and the R process read, when they are set.
-for v in LOOBENCH_SHELL_SETUP LOOBENCH_PRECHECK LOOBENCH_LAUNCH_ENV \
-         LOOBENCH_SITE_DIR POSTERIOR_DIR IWMM_DIR; do
+# and the R process read. Each one is exported when it is set and unset
+# when it is not, so the environment of a running tmux server does not
+# leak into the session. A relative path becomes absolute: the session
+# runs in LOOBENCH_DIR.
+for v in LOOBENCH_SITE_FILE LOOBENCH_SITE_DIR LOOBENCH_LAUNCH_ENV; do
   if [ -n "${!v:-}" ]; then
-    ENV_EXPORT="${ENV_EXPORT}export $v=$(printf %q "${!v}"); "
+    case "${!v}" in
+      /*) ;;
+      *) printf -v "$v" '%s/%s' "$PWD" "${!v}" ;;
+    esac
   fi
 done
+for v in LOOBENCH_SHELL_SETUP LOOBENCH_PRECHECK LOOBENCH_LAUNCH_ENV \
+         LOOBENCH_SITE LOOBENCH_SITE_FILE LOOBENCH_SITE_DIR \
+         POSTERIOR_DIR IWMM_DIR; do
+  if [ -n "${!v+set}" ]; then
+    ENV_EXPORT="${ENV_EXPORT}export $v=$(printf %q "${!v}"); "
+  else
+    ENV_EXPORT="${ENV_EXPORT}unset $v; "
+  fi
+done
+# The setup ends with a line break, so a comment or a final `;` or `&`
+# in it cannot change the commands after it.
 SETUP_INNER=""
-[ -n "$SHELL_SETUP" ] && SETUP_INNER="$SHELL_SETUP; "
+[ -n "$SHELL_SETUP" ] && SETUP_INNER="$SHELL_SETUP"$'\n'
 INNER="set -o pipefail; ${SETUP_INNER}\
 cd $(printf %q "$LOOBENCH_DIR") || exit 1; \
 ${ENV_EXPORT}export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1; \

@@ -53,7 +53,8 @@ queue_proc <- function(pid, state = NULL, eq = FALSE, comm = "R",
 queue_launch_with_stubs <- function(queue_args = character(0),
                                     queue_dir = NA, procs = list(),
                                     mode = character(0),
-                                    daemon_log_dir = NA) {
+                                    daemon_log_dir = NA,
+                                    site = "mycluster", site_file = NA) {
   d <- withr::local_tempdir()
   bin <- file.path(d, "bin")
   dir.create(bin)
@@ -125,7 +126,9 @@ queue_launch_with_stubs <- function(queue_args = character(0),
                       STUB_DIR = d, LOOBENCH_DIR = pkg,
                       LOOBENCH_SKIP_SLURM_CHECK = "1",
                       LOOBENCH_SHELL_SETUP = NA, LOOBENCH_PRECHECK = NA,
-                      LOOBENCH_LAUNCH_ENV = NA,
+                      LOOBENCH_LAUNCH_ENV = NA, LOOBENCH_SITE_DIR = NA,
+                      POSTERIOR_DIR = NA, IWMM_DIR = NA,
+                      LOOBENCH_SITE = site, LOOBENCH_SITE_FILE = site_file,
                       LOOBENCH_QUEUE_SESSION = "lbqtest",
                       LOOBENCH_QUEUE_DIR = queue_dir,
                       LOOBENCH_DAEMON_LOG_DIR = daemon_log_dir)
@@ -166,6 +169,28 @@ test_that("the queue launcher passes LOOBENCH_DAEMON_LOG_DIR to the session", {
   r <- queue_launch_with_stubs()
   expect_true(grepl("unset LOOBENCH_DAEMON_LOG_DIR;", r$inner, fixed = TRUE))
   expect_false(grepl("export LOOBENCH_DAEMON_LOG_DIR", r$inner, fixed = TRUE))
+})
+
+test_that("the queue launcher passes the site of the environment to run_queue.R", {
+  skip_on_os("windows")
+  r <- queue_launch_with_stubs()
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(grepl("--site mycluster", r$inner, fixed = TRUE))
+  ## A given --site stays; no second one is added.
+  r <- queue_launch_with_stubs(c("--site", "local"))
+  expect_equal(lengths(regmatches(r$inner, gregexpr("--site", r$inner, fixed = TRUE))), 1L)
+  ## LOOBENCH_SITE_FILE becomes an absolute --site-file.
+  d <- withr::local_tempdir()
+  f <- file.path(d, "site.R")
+  writeLines('site <- site_entry("x")', f)
+  r <- queue_launch_with_stubs(site = NA, site_file = f)
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(grepl(paste("--site-file", normalizePath(f)), r$inner, fixed = TRUE))
+  ## No site at all: the launcher stops before tmux.
+  r <- queue_launch_with_stubs(site = NA)
+  expect_equal(r$status, 2L)
+  expect_true(any(grepl("no site", r$out, fixed = TRUE)))
+  expect_false(r$started)
 })
 
 test_that("a launch with the default arguments names the state file", {

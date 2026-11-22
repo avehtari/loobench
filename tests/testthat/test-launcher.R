@@ -15,13 +15,19 @@ LAUNCHER <- normalizePath(testthat::test_path("..", "..", "exec", "run_sweep_lau
 ## and the command line that the tmux session would run.
 launch_with_stubs <- function(sweep_args, site = "mycluster", site_file = NA,
                               manifest = NULL, master = NULL,
-                              daemon_log_dir = NA, shell_setup = NA) {
+                              daemon_log_dir = NA, shell_setup = NA,
+                              launch_env = NULL, launch_env_var = NA,
+                              precheck = NA, site_dir = NA,
+                              skip_slurm_check = "1") {
   d <- withr::local_tempdir()
   bin <- file.path(d, "bin")
   dir.create(bin)
   pkg <- file.path(d, "pkg")
   dir.create(file.path(pkg, "exec"), recursive = TRUE)
   file.create(file.path(pkg, "exec", "run_sweep.R"))
+  ## `launch_env`: the lines of `exec/launch_env.sh` of the package tree.
+  if (!is.null(launch_env))
+    writeLines(launch_env, file.path(pkg, "exec", "launch_env.sh"))
   ## `manifest`: the lines of `inst/manifest/sweeps.csv` of the package
   ## tree, for a `--manifest-row` launch.
   if (!is.null(manifest)) {
@@ -50,9 +56,11 @@ launch_with_stubs <- function(sweep_args, site = "mycluster", site_file = NA,
   Sys.chmod(file.path(bin, c("tmux", "pgrep", "ps")), "0755")
   withr::local_envvar(PATH = paste(bin, Sys.getenv("PATH"), sep = ":"),
                       STUB_DIR = d, LOOBENCH_DIR = pkg,
-                      LOOBENCH_SKIP_SLURM_CHECK = "1",
-                      LOOBENCH_SHELL_SETUP = shell_setup, LOOBENCH_PRECHECK = NA,
-                      LOOBENCH_LAUNCH_ENV = NA,
+                      LOOBENCH_SKIP_SLURM_CHECK = skip_slurm_check,
+                      LOOBENCH_SHELL_SETUP = shell_setup, LOOBENCH_PRECHECK = precheck,
+                      LOOBENCH_LAUNCH_ENV = launch_env_var,
+                      LOOBENCH_SITE_DIR = site_dir,
+                      POSTERIOR_DIR = NA, IWMM_DIR = NA,
                       LOOBENCH_SITE = site, LOOBENCH_SITE_FILE = site_file,
                       LOOBENCH_DAEMON_LOG_DIR = daemon_log_dir)
   out <- suppressWarnings(system2("bash", c(LAUNCHER, "lbtest", "--", sweep_args),
@@ -109,8 +117,73 @@ test_that("the launcher runs LOOBENCH_SHELL_SETUP before tmux and in the session
   r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis", "--site", "x"),
                          shell_setup = "export LB_TEST_SETUP_MARK=1")
   expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
-  expect_true(grepl("set -o pipefail; export LB_TEST_SETUP_MARK=1; ", r$inner,
+  ## The setup ends with a line break before the next command.
+  expect_true(grepl("set -o pipefail; export LB_TEST_SETUP_MARK=1\ncd ", r$inner,
                     fixed = TRUE))
+  expect_true(grepl("export LOOBENCH_SHELL_SETUP=", r$inner, fixed = TRUE))
+})
+
+test_that("the launcher sources exec/launch_env.sh; the environment wins over it", {
+  skip_launcher()
+  args <- c("--models", "sleep", "--methods", "psis")
+  env <- c(': "${LOOBENCH_SITE:=fromfile}"', "export LOOBENCH_SITE")
+  r <- launch_with_stubs(args, site = NA, launch_env = env)
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(grepl("--site fromfile", r$inner, fixed = TRUE))
+  r <- launch_with_stubs(args, site = "fromenv", launch_env = env)
+  expect_true(grepl("--site fromenv", r$inner, fixed = TRUE))
+  ## LOOBENCH_LAUNCH_ENV names the file instead.
+  f <- withr::local_tempfile(fileext = ".sh")
+  writeLines("LOOBENCH_SITE=other", f)
+  r <- launch_with_stubs(args, site = NA, launch_env = env, launch_env_var = f)
+  expect_true(grepl("--site other", r$inner, fixed = TRUE))
+})
+
+test_that("LOOBENCH_PRECHECK runs before a launch", {
+  skip_launcher()
+  args <- c("--models", "sleep", "--methods", "psis")
+  d <- withr::local_tempdir()
+  stub <- function(nm, status, mode = "0755") {
+    f <- file.path(d, nm)
+    writeLines(c("#!/bin/sh", sprintf("exit %d", status)), f)
+    Sys.chmod(f, mode)
+    f
+  }
+  r <- launch_with_stubs(args, precheck = stub("idle", 0L))
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(any(grepl("precheck: no run_sweep master running", r$out, fixed = TRUE)))
+  r <- launch_with_stubs(args, precheck = stub("busy", 1L))
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(any(grepl("a run_sweep master is already running", r$out, fixed = TRUE)))
+  r <- launch_with_stubs(args, precheck = stub("noexec", 0L, "0644"))
+  expect_true(any(grepl("LOOBENCH_PRECHECK is not an executable file", r$out,
+                        fixed = TRUE)))
+  ## Without the variable there is no precheck line.
+  r <- launch_with_stubs(args)
+  expect_false(any(grepl("precheck", r$out, fixed = TRUE)))
+})
+
+test_that("the session exports each setting that is set and unsets the others", {
+  skip_launcher()
+  r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis"),
+                         shell_setup = "true", site_dir = "rel/sites")
+  expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
+  expect_true(grepl("export LOOBENCH_SHELL_SETUP=true;", r$inner, fixed = TRUE))
+  expect_true(grepl("export LOOBENCH_SITE=mycluster;", r$inner, fixed = TRUE))
+  for (v in c("POSTERIOR_DIR", "IWMM_DIR", "LOOBENCH_PRECHECK", "LOOBENCH_SITE_FILE"))
+    expect_true(grepl(sprintf("unset %s;", v), r$inner, fixed = TRUE), info = v)
+  ## A relative site directory becomes absolute.
+  expect_true(grepl("export LOOBENCH_SITE_DIR=/[^ ]*/rel/sites;", r$inner))
+})
+
+test_that("the launcher stops on a machine without sbatch", {
+  skip_launcher()
+  skip_if(nzchar(Sys.which("sbatch")), "sbatch is on the PATH")
+  r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis"),
+                         skip_slurm_check = NA)
+  expect_equal(r$status, 2L)
+  expect_true(any(grepl("no 'sbatch' on the PATH", r$out, fixed = TRUE)))
+  expect_identical(r$inner, "")
 })
 
 test_that("the guard refuses a second master on the same cell, S and tag", {

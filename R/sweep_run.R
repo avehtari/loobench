@@ -59,16 +59,16 @@
            paste(cl$methods, collapse = ","))
   for (note in plan$notes) lb_log("NOTE: %s", note)
   for (w in c(args$warnings, plan$warnings)) lb_log("WARNING: %s", w)
-  ## Inode count (`/scratch` has an inode quota). It is printed before
-  ## anything is written. Thus a tree that is already near the quota
-  ## shows in the first screen of the log, not three hours later as a
-  ## "cannot open the connection" error on a daemon.
+  ## Inode count (a scratch file system can have an inode quota). It is
+  ## printed before anything is written. Thus a tree that is already near
+  ## the quota shows in the first screen of the log, not three hours later
+  ## as a "cannot open the connection" error on a daemon.
   inodes <- lb_ckpt_inodes(args$root)
   lb_log("  ckpt_files = %d under %s (1 inode each)",
          inodes$n, args$root)
   if (inodes$warn)
     lb_log(paste0("WARNING: %d fold checkpoint file(s) under %s exceed the ",
-                  "%d threshold. Check `quota -s` FILES on /scratch before ",
+                  "%d threshold. Check the inode quota of the file system before ",
                   "launching, and let this sweep prune as it goes (do not ",
                   "pass --keep-ckpts). Assembled but unpruned reps can be ",
                   "reclaimed by re-running the same command."),
@@ -210,7 +210,7 @@
     daemon_walltime_min_ms = 1800000L,
     cancel_batch = 20L, cancel_interval_sec = 30,
     ## Progressive assembly + pruning in the master's poll loop
-    ## (the `/scratch` inode quota). Only `--keep-ckpts` keeps the
+    ## (an inode quota of the file system). Only `--keep-ckpts` keeps the
     ## fold checkpoints.
     assemble = TRUE, remove_ckpts = !isTRUE(args$keep_ckpts),
     ## `--keep-draws`: the daemons put the per-draw values on the fold
@@ -380,8 +380,8 @@
 
   ## ── Assembly ──────────────────────────────────────────────────────
   ## The master already assembles and prunes each rep as it completes
-  ## (`dispatch_with_respawn()`), to stay inside the `/scratch` inode
-  ## quota. This pass assembles the reps that the master did not: reps
+  ## (`dispatch_with_respawn()`), to stay inside an inode quota of the
+  ## file system. This pass assembles the reps that the master did not: reps
   ## that were complete before this launch started, reps of a group
   ## whose dispatch raised, and any rep whose assembly failed
   ## transiently. It is the same call with the same `remove_ckpts`, so

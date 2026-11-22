@@ -395,8 +395,8 @@ daemon_setup_expr <- function(pkg_dir,
       .lb_have_posterior <- as.character(utils::packageVersion("posterior"))
       if (!identical(.lb_have_posterior, .lb_want_posterior))
         stop(sprintf(paste0("daemon loaded posterior %s, master has %s. ",
-                            "The dev checkouts differ: copy the master's ",
-                            "checkouts to the cluster and relaunch."),
+                            "Use the same POSTERIOR_DIR checkout for the ",
+                            "master and the daemons, and relaunch."),
                      .lb_have_posterior, .lb_want_posterior))
     }
   })

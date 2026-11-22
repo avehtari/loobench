@@ -238,3 +238,20 @@ test_that("LOOBENCH_SITE_DIR makes the site files of a directory built-in sites"
   withr::with_envvar(c(LOOBENCH_SITE_DIR = file.path(d, "no_such_dir")),
                      expect_false("mysite" %in% .lb_builtin_sites()))
 })
+
+test_that("a site file in LOOBENCH_SITE_DIR comes before one in inst/sites", {
+  d_env <- withr::local_tempdir()
+  d_inst <- withr::local_tempdir()
+  writeLines('site <- site_entry("dup", account = "from_dir")', file.path(d_env, "dup.R"))
+  writeLines('site <- site_entry("dup", account = "from_inst")', file.path(d_inst, "dup.R"))
+  writeLines('site <- site_entry("only_inst")', file.path(d_inst, "only_inst.R"))
+  testthat::local_mocked_bindings(
+    lb_path = function(...) if (identical(c(...), "sites")) d_inst
+                            else file.path(tempdir(), "no_such_path"),
+    .package = "loobench")
+  withr::local_envvar(LOOBENCH_SITE_DIR = d_env)
+  expect_identical(read_site("dup")$account, "from_dir")
+  expect_identical(sum(.lb_builtin_sites() == "dup"), 1L)
+  expect_true("only_inst" %in% .lb_builtin_sites())
+  expect_identical(read_site("only_inst")$name, "only_inst")
+})

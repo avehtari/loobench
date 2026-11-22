@@ -3,7 +3,7 @@
 ## slower per fold than a direct run_task().
 ##
 ## The ij smoke test of `sleep` (S = 400, `cvbridge` + IJ) takes ~2 min per
-## fold inside `exec/sweep_test.sbatch` (master + mirai local daemon +
+## fold inside a `run_sweep.R --test` job (master + mirai local daemon +
 ## 4 chains in one 4-cpu job) and ~10 s per fold when Rscript calls
 ## `run_task()` directly in the same kind of compute-node sbatch job.
 ## Four variants on one node:

@@ -7,3 +7,8 @@
 ^Makefile$
 ^tests/fixtures$
 ^validation$
+^mk$
+^\.Renviron$
+^exec/launch_env\.sh$
+^exec/.*\.sbatch$
+^inst/sites$
