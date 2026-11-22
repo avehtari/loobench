@@ -26,12 +26,13 @@
 ##      `INCOMPLETE:` line says how many. Re-run the same command to
 ##      resume.
 ##
-## Storage (the `/home` space quota and the `/scratch` inode quota). The
-## results root is on `/scratch/$USER`, through the symlink that
-## `make setup-remote` creates. `/home` holds code and master logs. The
-## sweep prunes fold checkpoints when it assembles each rep, during
-## dispatch and again after it. The largest cells write 1000 folds x 100
-## reps of one-row files, and the `/scratch` quota limits inodes, not bytes.
+## Storage (a space quota on the home directory and an inode quota on
+## the scratch file system). Put the results root on the scratch file
+## system, for example through a symlink; keep code and master logs in
+## the home directory. The sweep prunes fold checkpoints when it
+## assembles each rep, during dispatch and again after it. The largest
+## cells write 1000 folds x 100 reps of one-row files, and a scratch
+## quota often limits inodes, not bytes.
 ## `--keep-ckpts` turns the pruning off; use it only for a short
 ## debugging sweep.
 ##

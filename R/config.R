@@ -38,10 +38,10 @@
 #'       the package root). Each daemon writes
 #'       `<daemon_log_dir>/<job_name>/<jobid>.out`. `""` turns the logs
 #'       off: SLURM then writes `slurm-<jobid>.out` in the working
-#'       directory, and the daemon's own output is discarded. On
-#'       Cluster, a directory on `/scratch/$USER` keeps the logs
-#'       out of the `/home` space quota; they use one inode for each
-#'       daemon job.}
+#'       directory, and the daemon's own output is discarded. On a
+#'       cluster with a small home quota, a directory on the scratch
+#'       file system keeps the logs out of that quota; they use one
+#'       inode for each daemon job.}
 #'   }
 #' @export
 #' @examples
@@ -63,12 +63,15 @@ lb_config <- function() {
     ## neither is set.
     user               = Sys.getenv("USER", ""),
     cmdstan            = path.expand(Sys.getenv("CMDSTAN", "")),
-    posterior_dir      = path.expand(Sys.getenv("POSTERIOR_DIR", "~/src/posterior")),
+    ## A source checkout of `posterior` (`POSTERIOR_DIR`); `""` uses the
+    ## installed package.
+    posterior_dir      = path.expand(Sys.getenv("POSTERIOR_DIR", "")),
     ## `iwmm` (topipa/iwmm) runs the expectation-only moment matching of
     ## `brute_mm` (`R/est_bridge.R`). It is not on CRAN, so the
-    ## daemons `load_all()` a checkout. `brute_mm` stops with an
-    ## error when the package is not available on a daemon.
-    iwmm_dir           = path.expand(Sys.getenv("IWMM_DIR", "~/src/iwmm")),
+    ## daemons `load_all()` a checkout (`IWMM_DIR`); `""` uses an
+    ## installed copy. `brute_mm` stops with an error when the package is
+    ## not available on a daemon.
+    iwmm_dir           = path.expand(Sys.getenv("IWMM_DIR", "")),
     daemon_log_dir     = path.expand(Sys.getenv("LOOBENCH_DAEMON_LOG_DIR",
                                                 "logs/daemons")))
 }
@@ -113,10 +116,10 @@ lb_load_dev_deps <- function(quiet = TRUE) {
 ## for the sweep manifest and the run_sweep banner. The manifest records
 ## the commit of each checkout (iwmm included) that a sweep used.
 ##
-##   deployed copy (Cluster,       first line of `.lb_source_sha`, which
-##   cluster)                     `make deploy-deps` writes after a
-##                                verified rsync
-##   git checkout (local machine)   short HEAD SHA; "-dirty" when a
+##   deployed copy (cluster)      first line of `.lb_source_sha`, which
+##                                the deploy step writes after a
+##                                verified copy
+##   git checkout                 short HEAD SHA; "-dirty" when a
 ##                                tracked file differs from HEAD
 ##   neither                      "unknown"
 ##   no DESCRIPTION               NA (the installed package is used)

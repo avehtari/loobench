@@ -14,9 +14,8 @@
 ##   Rscript exec/probe_memory.R --cell Mth_data-Mth_model --S 16000 \
 ##     --methods cvbridge --folds 12 [--out DIR] [--rep 1]
 ##
-## Runs on Cluster through `exec/probe_memory.sbatch` (never on the
-## local machine: a fold refit at S = 16000 takes minutes; long jobs run on
-## the cluster).
+## Run it as a SLURM job on a cluster: a fold refit at S = 16000 takes
+## minutes.
 
 ## ── Arguments ──────────────────────────────────────────────────────────
 
@@ -84,7 +83,7 @@ mem_line("start")
 t0 <- Sys.time()
 res <- run_task(spec, methods, rep_id = REP_ID, fold_set = folds,
                 out_dir = out_dir, sampling = samp,
-                runtime = list(site = "cluster"))
+                runtime = list())
 wall <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
 mem_line("after run_task")
 

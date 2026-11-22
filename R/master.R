@@ -284,8 +284,8 @@
 ## ── Progressive assembly and pruning ──────────────────────────────────
 ##
 ## A two-week sweep of the largest cells writes 1000 folds x 100 reps of
-## one-row `.rds` files per cell. `/scratch/$USER` is capped at
-## about 1 M inodes and is often nearly full. A sweep that assembles only
+## one-row `.rds` files per cell. A scratch file system with an inode
+## quota (for example about 1 M inodes) is often nearly full. A sweep that assembles only
 ## at the end uses all inodes of the tree long before all bytes, and every
 ## daemon then fails with "cannot open the connection". Per-rep cache
 ## files on `/home` fail the same way when they fill its space quota.
@@ -616,7 +616,7 @@ master_controls_path <- function(out_dir, tag = "") {
 #' @param dev_deps Named character vector: the source commit of each
 #'   development checkout. `NULL` reads them from the directories in
 #'   [lb_config()] (a git SHA, or the `.lb_source_sha` stamp that
-#'   `make deploy-deps` writes; `NA` when the directory does not exist).
+#'   the deploy step writes; `NA` when the directory does not exist).
 #' @return The path written, invisibly.
 #' @export
 #' @examples
@@ -1036,10 +1036,10 @@ compute_launch_args <- function(st) {
   st$REQUEUE_MAX_TRIES <- as.integer(runtime$requeue_max_tries %||% 2L)
   ## A task that returned without an error, but whose files the master
   ## cannot see yet, is re-checked for this long before it counts as a
-  ## failed try. Cluster's /home is NFS v3: a directory listing on the
+  ## failed try. On an NFS v3 home directory a directory listing on the
   ## login node can be up to 60 s old (acdirmax), so with a results tree
-  ## on /home and no wait, every first try looks failed and runs twice.
-  ## /scratch (Lustre) is coherent; there the wait does not occur.
+  ## there and no wait, every first try looks failed and runs twice. A
+  ## coherent file system (for example Lustre) has no such delay.
   st$OUTPUT_GRACE_SEC <- as.numeric(runtime$output_grace_sec %||% 90)
   ## Limit the overshoot from the squeue delay: never submit a whole
   ## deficit at once. 25 per 30 s tick reaches 150 daemons in 3 min.
@@ -1225,7 +1225,7 @@ run_task_on_daemon <- function(task_row, pkg_dir, runtime = list()) {
 #' Cancel this daemon's own SLURM job after a walltime decline
 #'
 #' The `WALLGUARD_SELFCANCEL` function. It does nothing unless both
-#' conditions hold, so it cannot cancel a job on a local machine or inside
+#' conditions hold, so it cannot cancel a job outside SLURM or inside
 #' a master that hosts its own local daemons:
 #'
 #' 1. `runtime$wallguard_selfcancel`, defaulting to
@@ -1376,7 +1376,7 @@ run_task_on_daemon <- function(task_row, pkg_dir, runtime = list()) {
 #'   so an external watcher can tell a running master from a stopped one
 #'   whose daemons are still queued.
 #'
-#' `cluster_cfg = NULL` selects local daemons: `--test` and local machine
+#' `cluster_cfg = NULL` selects local daemons: `--test` and short local
 #' checks. Daemons that the caller started are left alone, and the
 #' respawn code is inactive, because there is no SLURM queue to count.
 #'

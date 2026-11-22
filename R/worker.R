@@ -1063,8 +1063,8 @@ run_task <- function(spec, methods, rep_id, fold_set, out_dir, sampling,
 #'   per-rep file has been read back from disk with `n_folds` rows
 #'   (`.lb_prune_ckpts()`); anything else keeps the checkpoints and logs
 #'   why. This saves inodes on the cluster file system: the largest
-#'   cells write 1000 folds x 100 reps, and `/scratch` is capped at
-#'   about 1 M inodes. The prune never deletes the only copy of the
+#'   cells write 1000 folds x 100 reps, and a scratch file system can
+#'   have an inode quota of about 1 M. The prune never deletes the only copy of the
 #'   work. The sidecars `<cell>_rep<NNN>_ij.rds`,
 #'   `<cell>_rep<NNN>_fitdiag.rds` and `<cell>_rep<NNN>_draws.rds` are
 #'   next to the directory, not in it, and stay after the prune.

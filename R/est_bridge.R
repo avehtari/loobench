@@ -889,8 +889,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   if (!requireNamespace("iwmm", quietly = TRUE))
     stop(paste0("brute_mm needs the `iwmm` package and it is not ",
                 "available. Load it with lb_load_dev_deps() from ",
-                "lb_config()$iwmm_dir (IWMM_DIR, default ~/src/iwmm), and ",
-                "sync the checkout with `make deploy-deps`."), call. = FALSE)
+                "lb_config()$iwmm_dir (IWMM_DIR), and copy the same ",
+                "checkout to the cluster."), call. = FALSE)
   err <- NA_character_
   res <- NULL
   for (sp in cfg$split) {

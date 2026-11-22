@@ -1150,7 +1150,7 @@ q_launch <- function(cand, workers, args, exec_dir) {
 
 #' The human summary written every poll
 #'
-#' The user reads `summary.md` over ssh (`make queue-status`). It shows
+#' The user reads `summary.md` (`exec/run_queue_launch.sh status`). It shows
 #' only three things: the progress of the queue, the rows that are
 #' running now, and the rows that need a human.
 queue_summary_md <- function(state, args, progress = NULL, now = Sys.time()) {
@@ -1216,7 +1216,7 @@ queue_summary_md <- function(state, args, progress = NULL, now = Sys.time()) {
                      ifelse(is.na(bad$exit), "?", as.character(bad$exit)),
                      bad$log), "")
   }
-  c(out, "Commands: `make queue-status`, `make runs-status`,",
+  c(out, "Commands: `exec/run_queue_launch.sh status`,",
     "`exec/run_queue_launch.sh stop --confirm` (stops the queue, never the masters).")
 }
 

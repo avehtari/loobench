@@ -10,8 +10,7 @@
 ## Usage:
 ##   Rscript exec/smoke_fit.R --cell sleep [--S 400] [--fold 1] [--out DIR]
 ##
-## Run on Cluster via `make smoke CELL=<cell>` (never on the local machine:
-## compiles take minutes; long jobs run on the cluster).
+## Run it as a SLURM job on a cluster: the compiles take minutes.
 
 ## ── Arguments ──────────────────────────────────────────────────────────
 

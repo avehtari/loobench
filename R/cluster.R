@@ -200,7 +200,7 @@
 #' `sbatch` heredoc, so every daemon is one SLURM job that starts in that
 #' environment. `"local"` returns `NULL`, which is the master's signal to
 #' host daemons in process with `mirai::daemons(n)`. Only `--test` and
-#' short local machine checks use it. Long sweeps run on the cluster.
+#' short checks on this machine use it. Long sweeps run on a cluster.
 #'
 #' `time`, `mem` and `cpus` come from the cell's `resources` field
 #' (`MODEL_REGISTRY`) or from the CLI. A running sweep can change them:
@@ -249,7 +249,7 @@ cluster_config_for <- function(site,
 
 #' The SLURM job id of the process that calls this
 #'
-#' `""` outside SLURM, so every caller does nothing on a local machine.
+#' `""` outside SLURM, so every caller does nothing outside a SLURM job.
 #' Both spellings are read: SLURM sets `SLURM_JOB_ID`, and some job
 #' scripts use `SLURM_JOBID`.
 #'
@@ -367,18 +367,18 @@ wallguard_selfcancel <- function() {
 #' `posterior` than the master must fail the task with an error. Without
 #' the check, an older `posterior` on the cluster (e.g. 1.6.1, without
 #' `gpdfit`) gives different results without an error.
-#' `make deploy-deps` keeps the checkouts at the same version; this
-#' check finds a missed deploy.
+#' Copy the master's checkouts to the cluster after each change; this
+#' check finds a copy that was missed.
 #'
 #' @param pkg_dir Package directory on the daemon, e.g.
-#'   `~/src/loobench`.
+#'   `/path/to/loobench`.
 #' @param posterior_version The master's `posterior` version. Defaults to
 #'   the version loaded in the master's session. `NULL` disables the
 #'   check; use that only where `posterior` is not installed.
 #' @return A language object (a `{` call).
 #' @export
 #' @examples
-#' e <- daemon_setup_expr("~/src/loobench", "1.7.1")
+#' e <- daemon_setup_expr("/path/to/loobench", "1.7.1")
 #' is.call(e)
 daemon_setup_expr <- function(pkg_dir,
                               posterior_version = .lb_posterior_version()) {
@@ -395,8 +395,8 @@ daemon_setup_expr <- function(pkg_dir,
       .lb_have_posterior <- as.character(utils::packageVersion("posterior"))
       if (!identical(.lb_have_posterior, .lb_want_posterior))
         stop(sprintf(paste0("daemon loaded posterior %s, master has %s. ",
-                            "The dev checkouts are out of step: run ",
-                            "`make deploy-deps` and relaunch."),
+                            "The dev checkouts differ: copy the master's ",
+                            "checkouts to the cluster and relaunch."),
                      .lb_have_posterior, .lb_want_posterior))
     }
   })

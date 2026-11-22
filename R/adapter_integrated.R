@@ -30,7 +30,7 @@
 ## The mode -> Stan-variable map is a property of the Stan file
 ## (`log_lik_g_qu` / `log_lik_g_la` / `log_lik_g`). The code parses it
 ## from the source and does not read the `$metadata()` of a fit object,
-## so [integration_resolve()] can be tested on a local machine without
+## so [integration_resolve()] can be tested on a machine without
 ## CmdStan.
 
 ## Declaration of a Stan variable: an optional `array[...]` prefix, a

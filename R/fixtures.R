@@ -144,7 +144,7 @@ save_fixture <- function(bundle_list, path, max_mb = 20) {
 #' @export
 load_fixture <- function(path) {
   if (!file.exists(path))
-    stop(sprintf("load_fixture: %s not found (run `make fixtures` then `make fetch-fixtures`)",
+    stop(sprintf("load_fixture: %s not found (see tests/fixtures/README.md)",
                  path))
   x <- readRDS(path)
   missing <- setdiff(c("cell", "S", "full", "folds", "fold_obs"), names(x))

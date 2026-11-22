@@ -34,6 +34,23 @@ test_that("lb_load_dev_deps loads each checkout without exporting its imports", 
   expect_length(calls, 1L)
 })
 
+test_that("without POSTERIOR_DIR and IWMM_DIR no checkout is loaded", {
+  withr::local_envvar(POSTERIOR_DIR = NA, IWMM_DIR = NA)
+  cfg <- lb_config()
+  expect_identical(cfg$posterior_dir, "")
+  expect_identical(cfg$iwmm_dir, "")
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    load_all = function(path, ...) {
+      calls <<- calls + 1L
+      invisible(NULL)
+    },
+    .package = "devtools")
+  expect_identical(lb_load_dev_deps(), c(posterior = FALSE, iwmm = FALSE))
+  expect_identical(calls, 0L)
+  expect_identical(unname(.lb_dev_dep_sources(cfg)), c(NA_character_, NA_character_))
+})
+
 test_that(".lb_dev_dep_sources reads the deploy stamp, else unknown or NA", {
   root <- withr::local_tempdir()
   for (nm in c("stamped", "plain")) {

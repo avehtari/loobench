@@ -1363,8 +1363,8 @@ lb_job_name <- function(cells) {
 
 ## Fold checkpoints under a results root, for the inode budget
 ##
-## `/scratch/$USER` on Cluster is capped at about 1 M inodes and can
-## be mostly used (for example 76 % used, ~250 k free). One fold
+## A scratch file system can have an inode quota (for example about
+## 1 M inodes) that is mostly used (for example 76 % used, ~250 k free). One fold
 ## checkpoint is one inode, and the largest cells write 1000 folds x 100
 ## reps. Thus one unpruned cell can use 100 k of the free inodes. The
 ## launch banner prints the count. A count above `warn_at` gives a

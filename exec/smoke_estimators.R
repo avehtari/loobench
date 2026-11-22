@@ -33,7 +33,7 @@
 ##                                   [--methods-file FILE]
 ##
 ## `--methods` accepts `,` and `+` as separators (a comma inside an
-## `sbatch --export` value is the variable separator, so `make smoke-est`
+## `sbatch --export` value is the variable separator, so a job script
 ## sends `a+b+c`) and the [resolve_methods()] keywords `headline` and
 ## `reference`.
 ##
@@ -54,9 +54,8 @@
 ## `psis_int_la_isc` (`R/est_isc.R`) is not in the matrix. To smoke-test it,
 ## run it on the `gcse_bb_group` cell.
 ##
-## Run on Cluster via `make smoke-est CELL=<cell> METHODS=<a+b>` (never on
-## the local machine: the full fit, the fold refits and the mixture fits take
-## minutes; long jobs run on the cluster).
+## Run it as a SLURM job on a cluster: the full fit, the fold refits and
+## the mixture fits take minutes.
 
 ## ── Arguments ──────────────────────────────────────────────────────────
 

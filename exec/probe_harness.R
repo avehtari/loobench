@@ -19,7 +19,7 @@
 ## Each variant uses its own out_dir so nothing resumes. The per-fold wall
 ## time is read from `run_task()`'s "[task] ... N s" lines (A, B, C) and
 ## from the fold checkpoint mtimes (all variants). Output: one markdown
-## table on stdout. Runs on Cluster through `exec/probe_harness.sbatch`.
+## table on stdout. Run it as one SLURM job on a cluster.
 
 options(loobench.root = ".")
 suppressPackageStartupMessages(devtools::load_all(".", quiet = TRUE))
@@ -57,7 +57,7 @@ run_arm <- function(tag, out_dir) {
   t0 <- Sys.time()
   res <- run_task(spec, "cvbridge", rep_id = 1L, fold_set = FOLDS,
                   out_dir = out_dir, sampling = samp,
-                  runtime = list(site = "cluster"))
+                  runtime = list())
   list(tag = tag, wall = as.numeric(difftime(Sys.time(), t0, units = "secs")),
        done = length(res$folds_done), errors = length(res$errors),
        env = env_report(tag))
@@ -88,7 +88,7 @@ daemon_arm <- function(tag, out_dir, fix_env) {
     t0 <- Sys.time()
     res <- run_task(spec, "cvbridge", rep_id = 1L, fold_set = FOLDS,
                     out_dir = out_dir, sampling = samp,
-                    runtime = list(site = "cluster"))
+                    runtime = list())
     list(wall = as.numeric(difftime(Sys.time(), t0, units = "secs")),
          done = length(res$folds_done), errors = length(res$errors))
   }, .args = list(tag = tag, out_dir = out_dir, fix_env = fix_env,

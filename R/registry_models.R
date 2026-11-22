@@ -10,10 +10,9 @@
 
 ## ── SBATCH defaults ───────────────────────────────────────────────────
 
-## Memory is sized from measured job-level MaxRSS (`make mem-audit`), not
-## from an approximate general value. Cluster asks for care with memory
-## requests, and a request larger than the need blocks node memory for
-## other users. Per-fold
+## Memory is sized from measured job-level MaxRSS (`sacct`), not from
+## an approximate general value. A request larger than the need blocks
+## node memory for other users. Per-fold
 ## memo entries are purged (`memo_purge_fold()`), so memory does not
 ## grow with the fold count. Measured peaks (S = 16000 reference rows
 ## unless noted):
