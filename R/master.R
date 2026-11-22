@@ -1065,7 +1065,7 @@ compute_launch_args <- function(st) {
     as.numeric(runtime$progress_interval_sec %||% 60)
   st$SQUEUE_CMD <- runtime$squeue_cmd %||% "squeue"
   st$SCANCEL_CMD <- runtime$scancel_cmd %||% "scancel"
-  st$PKG_DIR <- runtime$pkg_dir %||% lb_config()$cluster_dir
+  st$PKG_DIR <- runtime$pkg_dir %||% .lb_pkg_dir()
   ## Progressive assembly. Both default to TRUE: a sweep
   ## that keeps every checkpoint is the configuration that exhausts the
   ## inode quota, so it has to be asked for. `exec/run_sweep.R` asks for

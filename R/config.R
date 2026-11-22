@@ -25,8 +25,6 @@
 #'     \item{`refs_root`}{results root, the directory of all sweep
 #'       directories, from `REFS_ROOT`, default `refs_loobench`. Never
 #'       `refs/`.}
-#'     \item{`cluster_dir`}{package root on the cluster, from
-#'       `CLUSTER_DIR`, default `~/src/loobench`, path-expanded.}
 #'     \item{`site`}{`local` or the name of a built-in site, from `LOOBENCH_SITE`,
 #'       default `local`.}
 #'     \item{`site_file`}{a site file ([read_site()]) for
@@ -53,7 +51,6 @@ lb_config <- function() {
   list(
     protected_roots    = .lb_split_roots(Sys.getenv("LOOBENCH_PROTECTED_ROOTS", "")),
     refs_root          = Sys.getenv("REFS_ROOT", "refs_loobench"),
-    cluster_dir         = path.expand(Sys.getenv("CLUSTER_DIR", "~/src/loobench")),
     site               = Sys.getenv("LOOBENCH_SITE", "local"),
     ## The value of `LOOBENCH_SITE` as it is: `""` when the variable is
     ## not set. `site` applies the default, so it cannot say whether the
