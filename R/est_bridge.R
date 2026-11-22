@@ -232,8 +232,10 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ##
 ## Three more details:
 ##
-##   * the mixing weights `s1`, `s2` are the two sides' ESS shares, not
-##     their raw draw counts (variance-optimal under autocorrelation);
+##   * the mixing weights `s1`, `s2` are the two sides' ESS shares in
+##     place of their draw counts; Meng and Wong (1996, Section 5)
+##     conjecture these ESS-share weights to be optimal for dependent
+##     draws;
 ##   * in the first `iter_drop_t_max` iterations an `NA` term is dropped,
 ##     after which it is an error (with finite input there is none);
 ##   * the MCSE uses the last iteration's `numi` / `deni` with a
