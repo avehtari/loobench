@@ -7,11 +7,12 @@
 ## directory. `.lb_cluster_preamble()` (`R/cluster.R`) turns a site into
 ## the sbatch preamble of every daemon.
 ##
-## The built-in sites are the site files below `inst/sites/` (for
-## example `cluster`), read with the same reader as a user's site file. A
-## site file can take values from the environment (`cluster.R` reads
-## `CLUSTER_CMDSTAN`). The site `local` has no file: it runs the daemons
-## on this machine and needs no preamble.
+## The built-in sites are the site files below `inst/sites/` of the
+## checkout, read with the same reader as a user's site file. The
+## package ships none: a checkout adds the files of its own clusters. A
+## site file can take values from the environment (`Sys.getenv()`). The
+## site `local` has no file: it runs the daemons on this machine and
+## needs no preamble.
 
 ## The built-in site names: one per file `inst/sites/<name>.R`.
 .lb_builtin_sites <- function() {
@@ -128,9 +129,10 @@ site_entry <- function(name, shell_setup = character(0), account = "",
 #' [site_entry()], and nothing else. `Sys.getenv()` is a base function,
 #' so a site file can take a value from the environment.
 #'
-#' The built-in sites are the site files of the package
-#' (`inst/sites/<name>.R`, for example `"cluster"`);
-#' `read_site("cluster")` reads one.
+#' The built-in sites are the site files `inst/sites/<name>.R` of the
+#' package source; `read_site("<name>")` reads one. The package ships
+#' no built-in site. `inst/examples/site_slurm.R` is an example site
+#' file.
 #'
 #' @param path Path of the site file, or the name of a built-in site.
 #' @return An object of class `lb_site` (see [site_entry()]), with the
@@ -138,7 +140,7 @@ site_entry <- function(name, shell_setup = character(0), account = "",
 #' @seealso [site_entry()], [run_sweep()]
 #' @export
 #' @examples
-#' read_site("cluster")
+#' read_site(lb_path("examples", "site_slurm.R"))
 #' f <- tempfile(fileext = ".R")
 #' writeLines(c('site <- site_entry("mycluster",',
 #'              '  shell_setup = c("source /etc/profile", "module load r"),',

@@ -79,16 +79,11 @@
   if (any(plan$week_long))
     lb_log("NOTE: week-long cell(s): %s (inst/manifest/README.md cost basis)",
            paste(names(plan$week_long)[plan$week_long], collapse = ","))
-  ## The number that `cluster_audit.sh headroom` prints is the maximum
-  ## for `--workers`.
-  ## Two Cluster-specific lines: the worker cap check and the CPU-minute
-  ## budget of a Cluster account.
-  if (identical(args$site, "cluster")) {
-    lb_log("worker cap check (run before any launch): ~/bin/cluster_audit.sh headroom %.0f %d",
-           max(1, ceiling(plan$walltime_min / 60)), plan$cpus)
-    lb_log("budget: %d workers x %d cpus x %.0f min = %.0f CPU-min (Cluster GrpTRESRunMins = 3,000,000)",
+  ## The CPU-minute claim of the pool, for a comparison with the
+  ## per-user limit of the cluster (for example `GrpTRESRunMins`).
+  if (!identical(args$site, "local"))
+    lb_log("budget: %d workers x %d cpus x %.0f min = %.0f CPU-min",
            plan$workers, plan$cpus, plan$walltime_min, plan$claim_cpu_min)
-  }
 
   ## ── Results root and the sweep manifest ───────────────────────────
   ## A dry run writes into a temporary root through the same code path

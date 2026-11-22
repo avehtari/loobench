@@ -34,7 +34,7 @@
 #' `Rscript exec/run_sweep.R` call. The last log line is `EXIT=<status>`
 #' (0 complete, 1 failed, 2 partial).
 #'
-#' @param site `"cluster"` (a built-in site), or a [site_entry()] /
+#' @param site The name of a built-in site, or a [site_entry()] /
 #'   [read_site()] object.
 #' @param sweep_args The flags of `exec/run_sweep.R`, one element per
 #'   word, for example `c("--cells-file", "/p/cells.R", "--models",
@@ -76,7 +76,7 @@ sweep_job_script <- function(site, sweep_args, workers, mem, time,
   s <- .lb_site_arg(site, "sweep_job_script(): site")
   if (is.null(s$def) && identical(s$name, "local"))
     stop(paste0("sweep_job_script(): give a SLURM site (a site_entry() or ",
-                "a built-in site such as \"cluster\"); the job itself runs the daemons ",
+                "the name of a built-in site); the job itself runs the daemons ",
                 "locally"), call. = FALSE)
   sweep_args <- as.character(sweep_args)
   if (!length(sweep_args) || anyNA(sweep_args))

@@ -159,8 +159,8 @@
 #' @param tag Suffix of the sweep directory; use one tag per method set
 #'   and sampler.
 #' @param root Results root.
-#' @param site `"local"` (daemons on this machine), `"cluster"` or
-#'   another built-in SLURM site, or a SLURM site of your own:
+#' @param site `"local"` (daemons on this machine), the name of a
+#'   built-in SLURM site, or a SLURM site of your own:
 #'   a [site_entry()] or [read_site()] result. When `site` is not given
 #'   and the machine looks
 #'   like a cluster login node (`sbatch` on the PATH, not inside a SLURM

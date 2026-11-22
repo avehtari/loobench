@@ -27,7 +27,7 @@
 #'       `refs/`.}
 #'     \item{`cluster_dir`}{package root on the cluster, from
 #'       `CLUSTER_DIR`, default `~/src/loobench`, path-expanded.}
-#'     \item{`site`}{`local` or a built-in site (`cluster`), from `LOOBENCH_SITE`,
+#'     \item{`site`}{`local` or the name of a built-in site, from `LOOBENCH_SITE`,
 #'       default `local`.}
 #'     \item{`site_file`}{a site file ([read_site()]) for
 #'       `exec/run_sweep.R` when no `--site` or `--site-file` is given,

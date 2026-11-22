@@ -15,7 +15,7 @@
 ##     [--worker-cap 120] [--claim-cap-cpu-min 2400000] [--min-free-mem-gib 2]
 ##     [--stagger-sec 120] [--poll-sec 120] [--max-tries 3]
 ##     [--state refs_loobench/_queue/state.csv] [--root refs_loobench]
-##     [--site cluster] [--cmdstan-isc PATH]
+##     [--site <name>] [--cmdstan-isc PATH]
 ##     [--order cost-desc|manifest] [--include-nondefault] [--dry-run]
 ##
 ## The queue is no second scheduler. SLURM schedules the daemons;
@@ -163,7 +163,7 @@ LB_QUEUE_USAGE <- paste(
   "         [--min-free-mem-gib 2]",
   "         [--stagger-sec 120] [--poll-sec 120] [--max-tries 3]",
   "         [--state refs_loobench/_queue/state.csv] [--root refs_loobench]",
-  "         [--site cluster] [--cmdstan-isc PATH]",
+  "         [--site <name>] [--cmdstan-isc PATH]",
   "         [--order cost-desc|manifest] [--include-nondefault] [--dry-run]",
   "exit status: 0 all rows done, 1 otherwise",
   sep = "\n")
@@ -288,9 +288,11 @@ queue_parse_args <- function(argv) {
        } else LB_QUEUE_MIN_FREE_MEM_GIB,
        worker_cap = if (given("--worker-cap"))
          .q_int(val("--worker-cap"), "--worker-cap", min = 1L) else 120L,
+       ## No cap unless given: the per-user CPU-minute limit is a
+       ## property of the cluster account.
        claim_cap_cpu_min = if (given("--claim-cap-cpu-min"))
          .q_num(val("--claim-cap-cpu-min"), "--claim-cap-cpu-min", min = 0)
-         else 2400000,
+         else Inf,
        stagger_sec = stagger,
        poll_sec = if (given("--poll-sec"))
          .q_int(val("--poll-sec"), "--poll-sec", min = 1L) else 120L,
@@ -298,10 +300,12 @@ queue_parse_args <- function(argv) {
          .q_int(val("--max-tries"), "--max-tries", min = 1L) else 3L,
        state = state, root = root,
        summary = file.path(dirname(state), "summary.md"),
-       site = if (given("--site")) val("--site") else "cluster",
-       cmdstan_isc = if (given("--cmdstan-isc")) val("--cmdstan-isc")
-                     else file.path("/scratch", Sys.getenv("USER", "user"),
-                                    "cmdstan-laisc"),
+       ## The site of the masters: `--site`, else `LOOBENCH_SITE`. The
+       ## main body stops when neither is given.
+       site = if (given("--site")) val("--site") else Sys.getenv("LOOBENCH_SITE", ""),
+       ## A CmdStan build with `laplace_latent_solve_tol` for the rows of
+       ## `psis_int_la_isc`; "" passes no `--cmdstan` to those masters.
+       cmdstan_isc = if (given("--cmdstan-isc")) val("--cmdstan-isc") else "",
        order = order,
        include_nondefault = given("--include-nondefault"),
        dry_run = given("--dry-run"), help = given("--help"),
@@ -1106,7 +1110,8 @@ queue_launch_cmd <- function(cand, workers, args, exec_dir = "exec") {
                     c("--batch-size", as.character(batch_arg)),
                   "--time", as.character(cand$time),
                   "--site", args$site,
-                  if (isTRUE(cand$needs_isc)) c("--cmdstan", args$cmdstan_isc))
+                  if (isTRUE(cand$needs_isc) && nzchar(args$cmdstan_isc))
+                    c("--cmdstan", args$cmdstan_isc))
   list(cmd = file.path(exec_dir, "run_sweep_launch.sh"),
        args = c(as.character(cand$session), "--", sweep_args))
 }
@@ -1368,6 +1373,8 @@ if (!exists("LB_SOURCING_FOR_TEST")) {
     quit(status = 0L)
   }
   args <- queue_parse_args(argv)
+  if (!nzchar(args$site))
+    stop("run_queue.R: give --site <name> or set LOOBENCH_SITE", call. = FALSE)
   exec_dir <- lb_queue_exec_dir()
   env <- queue_sweep_env(exec_dir)
 

@@ -1413,7 +1413,8 @@ dispatch_with_respawn <- function(tasks, worker_fn = run_task_on_daemon,
   if (!is.data.frame(tasks))
     stop("dispatch_with_respawn(): `tasks` must be a build_tasks() frame")
   local_daemons <- is.null(cluster_cfg)
-  site <- runtime$site %||% if (local_daemons) "local" else "cluster"
+  site <- runtime$site %||% runtime$site_def$name %||%
+    if (local_daemons) "local"
   ## The respawn loop counts its own SLURM jobs by the job name. If
   ## it does not match the `--job-name` of `cluster_config_for()`, every
   ## tick sees zero jobs, the deficit never closes, and the master
@@ -1424,6 +1425,10 @@ dispatch_with_respawn <- function(tasks, worker_fn = run_task_on_daemon,
     stop(paste0("dispatch_with_respawn(): runtime$job_name is required for a ",
                 "SLURM site, and must be the --job-name that ",
                 "cluster_config_for() put in the preamble"))
+  ## A controls-file edit rebuilds the cluster configuration from the site.
+  if (is.null(site))
+    stop(paste0("dispatch_with_respawn(): runtime$site or runtime$site_def is ",
+                "required for a SLURM dispatch"), call. = FALSE)
   job_name <- job_name %||% "loobench"
   st <- .lb_master_state(n_workers, cluster_cfg, runtime, site, job_name)
   out <- list(n_tasks = nrow(tasks), n_done = 0L, n_failed = 0L,

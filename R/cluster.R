@@ -8,10 +8,9 @@
 ## so has no effect there, without an error) cannot occur.
 ##
 ## The site values (account, partition, shell lines, R library, CmdStan,
-## temporary directory) are a site entry (`R/site.R`). The built-in
-## sites are the site files `inst/sites/<name>.R` (for example
-## `cluster.R`); they read their environment overrides
-## themselves.
+## temporary directory) are a site entry (`R/site.R`). A built-in site
+## is a site file `inst/sites/<name>.R` of the checkout; it reads its
+## environment overrides itself.
 ##
 ## `Sys.getenv()` outside `R/config.R`: this file is the one documented
 ## exception, for the daemon's own SLURM identity ([slurm_job_id()],
@@ -67,7 +66,7 @@
 #' site gives the `#SBATCH` account, partition and extra lines, the
 #' shell setup lines, `R_LIBS`, `CMDSTAN` and the temporary directory.
 #'
-#' The temporary directory block (Cluster): a per-job `TMPDIR` with an
+#' The temporary directory block (a site with `tmpdir`): a per-job `TMPDIR` with an
 #' EXIT `trap` that removes it (per-rep cache files otherwise fill the
 #' `/home` quota) and logs one `[job] removed` line. A TERM `trap` exits
 #' the shell, so the EXIT trap also runs when SLURM or the walltime
@@ -83,7 +82,7 @@
 #' daemon. Thus a master that hosts daemons inside its own allocation
 #' can never cancel itself.
 #'
-#' @param site `"cluster"` (a built-in site), or a [site_entry()] object.
+#' @param site The name of a built-in site, or a [site_entry()] object.
 #' @param job_name SLURM `--job-name`. `count_slurm_jobs()` counts by it,
 #'   so it must be unique per concurrent sweep.
 #' @param time,mem,cpus SLURM `--time` (`"HH:MM:SS"`), `--mem`, and
@@ -210,7 +209,7 @@
 #' options. Daemons that are already connected keep the old options
 #' until they stop.
 #'
-#' @param site `"cluster"` (a built-in site), `"local"`, or a [site_entry()] /
+#' @param site `"local"`, the name of a built-in site, or a [site_entry()] /
 #'   [read_site()] object.
 #' @param job_name SLURM `--job-name`; `count_slurm_jobs()` counts by it.
 #' @param time SLURM walltime `"HH:MM:SS"`.
@@ -226,14 +225,14 @@
 #' @export
 #' @examples
 #' is.null(cluster_config_for("local", "lb", "04:00:00", "16G", 4L))
-#' cfg <- cluster_config_for("cluster", "lb", "04:00:00", "16G", 4L,
-#'                           log_dir = "")
-#' grepl("scicomp-r-env", cfg$args[[1L]], fixed = TRUE)
+#' ex <- read_site(lb_path("examples", "site_slurm.R"))
+#' cfg <- cluster_config_for(ex, "lb", "04:00:00", "16G", 4L, log_dir = "")
+#' grepl("module load r", cfg$args[[1L]], fixed = TRUE)
 #' my <- site_entry("mycluster", shell_setup = "module load r",
 #'                  account = "myproject")
 #' cfg <- cluster_config_for(my, "lb", "04:00:00", "16G", 4L, log_dir = "")
 #' grepl("--account=myproject", cfg$args[[1L]], fixed = TRUE)
-cluster_config_for <- function(site = "cluster",
+cluster_config_for <- function(site,
                                job_name = "loobench", time = "04:00:00",
                                mem = "16G", cpus = 4L, runtime = list(),
                                log_dir = lb_config()$daemon_log_dir) {

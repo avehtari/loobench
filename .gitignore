@@ -49,7 +49,6 @@ tests/fixtures/*.rds
 /validation
 /mk/local.mk
 /inst/sites/*
-!/inst/sites/cluster.R
 /exec/*cluster*
 
 # testthat artifacts, cluster logs

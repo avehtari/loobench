@@ -30,7 +30,7 @@ schedule_once <- local({
   cache <- NULL
   function() {
     if (!is.null(cache)) return(cache)
-    args <- Q$queue_parse_args(c("--queue", MANIFEST, "--dry-run"))
+    args <- Q$queue_parse_args(c("--queue", MANIFEST, "--site", "local", "--dry-run"))
     man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
     man$row_k <- seq_len(nrow(man))
     sel <- Q$queue_select_rows(man, args$rows, args$tags, args$order)
@@ -69,17 +69,22 @@ launch_ok <- function(...) list(ok = TRUE, status = 0L, output = "")
 ## ── 1. argument parsing ───────────────────────────────────────────────
 
 test_that("queue_parse_args fills the documented defaults", {
+  withr::local_envvar(LOOBENCH_SITE = NA)
   a <- Q$queue_parse_args(character(0))
   expect_equal(a$queue, file.path("inst", "manifest", "sweeps.csv"))
   expect_equal(a$max_masters, 3L)
   expect_equal(a$min_free_mem_gib, 2)
   expect_equal(a$worker_cap, 120L)
-  expect_equal(a$claim_cap_cpu_min, 2400000)
+  expect_equal(a$claim_cap_cpu_min, Inf)
   expect_equal(a$stagger_sec, 120L)
   expect_equal(a$poll_sec, 120L)
   expect_equal(a$max_tries, 3L)
   expect_equal(a$order, "cost-desc")
-  expect_equal(a$site, "cluster")
+  expect_equal(a$site, "")
+  expect_equal(a$cmdstan_isc, "")
+  ## The site comes from LOOBENCH_SITE when --site is not given.
+  withr::with_envvar(c(LOOBENCH_SITE = "local"),
+                     expect_equal(Q$queue_parse_args(character(0))$site, "local"))
   expect_equal(a$state, file.path("refs_loobench", "_queue", "state.csv"))
   expect_equal(a$summary, file.path("refs_loobench", "_queue", "summary.md"))
   expect_false(a$dry_run)
@@ -168,7 +173,7 @@ test_that("the dry-run schedule is the whole manifest, minus the skipped rows", 
   expect_false(Q$queue_is_nondefault(data.frame(role = "method"), TRUE))
   expect_false(Q$queue_is_nondefault(data.frame(role = "reference"), FALSE))
   ## --include-nondefault runs them.
-  args <- Q$queue_parse_args(c("--queue", MANIFEST,
+  args <- Q$queue_parse_args(c("--queue", MANIFEST, "--site", "local",
                                "--include-nondefault", "--rows", "100"))
   man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
   man$row_k <- seq_len(nrow(man))
@@ -904,7 +909,8 @@ test_that("an adopted row holds the budget share, not the planned pool", {
 ## ── 7. the launch command line ────────────────────────────────────────
 
 test_that("the launcher command carries the manifest row and the tag", {
-  args <- Q$queue_parse_args(c("--cmdstan-isc", "/scratch/cmdstan-laisc"))
+  args <- Q$queue_parse_args(c("--cmdstan-isc", "/opt/cmdstan-laisc",
+                               "--site", "local"))
   sched <- fake_schedule(1)
   lc <- Q$queue_launch_cmd(sched[1L, ], 40L, args, EXEC)
   expect_match(lc$cmd, "run_sweep_launch\\.sh$")
@@ -912,7 +918,7 @@ test_that("the launcher command carries the manifest row and the tag", {
   a <- lc$args
   expect_true(all(c("--manifest-row", "1", "--tag", "slow",
                     "--job-name", sched$session[1L], "--workers", "40",
-                    "--time", "12:00:00", "--site", "cluster") %in% a))
+                    "--time", "12:00:00", "--site", "local") %in% a))
   ## The row runs its own `reps`: the queue passes no rep count.
   expect_false("--reps" %in% a)
   ## The patched CmdStan goes only to the rows that need it.
@@ -920,6 +926,9 @@ test_that("the launcher command carries the manifest row and the tag", {
   isc <- sched
   isc$needs_isc <- TRUE
   expect_true("--cmdstan" %in% Q$queue_launch_cmd(isc[1L, ], 40L, args, EXEC)$args)
+  ## Without --cmdstan-isc an ISC row gets no --cmdstan flag.
+  none <- Q$queue_parse_args(c("--site", "local"))
+  expect_false("--cmdstan" %in% Q$queue_launch_cmd(isc[1L, ], 40L, none, EXEC)$args)
 })
 
 test_that("--sig-figs is passed only on rows whose manifest sets it", {
@@ -1106,7 +1115,7 @@ test_that("a broken all_folds lookup stops the planning", {
 
 test_that("the planner reports the warnings of a row", {
   skip_if_not(file.exists(MANIFEST))
-  args <- Q$queue_parse_args(c("--queue", MANIFEST))
+  args <- Q$queue_parse_args(c("--queue", MANIFEST, "--site", "local"))
   man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
   man$row_k <- seq_len(nrow(man))
   row <- man[man$cell == "sleep" & man$tag == "fast" & man$S == 4000L, ,

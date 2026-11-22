@@ -30,7 +30,7 @@ LB_SWEEP_USAGE <- paste(
   "usage: Rscript exec/run_sweep.R --models <ids|all> --methods <ids|headline|reference>",
   "         --S 4000 --reps 100 [--reps-from 1] [--tag <suffix>] [--root refs_loobench]",
   "         [--workers N --batch-size B --time HH:MM:SS --mem 8G --cpus 4 --job-name J]",
-  "         [--site cluster|local | --site-file site.R] [--controls-file F]",
+  "         [--site <name>|local | --site-file site.R] [--controls-file F]",
   "         [--cmdstan PATH]",
   "         [--test] [--dry-run] [--manifest-row K]",
   "         [--allow-reduced-reps] [--keep-ckpts] [--keep-draws] [--ij-mcse] [--sig-figs N]",
@@ -583,8 +583,8 @@ lb_config_label <- function(config) {
     return(NULL)
   paste0("No site was given, so the daemons would run on this machine. This ",
          "machine looks like a cluster login node: sbatch is on the PATH, and ",
-         "the process is not inside a SLURM job. Give the site: --site cluster or ",
-         "--site-file (R: site = \"cluster\") for SLURM workers, or --site local ",
+         "the process is not inside a SLURM job. Give the site: --site-file or ",
+         "--site <name> (R: site = read_site(...)) for SLURM workers, or --site local ",
          "(R: site = \"local\") to run here. Nothing was written.")
 }
 

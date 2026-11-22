@@ -120,7 +120,7 @@ lb_doctor <- function(root = lb_config()$refs_root, cmdstan = NULL) {
 
   slurm <- nzchar(Sys.which(c("sbatch", "squeue")))
   add(if (all(slurm))
-        .lb_doc_row("SLURM", "ok", "sbatch and squeue found (site = \"cluster\" possible)")
+        .lb_doc_row("SLURM", "ok", "sbatch and squeue found (a SLURM site is possible)")
       else .lb_doc_row("SLURM", "warn",
                        sprintf("not found: %s", paste(c("sbatch", "squeue")[!slurm],
                                                       collapse = ", ")),
