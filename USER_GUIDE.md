@@ -106,10 +106,10 @@ You can also keep source checkouts of `posterior` and `iwmm`.
 `lb_load_dev_deps()` loads each checkout that exists, and uses the
 installed package for the others.  It looks in `POSTERIOR_DIR` and
 `IWMM_DIR`; without these variables it uses the installed packages.
-A `.Renviron` file in the loobench directory can set the two
-variables: R reads it when it starts in that directory.  Write
-`POSTERIOR_DIR=${POSTERIOR_DIR-~/src/posterior}` to keep a value that
-the shell sets.
+A `.Renviron` file in the repository root can set the two variables,
+because R reads it when it starts in that directory.  To keep a value
+that the shell sets, write
+`POSTERIOR_DIR=${POSTERIOR_DIR-/path/to/posterior}`.
 
 Start each R session with:
 

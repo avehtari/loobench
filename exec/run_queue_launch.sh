@@ -30,10 +30,10 @@
 #     restarted queue adopts it (`tmux has-session` + the EXIT= line).
 # To stop one master use `exec/run_sweep_launch.sh kill <q...> --confirm`.
 #
-# The settings of the cluster are the ones of run_sweep_launch.sh
+# The queue launcher uses the cluster settings of run_sweep_launch.sh
 # (LOOBENCH_SHELL_SETUP, LOOBENCH_PRECHECK, LOOBENCH_SITE and
-# `exec/launch_env.sh`); see its header. The queue session passes them
-# on to the masters that it starts.
+# `exec/launch_env.sh`); see its header. The queue session exports them
+# to the masters that it starts.
 
 set -u -o pipefail
 
@@ -275,10 +275,11 @@ case " ${QUEUE_ARGS[*]-} " in
   *" --state "*) ;;
   *) QUEUE_ARGS+=(--state "$STATE_DIR/state.csv") ;;
 esac
-# The site of the masters: the `--site` or `--site-file` in the
+# The site of the masters is the `--site` or `--site-file` in the
 # arguments, else LOOBENCH_SITE_FILE as an absolute `--site-file`, else
-# LOOBENCH_SITE; else stop. It goes on the command line, because a tmux
-# session can start with the environment of the tmux server.
+# LOOBENCH_SITE. If none is set, the launcher stops. The site goes on the
+# command line, because a tmux session can start with the environment of
+# the tmux server.
 HAS_SITE=0
 for a in ${QUEUE_ARGS[@]+"${QUEUE_ARGS[@]}"}; do
   case "$a" in --site|--site=*|--site-file|--site-file=*) HAS_SITE=1 ;; esac
@@ -336,9 +337,9 @@ LOG="logs/queue_$(date +%Y%m%d_%H%M%S).log"
 
 # Run the shell setup before tmux, so a new tmux server inherits the
 # environment. The same setup runs inside the session, so an existing
-# server with another environment cannot break the queue. `set -u` is
-# relaxed for the setup: profile scripts and module functions read
-# variables they do not always define.
+# server with another environment cannot break the queue. The script
+# relaxes `set -u` for the setup, because profile scripts and module
+# functions read variables that they do not always define.
 if [ -n "$SHELL_SETUP" ]; then
   set +u
   eval "$SHELL_SETUP" || { set -u; die "LOOBENCH_SHELL_SETUP failed: $SHELL_SETUP"; }
@@ -369,15 +370,17 @@ if [ -n "${LOOBENCH_DAEMON_LOG_DIR+set}" ]; then
 else
   ENV_EXPORT="${ENV_EXPORT}unset LOOBENCH_DAEMON_LOG_DIR; "
 fi
-# The settings that a child launcher (the queue starts run_sweep_launch.sh)
-# and the R process read. Each one is exported when it is set and unset
-# when it is not, so the environment of a running tmux server does not
-# leak into the session. A relative path becomes absolute: the session
-# runs in LOOBENCH_DIR.
+# Export each setting that a child launcher (the queue starts
+# run_sweep_launch.sh) and the R process read. Export a variable only
+# when it is set, and unset it otherwise, so that the environment of a
+# running tmux server does not change the session. A relative path
+# becomes absolute, because the session runs in LOOBENCH_DIR.
 for v in LOOBENCH_SITE_FILE LOOBENCH_SITE_DIR LOOBENCH_LAUNCH_ENV; do
   if [ -n "${!v:-}" ]; then
     case "${!v}" in
       /*) ;;
+      "~") printf -v "$v" '%s' "$HOME" ;;
+      "~/"*) printf -v "$v" '%s/%s' "$HOME" "${!v#\~/}" ;;
       *) printf -v "$v" '%s/%s' "$PWD" "${!v}" ;;
     esac
   fi

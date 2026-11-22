@@ -1450,7 +1450,7 @@ if (!exists("LB_SOURCING_FOR_TEST")) {
   q_log("planned: %d row(s), %d skipped, %.0f est_worker_h",
         nrow(schedule), sum(schedule$status == "skipped"),
         sum(schedule$est_worker_h, na.rm = TRUE))
-  n_isc <- sum(schedule$needs_isc %in% TRUE)
+  n_isc <- sum(schedule$needs_isc %in% TRUE & schedule$status != "skipped")
   if (n_isc > 0L && !nzchar(args$cmdstan_isc))
     q_log(paste0("WARNING: %d row(s) need a CmdStan build with ",
                  "laplace_latent_solve_tol, and no --cmdstan-isc is given; ",

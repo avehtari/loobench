@@ -24,5 +24,5 @@ site <- site_entry(
   extra_sbatch = character(0),
   cmdstan = Sys.getenv("MY_CLUSTER_CMDSTAN", ""),
   ## A per-job temporary directory, for a cluster where SLURM does not
-  ## give one. The fits write cache files there.
+  ## give one. The daemons write cache files there.
   tmpdir = "/tmp/${USER}_${SLURM_JOB_ID}")

@@ -172,8 +172,12 @@ test_that("the session exports each setting that is set and unsets the others", 
   expect_true(grepl("export LOOBENCH_SITE=mycluster;", r$inner, fixed = TRUE))
   for (v in c("POSTERIOR_DIR", "IWMM_DIR", "LOOBENCH_PRECHECK", "LOOBENCH_SITE_FILE"))
     expect_true(grepl(sprintf("unset %s;", v), r$inner, fixed = TRUE), info = v)
-  ## A relative site directory becomes absolute.
+  ## A relative site directory becomes absolute; a leading `~/` is the home.
   expect_true(grepl("export LOOBENCH_SITE_DIR=/[^ ]*/rel/sites;", r$inner))
+  r <- launch_with_stubs(c("--models", "sleep", "--methods", "psis"),
+                         site_dir = "~/sites")
+  expect_true(grepl(sprintf("export LOOBENCH_SITE_DIR=%s/sites;", Sys.getenv("HOME")),
+                    r$inner, fixed = TRUE))
 })
 
 test_that("the launcher stops on a machine without sbatch", {

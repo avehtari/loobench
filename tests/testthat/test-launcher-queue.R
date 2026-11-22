@@ -186,6 +186,9 @@ test_that("the queue launcher passes the site of the environment to run_queue.R"
   r <- queue_launch_with_stubs(site = NA, site_file = f)
   expect_equal(r$status, 0L, info = paste(r$out, collapse = "\n"))
   expect_true(grepl(paste("--site-file", normalizePath(f)), r$inner, fixed = TRUE))
+  ## The session exports each setting that is set and unsets the others.
+  for (v in c("POSTERIOR_DIR", "IWMM_DIR", "LOOBENCH_PRECHECK", "LOOBENCH_SHELL_SETUP"))
+    expect_true(grepl(sprintf("unset %s;", v), r$inner, fixed = TRUE), info = v)
   ## No site at all: the launcher stops before tmux.
   r <- queue_launch_with_stubs(site = NA)
   expect_equal(r$status, 2L)

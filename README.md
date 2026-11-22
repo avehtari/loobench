@@ -82,11 +82,11 @@ call `lb_load_dev_deps()`.  That function loads the source checkouts of
 `posterior` and `iwmm` from `POSTERIOR_DIR` and `IWMM_DIR`.  It skips
 a variable that is not set and a directory that does not exist, and
 then uses the installed package.  Run all commands from the repository
-root.  R reads the file `.Renviron` of the working directory at start,
-so a `.Renviron` in the repository root can set the two variables for
-every R process of the package (masters, job scripts and daemons).  A
-value in `.Renviron` replaces the value of the shell.  To keep a value
-that the shell sets, write `POSTERIOR_DIR=${POSTERIOR_DIR-~/src/posterior}`.
+root.  R reads the file `.Renviron` of the working directory at start.
+A `.Renviron` in the repository root sets the two variables for every R
+process of the package (masters, job scripts and daemons).  A value in
+`.Renviron` replaces the value of the shell.  To keep a value that the
+shell sets, write `POSTERIOR_DIR=${POSTERIOR_DIR-/path/to/posterior}`.
 
 ## Data sources
 
@@ -367,9 +367,10 @@ as.data.frame(res)  # reps done and output directory per cell
   and checks the output columns.
 - `site = "local"` (the default) runs the daemons on this machine.
   `workers` sets their number; the default is the task count, up to
-  150.  A SLURM site submits SLURM daemons (next subsection): give a
-  site entry, `site = read_site("site.R")` (`USER_GUIDE.md` section
-  10.1), or the name of a site file in `LOOBENCH_SITE_DIR`.
+  150.  With a SLURM site, the master submits the daemons as SLURM
+  jobs (next subsection).  Give a site entry, `site =
+  read_site("site.R")` (`USER_GUIDE.md` section 10.1), or the name of
+  a site file in `LOOBENCH_SITE_DIR`.
 - `run_sweep()` returns when the dispatch ends.  It skips the reps that
   are on disk, so the same call resumes a sweep.
 - The daemons load the package from the same source checkout as the
@@ -413,7 +414,7 @@ Rscript exec/run_sweep.R --models sleep --methods headline --site local --worker
 
 ### On a SLURM cluster
 
-A SLURM site says how a daemon job starts on one cluster: the
+A SLURM site defines how a daemon job starts on one cluster: the
 `#SBATCH` account and partition, the shell lines that make R and
 CmdStan available, the R library and the CmdStan path.  Write it as a
 site file, an R file that assigns a `site_entry()` result to `site`.
@@ -452,8 +453,8 @@ exec/run_sweep_launch.sh lb_sleep -- --models sleep --methods headline --S 4000 
 exec/run_sweep_launch.sh kill lb_sleep --confirm
 ```
 
-The launcher refuses to start when another master runs on an
-overlapping cell.  It reads these environment variables:
+The launcher stops when another master runs on an overlapping cell.
+It reads these environment variables:
 
 | variable               | use                                                       |
 |------------------------|-----------------------------------------------------------|
@@ -462,13 +463,15 @@ overlapping cell.  It reads these environment variables:
 | `LOOBENCH_PRECHECK`    | optional command, run as `$LOOBENCH_PRECHECK check run_sweep` before a launch |
 | `LOOBENCH_SKIP_SLURM_CHECK` | `1` starts the launcher on a machine without `sbatch` |
 
-The launcher first sources `exec/launch_env.sh` of the package tree
-(or the file in `LOOBENCH_LAUNCH_ENV`), when that file exists.  Copy `inst/examples/launch_env.sh` there and
-set the values of your cluster.  `exec/run_queue_launch.sh` starts the
-sweep queue (`exec/run_queue.R`) in the same way.
+If the file `exec/launch_env.sh` of the package tree (or the file in
+`LOOBENCH_LAUNCH_ENV`) exists, the launcher sources it first.  Copy
+`inst/examples/launch_env.sh` to `exec/launch_env.sh` and set the
+values for your cluster.  `exec/run_queue_launch.sh` starts the sweep
+queue (`exec/run_queue.R`) in the same way.
 
-The package has no targets that copy the tree to a cluster.  Add your
-own make file to `mk/`: the `Makefile` includes every `mk/*.mk` file.
+The package has no make target that copies the tree to a cluster.  To
+add one, put a make file in `mk/`; the `Makefile` includes every
+`mk/*.mk` file.
 
 In mode 1 each SLURM daemon writes its stdout and stderr to
 `logs/daemons/<job-name>/<jobid>.out` below the package root
@@ -616,9 +619,9 @@ machine that looks like a cluster login node, such a sweep stops
 before it writes anything.  A machine looks like a login node when
 `sbatch` is on the PATH and the process is not inside a SLURM job.
 Give `--site local` (`site = "local"`) to run there on purpose.
-`exec/run_sweep_launch.sh` (the tmux launcher) always passes a site:
-the `--site` or `--site-file` in its arguments, else
-`LOOBENCH_SITE_FILE` as an absolute `--site-file`, else
-`LOOBENCH_SITE`; else it stops.  The daemons
+`exec/run_sweep_launch.sh` (the tmux launcher) passes a site to the
+sweep.  It takes the first of: the `--site` or `--site-file` in its
+arguments, `LOOBENCH_SITE_FILE` as an absolute `--site-file`, or
+`LOOBENCH_SITE`.  If none is set, it stops.  The daemons
 get the values of `lb_config()`, including `IWMM_DIR`, in their job
 environment.

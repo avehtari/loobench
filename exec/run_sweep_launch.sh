@@ -28,8 +28,8 @@
 # cell double-submit daemons and race on the same checkpoint directory.
 #
 # The shell setup must load the same R as the `shell_setup` lines of the
-# site. Without it a `tmux new-session -d` spawned from a single
-# `ssh '...'` can fail at once with `command not found: Rscript`.
+# site. Without a shell setup, `tmux new-session -d` in a single
+# `ssh '...'` can fail with `command not found: Rscript`.
 #
 # Settings of the cluster, read from the environment:
 #   LOOBENCH_SHELL_SETUP  shell code that makes `Rscript` available, for
@@ -38,14 +38,15 @@
 #                         inside the session. Empty: `Rscript` must be on
 #                         the PATH already.
 #   LOOBENCH_PRECHECK     optional command that checks the cluster state
-#                         before a launch, called as
+#                         before a launch. The launcher calls it as
 #                         `$LOOBENCH_PRECHECK check run_sweep`; a non-zero
 #                         exit means that a master is already running.
 #   LOOBENCH_SITE, LOOBENCH_SITE_FILE, LOOBENCH_SITE_DIR
 #                         the site of the masters (see run_sweep.R).
-# A file `exec/launch_env.sh` in the package tree (or the file in
-# LOOBENCH_LAUNCH_ENV) is sourced first, so it can set these values for
-# one cluster. `inst/examples/launch_env.sh` is an example.
+# The launcher first sources the file `exec/launch_env.sh` of the
+# package tree (or the file in LOOBENCH_LAUNCH_ENV), so that the file can
+# set these values for one cluster. `inst/examples/launch_env.sh` is an
+# example.
 
 set -u -o pipefail
 
@@ -248,10 +249,10 @@ SWEEP_ARGS=("$@")
 # ── site: always explicit ─────────────────────────────────────────────
 # run_sweep.R takes `LOOBENCH_SITE`, else `local`, when no --site is
 # given. A master in tmux on a login node with local daemons would run
-# the whole sweep on the login node. So the launcher passes a site: the
-# one in the arguments (`--site` or `--site-file`), else
-# `LOOBENCH_SITE_FILE` as `--site-file`, else `LOOBENCH_SITE`, else it
-# stops. Both variables set is an error. The site file goes on the
+# the whole sweep on the login node. So the launcher passes a site. It
+# takes the first of: the `--site` or `--site-file` in the arguments,
+# `LOOBENCH_SITE_FILE` as `--site-file`, or `LOOBENCH_SITE`. If none is
+# set, the launcher stops. Both variables set is an error. The site file goes on the
 # command line, because a tmux session can start with the environment
 # of the tmux server instead of this shell. A `--test` run gets no
 # site; on a login node run_sweep.R then stops (login-node guard,
@@ -351,9 +352,9 @@ LOG="logs/sweep_${SESSION}.log"
 
 # Run the shell setup before tmux, so a new tmux server inherits the
 # environment. The same setup runs inside the session, so an existing
-# server with another environment cannot break the master. `set -u` is
-# relaxed for the setup: profile scripts and module functions read
-# variables they do not always define.
+# server with another environment cannot break the master. The script
+# relaxes `set -u` for the setup, because profile scripts and module
+# functions read variables that they do not always define.
 if [ -n "$SHELL_SETUP" ]; then
   set +u
   eval "$SHELL_SETUP" || { set -u; die "LOOBENCH_SHELL_SETUP failed: $SHELL_SETUP"; }
@@ -383,15 +384,17 @@ if [ -n "${LOOBENCH_DAEMON_LOG_DIR+set}" ]; then
 else
   ENV_EXPORT="${ENV_EXPORT}unset LOOBENCH_DAEMON_LOG_DIR; "
 fi
-# The settings that a child launcher (the queue starts run_sweep_launch.sh)
-# and the R process read. Each one is exported when it is set and unset
-# when it is not, so the environment of a running tmux server does not
-# leak into the session. A relative path becomes absolute: the session
-# runs in LOOBENCH_DIR.
+# Export each setting that a child launcher (the queue starts
+# run_sweep_launch.sh) and the R process read. Export a variable only
+# when it is set, and unset it otherwise, so that the environment of a
+# running tmux server does not change the session. A relative path
+# becomes absolute, because the session runs in LOOBENCH_DIR.
 for v in LOOBENCH_SITE_FILE LOOBENCH_SITE_DIR LOOBENCH_LAUNCH_ENV; do
   if [ -n "${!v:-}" ]; then
     case "${!v}" in
       /*) ;;
+      "~") printf -v "$v" '%s' "$HOME" ;;
+      "~/"*) printf -v "$v" '%s/%s' "$HOME" "${!v#\~/}" ;;
       *) printf -v "$v" '%s/%s' "$PWD" "${!v}" ;;
     esac
   fi

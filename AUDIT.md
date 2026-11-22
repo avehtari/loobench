@@ -362,9 +362,9 @@ Exit status:
 
 - `make` stops on exit status 1 and on 2.  Thus `audit-table` can be
   a check in a pipeline.
-- When the results tree is on a cluster, run `exec/build_audit.R`
-  there as one SLURM job; the audit reads thousands of small files.
-  Then copy only `audit_table.rds`, `audit_report.md` and
+- When the results tree is on a cluster, run `exec/build_audit.R` on
+  the cluster as one SLURM job, because the audit reads thousands of
+  small files.  Then copy only `audit_table.rds`, `audit_report.md` and
   `reference_drift_table.rds`.
 
 ### 1.7 Result files with other method ids
