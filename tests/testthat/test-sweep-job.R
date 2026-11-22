@@ -54,7 +54,7 @@ test_that("the job script refuses its own flags and a local site", {
   d <- withr::local_tempdir()
   ok <- function(...) sweep_job_script(job_site(), ..., mem = "8G", time = "01:00:00",
                                        pkg_dir = d, log_dir = d)
-  expect_error(ok(c("--models", "m", "--site", "cluster"), workers = 1), "--site")
+  expect_error(ok(c("--models", "m", "--site", "testslurm"), workers = 1), "--site")
   expect_error(ok(c("--models", "m", "--workers=3"), workers = 1), "--workers")
   expect_error(ok(c("--models", "m", "--site-file", "x"), workers = 1), "--site-file")
   expect_error(ok(c("--models", "m"), workers = 0), "workers")
@@ -84,16 +84,16 @@ test_that("the job script passes --cells-file and --methods-file unchanged", {
 
 test_that("a built-in site gives its own setup and the run's cmdstan", {
   d <- withr::local_tempdir()
-  withr::local_envvar(CLUSTER_CMDSTAN = NA)
-  txt <- sweep_job_script("cluster", c("--models", "sleep", "--methods", "psis"),
+  withr::local_envvar(LB_TEST_SITE_CMDSTAN = NA)
+  txt <- sweep_job_script("testslurm", c("--models", "sleep", "--methods", "psis"),
                           workers = 2, mem = "40G", time = "02:00:00",
                           pkg_dir = d, log_dir = d)
   l <- strsplit(txt, "\n", fixed = TRUE)[[1L]]
-  expect_true(any(grepl("scicomp-r-env", l, fixed = TRUE)))
+  expect_true(any(grepl("module load r/4.5 cmdstan", l, fixed = TRUE)))
   expect_true("#SBATCH --cpus-per-task=9" %in% l)
   expect_false(any(grepl("CMDSTAN", l, fixed = TRUE)))
   expect_false(any(grepl("--cmdstan", l, fixed = TRUE)))
-  txt2 <- sweep_job_script("cluster", c("--models", "sleep", "--methods", "psis"),
+  txt2 <- sweep_job_script("testslurm", c("--models", "sleep", "--methods", "psis"),
                            workers = 2, mem = "40G", time = "02:00:00",
                            pkg_dir = d, log_dir = d, cmdstan = "/x/cs")
   expect_true(grepl("--cmdstan '/x/cs'", txt2, fixed = TRUE))

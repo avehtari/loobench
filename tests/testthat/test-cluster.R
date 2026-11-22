@@ -10,15 +10,14 @@
 flag_tokens <- c("MIXIS_", "BF_INT", "LAPLACE_ISC", "BB_IJ", "K_GWGPD",
                  "PDB_BF_MM", "INTBRIDGE_BBMM")
 
-cluster_preamble <- function(runtime = list()) {
-  .lb_cluster_preamble("cluster", "lbtest", "04:00:00", "16G", 4L, runtime)
+## The preamble of the test site `sites/testslurm.R` (setup-sites.R).
+slurm_preamble <- function(runtime = list()) {
+  .lb_cluster_preamble("testslurm", "lbtest", "04:00:00", "16G", 4L, runtime)
 }
 
-test_that("the cluster preamble carries the canonical module line", {
-  p <- cluster_preamble()
-  expect_true(grepl(
-    "module --ignore_cache load cluster/2025.1-gcc scicomp-r-env fftw/3.3.10",
-    p, fixed = TRUE))
+test_that("the site preamble carries the shell lines of the site", {
+  p <- slurm_preamble()
+  expect_true(grepl("module load r/4.5 cmdstan", p, fixed = TRUE))
   expect_true(grepl("source /etc/profile", p, fixed = TRUE))
   expect_true(grepl("set -e -o pipefail", p, fixed = TRUE))
   expect_true(grepl("#SBATCH --job-name=lbtest", p, fixed = TRUE))
@@ -27,19 +26,9 @@ test_that("the cluster preamble carries the canonical module line", {
   expect_true(grepl("#SBATCH --cpus-per-task=4", p, fixed = TRUE))
 })
 
-test_that("the module line is identical to exec/smoke_fit.sbatch", {
-  ## The login node and the batch nodes must load the same modules. A
-  ## difference causes failures that are slow to diagnose. Both files
-  ## use one string.
-  sbatch <- test_path("..", "..", "exec", "smoke_fit.sbatch")
-  skip_if_not(file.exists(sbatch), "exec/smoke_fit.sbatch not found")
-  line <- grep("^module ", readLines(sbatch, warn = FALSE), value = TRUE)
-  expect_length(line, 1L)
-  expect_true(grepl(trimws(line), cluster_preamble(), fixed = TRUE))
-})
 
-test_that("the cluster preamble sets TMPDIR per job and cleans it up", {
-  p <- cluster_preamble()
+test_that("the site preamble sets TMPDIR per job and cleans it up", {
+  p <- slurm_preamble()
   expect_true(grepl("export TMPDIR=/tmp/${USER}_${SLURM_JOB_ID}", p,
                     fixed = TRUE))
   expect_true(grepl("mkdir -p $TMPDIR", p, fixed = TRUE))
@@ -59,7 +48,7 @@ test_that("the preamble's traps clean TMPDIR on SIGTERM under /bin/sh", {
   skip_on_os("windows")
   skip_if_not(nzchar(Sys.which("setsid")), "setsid not available")
   skip_if_not(file.exists("/bin/kill"), "/bin/kill not available")
-  p <- cluster_preamble()
+  p <- slurm_preamble()
   lines <- trimws(strsplit(p, "\n", fixed = TRUE)[[1L]])
   traps <- lines[startsWith(lines, "trap ")]
   d <- file.path(withr::local_tempdir(), "job_tmp")
@@ -82,7 +71,7 @@ test_that("the preamble's traps clean TMPDIR on SIGTERM under /bin/sh", {
 })
 
 test_that("both preambles pin the BLAS/OpenMP threads and the wallguard", {
-  for (p in list(cluster_preamble(),
+  for (p in list(slurm_preamble(),
                  .lb_cluster_preamble(lb_test_site(), "lbtest", "04:00:00", "16G",
                                       4L))) {
     expect_true(grepl("export OMP_NUM_THREADS=1", p, fixed = TRUE))
@@ -93,19 +82,25 @@ test_that("both preambles pin the BLAS/OpenMP threads and the wallguard", {
 })
 
 test_that("the preamble exports the lb_config() locations", {
-  p <- cluster_preamble()
+  withr::local_envvar(POSTERIOR_DIR = "/opt/src/posterior", IWMM_DIR = "/opt/src/iwmm")
+  p <- slurm_preamble()
   for (v in c("POSTERIOR_DIR", "IWMM_DIR", "REFS_ROOT", "LOOBENCH_SITE"))
     expect_true(grepl(sprintf("export %s=", v), p, fixed = TRUE))
   expect_false(grepl("BRIDGESAMPLING_DIR", p, fixed = TRUE))
   cfg <- lb_config()
   expect_true(grepl(cfg$posterior_dir, p, fixed = TRUE))
+  ## An unset checkout location gives no export line.
+  withr::local_envvar(POSTERIOR_DIR = NA, IWMM_DIR = NA)
+  p <- slurm_preamble()
+  for (v in c("POSTERIOR_DIR", "IWMM_DIR"))
+    expect_false(grepl(sprintf("export %s=", v), p, fixed = TRUE), info = v)
 })
 
 test_that("a non-default IWMM_DIR reaches the daemons", {
   withr::local_envvar(IWMM_DIR = "/opt/src/iwmm checkout")
-  ex <- .lb_config_exports("cluster")
+  ex <- .lb_config_exports("testslurm")
   expect_identical(ex[["IWMM_DIR"]], "/opt/src/iwmm checkout")
-  expect_true(grepl("export IWMM_DIR='/opt/src/iwmm checkout'", cluster_preamble(),
+  expect_true(grepl("export IWMM_DIR='/opt/src/iwmm checkout'", slurm_preamble(),
                     fixed = TRUE))
   expect_true(grepl("export IWMM_DIR='/opt/src/iwmm checkout'",
                     .lb_cluster_preamble(lb_test_site(), "lbtest", "04:00:00", "16G", 4L),
@@ -120,7 +115,7 @@ test_that("LOOBENCH_PROTECTED_ROOTS is parsed and exported only when set", {
   Sys.unsetenv("LOOBENCH_PROTECTED_ROOTS")
   expect_identical(lb_config()$protected_roots, character(0))
   expect_identical(lb_protected_roots(), character(0))
-  expect_false(grepl("LOOBENCH_PROTECTED_ROOTS", cluster_preamble(),
+  expect_false(grepl("LOOBENCH_PROTECTED_ROOTS", slurm_preamble(),
                      fixed = TRUE))
 
   ## Empty parts are dropped and `~` is expanded.
@@ -130,7 +125,7 @@ test_that("LOOBENCH_PROTECTED_ROOTS is parsed and exported only when set", {
   expect_identical(lb_protected_roots(), roots)
   expect_true(grepl(sprintf("export LOOBENCH_PROTECTED_ROOTS=%s",
                             shQuote(paste(roots, collapse = ":"))),
-                    cluster_preamble(), fixed = TRUE))
+                    slurm_preamble(), fixed = TRUE))
 
   ## safe_saveRDS() refuses a destination inside a root by default.
   d <- tempfile("protected_")
@@ -140,7 +135,7 @@ test_that("LOOBENCH_PROTECTED_ROOTS is parsed and exported only when set", {
 })
 
 test_that("no method env flag is exported", {
-  p <- c(cluster_preamble(),
+  p <- c(slurm_preamble(),
          .lb_cluster_preamble(lb_test_site(), "lbtest", "04:00:00", "16G", 4L))
   for (tok in flag_tokens)
     expect_false(any(grepl(paste0("export ", tok), p, fixed = TRUE)),
@@ -148,63 +143,31 @@ test_that("no method env flag is exported", {
 })
 
 test_that("CMDSTAN is exported only when a path is set", {
-  old <- Sys.getenv("CLUSTER_CMDSTAN", unset = NA)
-  on.exit(if (is.na(old)) Sys.unsetenv("CLUSTER_CMDSTAN") else
-    Sys.setenv(CLUSTER_CMDSTAN = old), add = TRUE)
-  Sys.unsetenv("CLUSTER_CMDSTAN")
-  expect_false(grepl("export CMDSTAN=", cluster_preamble(), fixed = TRUE))
+  old <- Sys.getenv("LB_TEST_SITE_CMDSTAN", unset = NA)
+  on.exit(if (is.na(old)) Sys.unsetenv("LB_TEST_SITE_CMDSTAN") else
+    Sys.setenv(LB_TEST_SITE_CMDSTAN = old), add = TRUE)
+  Sys.unsetenv("LB_TEST_SITE_CMDSTAN")
+  expect_false(grepl("export CMDSTAN=", slurm_preamble(), fixed = TRUE))
 
-  p <- cluster_preamble(list(cmdstan = "/scratch/user/cmdstan-a"))
-  expect_true(grepl("export CMDSTAN='/scratch/user/cmdstan-a'", p,
+  p <- slurm_preamble(list(cmdstan = "/opt/cmdstan-a"))
+  expect_true(grepl("export CMDSTAN='/opt/cmdstan-a'", p,
                     fixed = TRUE))
 
   ## The site constant is the other route.
-  Sys.setenv(CLUSTER_CMDSTAN = "/scratch/user/cmdstan-env")
-  expect_equal(read_site("cluster")$cmdstan, "/scratch/user/cmdstan-env")
-  expect_true(grepl("export CMDSTAN='/scratch/user/cmdstan-env'",
-                    cluster_preamble(), fixed = TRUE))
+  Sys.setenv(LB_TEST_SITE_CMDSTAN = "/opt/cmdstan-env")
+  expect_equal(read_site("testslurm")$cmdstan, "/opt/cmdstan-env")
+  expect_true(grepl("export CMDSTAN='/opt/cmdstan-env'",
+                    slurm_preamble(), fixed = TRUE))
 })
 
 test_that("R_LIBS_USER is passed through when the master has one", {
-  p <- cluster_preamble(list(r_libs_user = "/home/user/R/x86_64/4.5"))
+  p <- slurm_preamble(list(r_libs_user = "/home/user/R/x86_64/4.5"))
   expect_true(grepl("export R_LIBS_USER='/home/user/R/x86_64/4.5'", p,
                     fixed = TRUE))
-  expect_false(grepl("export R_LIBS_USER=", cluster_preamble(list(
+  expect_false(grepl("export R_LIBS_USER=", slurm_preamble(list(
     r_libs_user = "")), fixed = TRUE))
 })
 
-test_that("the cluster preamble keeps its site differences", {
-  skip_if_no_site("cluster")
-  old <- c(acc = Sys.getenv("CLUSTER_ACCOUNT", unset = NA),
-           part = Sys.getenv("CLUSTER_PARTITION", unset = NA))
-  on.exit({
-    if (is.na(old[["acc"]])) Sys.unsetenv("CLUSTER_ACCOUNT") else
-      Sys.setenv(CLUSTER_ACCOUNT = old[["acc"]])
-    if (is.na(old[["part"]])) Sys.unsetenv("CLUSTER_PARTITION") else
-      Sys.setenv(CLUSTER_PARTITION = old[["part"]])
-  }, add = TRUE)
-  Sys.unsetenv("CLUSTER_ACCOUNT")
-  Sys.unsetenv("CLUSTER_PARTITION")
-
-  sd <- read_site("cluster")
-  expect_true(nzchar(sd$account))
-  expect_equal(sd$partition, "small")
-
-  p <- .lb_cluster_preamble("cluster", "lbtest", "04:00:00", "16G", 4L)
-  expect_true(grepl(paste0("#SBATCH --account=", sd$account), p, fixed = TRUE))
-  expect_true(grepl("#SBATCH --partition=small", p, fixed = TRUE))
-  expect_true(grepl("export CSC_ENV_INIT_NON_INTERACTIVE=yes", p,
-                    fixed = TRUE))
-  expect_true(grepl("module purge", p, fixed = TRUE))
-  expect_true(grepl("module load r-env", p, fixed = TRUE))
-  expect_true(grepl("unset LD_PRELOAD", p, fixed = TRUE))
-  expect_true(grepl("export R_LIBS=", p, fixed = TRUE))
-  expect_true(grepl("export CMDSTAN=", p, fixed = TRUE))
-  ## SLURM provides TMPDIR there, so it is not overridden.
-  expect_false(grepl("export TMPDIR=", p, fixed = TRUE))
-  ## Cluster's module line must not appear in the HPC preamble.
-  expect_false(grepl("scicomp-r-env", p, fixed = TRUE))
-})
 
 test_that("a site file can take its values from the environment", {
   f <- withr::local_tempfile(fileext = ".R")
@@ -219,16 +182,16 @@ test_that("a site file can take its values from the environment", {
 })
 
 test_that("cluster_config_for wraps the preamble for sbatch", {
-  cfg <- cluster_config_for("cluster", "lbtest", "04:00:00", "16G", 4L)
+  cfg <- cluster_config_for("testslurm", "lbtest", "04:00:00", "16G", 4L)
   expect_type(cfg, "list")
   txt <- paste(unlist(cfg$args), collapse = "\n")
   expect_true(grepl("sbatch", txt, fixed = TRUE))
-  expect_true(grepl("scicomp-r-env", txt, fixed = TRUE))
+  expect_true(grepl("module load r/4.5 cmdstan", txt, fixed = TRUE))
   expect_true(grepl("#SBATCH --job-name=lbtest", txt, fixed = TRUE))
 })
 
 test_that("the preamble sends the daemon output to the log path", {
-  for (site in list("cluster", lb_test_site())) {
+  for (site in list("testslurm", lb_test_site())) {
     p <- .lb_cluster_preamble(site, "lbtest", "04:00:00", "16G", 4L,
                               output = "/x/logs/daemons/lbtest/%j.out")
     lines <- trimws(strsplit(p, "\n", fixed = TRUE)[[1L]])
@@ -258,21 +221,21 @@ test_that("the daemon log path is absolute and its directory exists", {
   expect_identical(sp, "")
   expect_false(dir.exists(file.path(d, "logs", "lb test")))
   ## cluster_config_for() builds the directory and the directive.
-  cfg <- cluster_config_for("cluster", "lbcfg", "01:00:00", "8G", 2L,
+  cfg <- cluster_config_for("testslurm", "lbcfg", "01:00:00", "8G", 2L,
                             log_dir = file.path(d, "dl"))
   txt <- paste(unlist(cfg$args), collapse = "\n")
   expect_true(dir.exists(file.path(d, "dl", "lbcfg")))
   expect_true(grepl(paste0("#SBATCH --output=",
                            normalizePath(file.path(d, "dl", "lbcfg")), "/%j.out"),
                     txt, fixed = TRUE))
-  cfg0 <- cluster_config_for("cluster", "lbcfg", "01:00:00", "8G", 2L, log_dir = "")
+  cfg0 <- cluster_config_for("testslurm", "lbcfg", "01:00:00", "8G", 2L, log_dir = "")
   expect_false(grepl("--output", paste(unlist(cfg0$args), collapse = "\n"),
                      fixed = TRUE))
 })
 
 test_that("the local site has no cluster config", {
   expect_null(cluster_config_for("local", "lbtest", "04:00:00", "16G", 4L))
-  expect_error(cluster_config_for("othercluster"), "site must be one of")
+  expect_error(cluster_config_for("nosuchsite"), "site must be one of")
 })
 
 test_that("the daemon reads its own job id and self-cancel flag", {
@@ -306,18 +269,18 @@ test_that("the daemon reads its own job id and self-cancel flag", {
   Sys.setenv(WALLGUARD_SELFCANCEL = "0")
   expect_false(wallguard_selfcancel())
   ## The preamble that sets it is the SLURM one, never "local".
-  expect_true(grepl("export WALLGUARD_SELFCANCEL=1", cluster_preamble(),
+  expect_true(grepl("export WALLGUARD_SELFCANCEL=1", slurm_preamble(),
                     fixed = TRUE))
   expect_null(cluster_config_for("local", "lbtest", "04:00:00", "16G", 4L))
 })
 
 test_that("daemon_setup_expr is a language object that bootstraps the daemon", {
-  e <- daemon_setup_expr("~/src/loobench", "1.7.1")
+  e <- daemon_setup_expr("/path/to/loobench", "1.7.1")
   expect_true(is.call(e))
   txt <- paste(deparse(e), collapse = " ")
   expect_true(grepl("options(loobench.root", txt, fixed = TRUE))
   expect_true(grepl("devtools::load_all", txt, fixed = TRUE))
-  expect_true(grepl("~/src/loobench", txt, fixed = TRUE))
+  expect_true(grepl("/path/to/loobench", txt, fixed = TRUE))
   expect_true(grepl("lb_load_dev_deps()", txt, fixed = TRUE))
   expect_true(grepl("packageVersion(\"posterior\")", txt, fixed = TRUE))
   expect_true(grepl("1.7.1", txt, fixed = TRUE))

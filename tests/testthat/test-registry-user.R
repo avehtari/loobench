@@ -165,7 +165,7 @@ test_that("a daemon registers the user cells of its task runtime", {
   attr(got, "worker_task_wall_sec") <- NULL
   expect_identical(got, "mysleep")
   ## No environment variable carries the cells to SLURM daemons.
-  expect_false("LOOBENCH_CELLS" %in% names(.lb_config_exports("cluster")))
+  expect_false("LOOBENCH_CELLS" %in% names(.lb_config_exports("testslurm")))
 })
 
 test_that("run_sweep.R and build_audit.R read --cells-file before they parse", {

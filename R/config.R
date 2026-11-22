@@ -27,6 +27,11 @@
 #'       `refs/`.}
 #'     \item{`site`}{`local` or the name of a built-in site, from `LOOBENCH_SITE`,
 #'       default `local`.}
+#'     \item{`site_dir`}{a directory of site files `<name>.R`, from
+#'       `LOOBENCH_SITE_DIR`, path-expanded; default `""` (none). A
+#'       file there is a built-in site: `--site <name>` and
+#'       `read_site("<name>")` find it, before the files in
+#'       `inst/sites/`.}
 #'     \item{`site_file`}{a site file ([read_site()]) for
 #'       `exec/run_sweep.R` when no `--site` or `--site-file` is given,
 #'       from `LOOBENCH_SITE_FILE`, path-expanded; default `""` (none).
@@ -58,6 +63,7 @@ lb_config <- function() {
     ## (`parse_sweep_args()`, `lb_doctor()`).
     site_env           = Sys.getenv("LOOBENCH_SITE", ""),
     site_file          = path.expand(Sys.getenv("LOOBENCH_SITE_FILE", "")),
+    site_dir           = path.expand(Sys.getenv("LOOBENCH_SITE_DIR", "")),
     ## The account name that `squeue -u` and `scancel -u` take, and the
     ## CmdStan path of the environment (`lb_doctor()`); `""` when
     ## neither is set.

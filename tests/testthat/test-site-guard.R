@@ -11,7 +11,7 @@ test_that("the guard fires only for an unchosen local site on a login node", {
   for (src in c("flag", "env", "argument"))
     expect_null(msg("local", src, in_job = FALSE, has_sbatch = TRUE))
   expect_null(msg("local", NULL, in_job = FALSE, has_sbatch = TRUE))
-  expect_null(msg("cluster", "default", in_job = FALSE, has_sbatch = TRUE))
+  expect_null(msg("testslurm", "default", in_job = FALSE, has_sbatch = TRUE))
   expect_null(msg("local", "default", in_job = TRUE, has_sbatch = TRUE))
   expect_null(msg("local", "default", in_job = FALSE, has_sbatch = FALSE))
 })

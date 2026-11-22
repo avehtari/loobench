@@ -2,51 +2,19 @@
 ##
 ## No cluster and no CmdStan: a preamble is a string.
 
-## A fixed copy of the preamble template of the two built-in sites.
-## The built-in site files must give these bytes.
+## A fixed copy of the preamble template for the test site
+## `sites/testslurm.R` (a site with shell lines, a CmdStan path from the
+## environment and a per-job temporary directory). The site file must
+## give these bytes.
 frozen_preamble <- function(site, job_name, time, mem, cpus, runtime = list(),
                             output = "") {
-  sd <- switch(site,
-    cluster = list(cmdstan = Sys.getenv("CLUSTER_CMDSTAN", ""),
-                  module = paste("module --ignore_cache load cluster/2025.1-gcc",
-                                 "scicomp-r-env fftw/3.3.10")),
-    ## The test sets every CLUSTER_* variable, so the site file's own
-    ## defaults are not part of this comparison.
-    cluster = list(account = Sys.getenv("CLUSTER_ACCOUNT"),
-                 partition = Sys.getenv("CLUSTER_PARTITION"),
-                 rlibs = Sys.getenv("CLUSTER_RLIBS"),
-                 cmdstan = Sys.getenv("CLUSTER_CMDSTAN"),
-                 module = "module load r-env"))
+  module <- "module load r/4.5 cmdstan"
   cmdstan <- runtime$cmdstan
-  if (is.null(cmdstan)) cmdstan <- sd$cmdstan
+  if (is.null(cmdstan)) cmdstan <- Sys.getenv("LB_TEST_SITE_CMDSTAN", "")
   exports <- .lb_export_lines(.lb_config_exports(site, cmdstan, runtime$r_libs_user))
   cpus <- as.integer(cpus)
   out_line <- if (length(output) == 1L && !is.na(output) && nzchar(output))
     sprintf("\n  #SBATCH --output=%s", output) else ""
-  if (identical(site, "cluster"))
-    return(sprintf("
-  #SBATCH --job-name=%s
-  #SBATCH --account=%s
-  #SBATCH --partition=%s
-  #SBATCH --time=%s
-  #SBATCH --mem=%s
-  #SBATCH --cpus-per-task=%d%s
-  set -e -o pipefail
-  export CSC_ENV_INIT_NON_INTERACTIVE=yes
-  source /etc/profile
-  module purge
-  %s
-  unset LD_PRELOAD
-  export R_LIBS=%s
-  export OMP_NUM_THREADS=1
-  export OPENBLAS_NUM_THREADS=1
-  export MKL_NUM_THREADS=1
-  export OMP_PROC_BIND=false
-  export GOMP_CPU_AFFINITY=
-  export WALLGUARD_SELFCANCEL=1
-%s
-", job_name, sd$account, sd$partition, time, mem, cpus, out_line, sd$module,
-   shQuote(sd$rlibs), exports))
   sprintf("
   #SBATCH --job-name=%s
   #SBATCH --time=%s
@@ -66,7 +34,7 @@ frozen_preamble <- function(site, job_name, time, mem, cpus, runtime = list(),
   mkdir -p $TMPDIR
   trap 'rm -rf $TMPDIR; echo \"[job] removed $TMPDIR\"' EXIT
   trap 'exit 143' TERM
-", job_name, time, mem, cpus, out_line, sd$module, exports)
+", job_name, time, mem, cpus, out_line, module, exports)
 }
 
 ## The SBATCH lines of a preamble, without the indent.
@@ -75,19 +43,16 @@ sbatch_lines <- function(p) {
   l[startsWith(l, "#SBATCH")]
 }
 
-test_that("the built-in site files give the frozen preambles byte for byte", {
+test_that("a built-in site file gives the frozen preamble byte for byte", {
   envs <- list(
-    none = c(CLUSTER_CMDSTAN = NA, CLUSTER_ACCOUNT = "acct_a", CLUSTER_PARTITION = "small",
-             CLUSTER_RLIBS = "/p/rlib_a", CLUSTER_CMDSTAN = "/p/cmdstan_a",
-             LOOBENCH_PROTECTED_ROOTS = NA, R_LIBS_USER = NA),
-    set = c(CLUSTER_CMDSTAN = "/s/cmdstan x", CLUSTER_ACCOUNT = "project_9",
-            CLUSTER_PARTITION = "large", CLUSTER_RLIBS = "/p/rlib",
-            CLUSTER_CMDSTAN = "/p/cmdstan", LOOBENCH_PROTECTED_ROOTS = "/a:/b",
+    none = c(LB_TEST_SITE_CMDSTAN = NA, LOOBENCH_PROTECTED_ROOTS = NA,
+             R_LIBS_USER = NA),
+    set = c(LB_TEST_SITE_CMDSTAN = "/s/cmdstan x", LOOBENCH_PROTECTED_ROOTS = "/a:/b",
             R_LIBS_USER = "/home/u/R"))
   runtimes <- list(list(), list(cmdstan = "/opt/cs"), list(r_libs_user = ""),
                    list(cmdstan = "/opt/cs", r_libs_user = "/x/R"))
-  sites <- intersect(c("cluster", "cluster"), .lb_builtin_sites())
-  expect_true("cluster" %in% sites)
+  sites <- "testslurm"
+  expect_true("testslurm" %in% .lb_builtin_sites())
   n <- 0L
   for (en in names(envs)) withr::with_envvar(envs[[en]], {
     for (site in sites) for (rt in runtimes)
@@ -178,10 +143,9 @@ test_that("site_entry() refuses malformed values", {
 })
 
 test_that("read_site() reads the built-in sites and names a bad file", {
-  expect_identical(read_site("cluster")$name, "cluster")
-  if ("cluster" %in% .lb_builtin_sites())
-    withr::with_envvar(c(CLUSTER_ACCOUNT = "project_9999999"),
-                       expect_identical(read_site("cluster")$account, "project_9999999"))
+  expect_identical(read_site("testslurm")$name, "testslurm")
+  withr::with_envvar(c(LB_TEST_SITE_CMDSTAN = "/opt/cs"),
+                     expect_identical(read_site("testslurm")$cmdstan, "/opt/cs"))
   expect_error(read_site(file.path(tempdir(), "no_such_site.R")), "not found")
   d <- withr::local_tempdir()
   f1 <- file.path(d, "a.R")
@@ -194,14 +158,14 @@ test_that("read_site() reads the built-in sites and names a bad file", {
   f3 <- file.path(d, "c.R")
   writeLines('site <- site_entry(lb_path("x"))', f3)
   expect_error(read_site(f3), "lb_path")
-  expect_output(print(read_site("cluster")), "loobench site: cluster")
+  expect_output(print(read_site("testslurm")), "loobench site: testslurm")
 })
 
 test_that("an unknown site name stops with the choices", {
-  expect_error(cluster_config_for("othercluster"),
+  expect_error(cluster_config_for("nosuchsite"),
                paste0("site must be one of ", paste(.lb_sweep_sites(), collapse = ", ")),
                fixed = TRUE)
-  expect_true("cluster" %in% .lb_sweep_sites())
+  expect_true("testslurm" %in% .lb_sweep_sites())
   expect_error(.lb_cluster_preamble("local", "j", "01:00:00", "4G", 1L), "no sbatch preamble")
   expect_null(cluster_config_for("local", "lbtest", "04:00:00", "16G", 4L))
 })
@@ -221,7 +185,7 @@ test_that("plan_sweep() and run_sweep() take a site entry", {
   expect_identical(m$site, "mycluster")
   expect_identical(m$site_def$entry$account, "myproject")
   ## A built-in name records no entry.
-  pl2 <- plan_sweep("sleep", "psis", smoke = TRUE, root = root, site = "cluster")
+  pl2 <- plan_sweep("sleep", "psis", smoke = TRUE, root = root, site = "testslurm")
   expect_null(pl2$args$site_def)
   expect_null(lb_sweep_manifest_entry(pl2$args, pl2$plan, cl, 1L)$site_def)
   ## A dry run with the entry passes (no login-node stop: not local).
@@ -254,4 +218,23 @@ test_that("the command line reads --site-file before the sweep", {
   writeLines('x <- 1', f)
   expect_error(capture.output(.lb_run_sweep_args(a, pkg_dir = test_path("..", ".."))),
                "must assign a site_entry")
+})
+
+test_that("LOOBENCH_SITE_DIR makes the site files of a directory built-in sites", {
+  d <- withr::local_tempdir()
+  writeLines('site <- site_entry("mysite", account = "acct_dir")',
+             file.path(d, "mysite.R"))
+  withr::with_envvar(c(LOOBENCH_SITE_DIR = d), {
+    expect_true("mysite" %in% .lb_builtin_sites())
+    expect_true("mysite" %in% .lb_sweep_sites())
+    expect_identical(read_site("mysite")$account, "acct_dir")
+    expect_identical(attr(read_site("mysite"), "file"),
+                     normalizePath(file.path(d, "mysite.R")))
+    p <- .lb_cluster_preamble("mysite", "j", "01:00:00", "4G", 1L)
+    expect_true(grepl("#SBATCH --account=acct_dir", p, fixed = TRUE))
+  })
+  withr::with_envvar(c(LOOBENCH_SITE_DIR = NA),
+                     expect_false("mysite" %in% .lb_builtin_sites()))
+  withr::with_envvar(c(LOOBENCH_SITE_DIR = file.path(d, "no_such_dir")),
+                     expect_false("mysite" %in% .lb_builtin_sites()))
 })

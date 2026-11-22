@@ -609,7 +609,7 @@ test_that("the controls file round-trips; each launch writes its own values", {
   d <- new_tempdir()
   st <- .lb_master_state(50L, NULL, list(time = "12:00:00", mem = "32G",
                                          cpus = 4L),
-                         "cluster", "lbtest")
+                         "testslurm", "lbtest")
   p <- master_controls_path(d, "lbtest")
   expect_true(.lb_write_initial_controls(p, st))
   ## A relaunch writes the launch values again: the command line has
@@ -625,7 +625,7 @@ test_that("the controls file round-trips; each launch writes its own values", {
   expect_equal(st$N_WORKERS, 7L)
   expect_false(rebuilt)                              # no SBATCH_* change
 
-  st$config <- cluster_config_for("cluster", "lbtest", "12:00:00", "32G", 4L)
+  st$config <- cluster_config_for("testslurm", "lbtest", "12:00:00", "32G", 4L)
   writeLines(sub("^SBATCH_TIME.*$", "SBATCH_TIME <- \"02:00:00\"",
                  readLines(p)), p)
   expect_true(.lb_apply_control_vals(st, .lb_read_controls(p)))
@@ -641,10 +641,10 @@ test_that("a relaunch with other values is not overridden by an old controls fil
   d <- new_tempdir()
   p <- master_controls_path(d, "lbtest")
   old <- .lb_master_state(100L, NULL, list(time = "04:00:00", mem = "32G",
-                                           cpus = 4L), "cluster", "lbtest")
+                                           cpus = 4L), "testslurm", "lbtest")
   invisible(capture.output(.lb_write_initial_controls(p, old)))
   new <- .lb_master_state(50L, NULL, list(time = "12:00:00", mem = "32G",
-                                          cpus = 4L), "cluster", "lbtest")
+                                          cpus = 4L), "testslurm", "lbtest")
   out <- capture.output(.lb_write_initial_controls(p, new))
   expect_true(any(grepl("WARNING controls", out)))
   expect_true(any(grepl("N_WORKERS 100 -> 50", out)))
@@ -674,7 +674,7 @@ test_that("a bad value in the controls file is rejected and the value in use kep
   ## that the master cannot use must not stop the master.
   st <- .lb_master_state(50L, NULL, list(time = "12:00:00", mem = "32G",
                                          cpus = 4L),
-                         "cluster", "lbtest")
+                         "testslurm", "lbtest")
   reject <- function(vals, key) {
     out <- capture.output(rebuilt <- .lb_apply_control_vals(st, vals))
     expect_false(rebuilt)
@@ -735,7 +735,7 @@ test_that("count_slurm_jobs is NA, not 0, when squeue is absent or fails", {
   writeLines(c("#!/bin/sh", "printf '1\\n2\\n3\\n'"), three); Sys.chmod(three, "0755")
   expect_equal(count_slurm_jobs("lbtest", squeue_cmd = three), 3L)
   ## The stall counter ignores an NA tick and the respawn tick skips it.
-  st <- .lb_master_state(10L, NULL, list(stall_cycles = 2L), "cluster", "j")
+  st <- .lb_master_state(10L, NULL, list(stall_cycles = 2L), "testslurm", "j")
   expect_false(.lb_stall_update(st, 0L, 5L, 2L))
   expect_false(.lb_stall_update(st, NA_integer_, 5L, 2L))
   expect_equal(st$stall_cycles, 1L)
@@ -792,7 +792,7 @@ test_that("the launch gate opens on fold-level progress before any task finishes
   d <- new_tempdir()
   three <- file.path(d, "squeue_three.sh")
   writeLines(c("#!/bin/sh", "printf '1\\n2\\n3\\n'"), three); Sys.chmod(three, "0755")
-  st <- .lb_master_state(10L, NULL, list(), "cluster", "j")
+  st <- .lb_master_state(10L, NULL, list(), "testslurm", "j")
   st$SQUEUE_CMD <- three
   out <- utils::capture.output(n <- .lb_respawn_tick(st, 0L, 8L))
   expect_equal(n, 3L)
@@ -803,7 +803,7 @@ test_that("the launch gate opens on fold-level progress before any task finishes
 })
 
 test_that("compute_launch_args falls back to the walltime floor", {
-  st <- .lb_master_state(10L, NULL, list(time = "04:00:00"), "cluster", "j")
+  st <- .lb_master_state(10L, NULL, list(time = "04:00:00"), "testslurm", "j")
   expect_equal(compute_launch_args(st)$walltime, st$DAEMON_WALLTIME_MIN_MS)
   st$observed_task_walls_sec <- c(600, 660, 720, 900)
   a <- compute_launch_args(st)
@@ -815,7 +815,7 @@ test_that("compute_launch_args falls back to the walltime floor", {
 test_that("the stall detector fires after STALL_CYCLES empty launch cycles", {
   ## The stall signature: no SLURM job, tasks still dispatched, and the
   ## collected count frozen across daemon lifetimes.
-  st <- .lb_master_state(10L, NULL, list(stall_cycles = 3L), "cluster", "j")
+  st <- .lb_master_state(10L, NULL, list(stall_cycles = 3L), "testslurm", "j")
   expect_equal(st$STALL_CYCLES, 3L)
   ## SLURM jobs running: never a stall, and the counter is not advanced.
   expect_false(.lb_stall_update(st, n_slurm = 5L, n_done = 0L, n_uncollected = 4L))
@@ -846,7 +846,7 @@ test_that("write_sweep_manifest records what the sweep resolved to", {
   p <- write_sweep_manifest(d, list(cells = c("sleep", "roaches"),
                                     methods = c("psis", "brute"),
                                     S = 4000L, reps = 100L, root = d,
-                                    site = "cluster", job_name = "sleep"),
+                                    site = "testslurm", job_name = "sleep"),
                             git_sha = "deadbee")
   expect_true(file.exists(p))
   expect_equal(basename(p), "_sweep_manifest.json")
@@ -855,7 +855,7 @@ test_that("write_sweep_manifest records what the sweep resolved to", {
   expect_equal(m$methods, c("psis", "brute"))
   expect_equal(m$S, 4000L)
   expect_equal(m$reps, 100L)
-  expect_equal(m$site, "cluster")
+  expect_equal(m$site, "testslurm")
   expect_equal(m$git_sha, "deadbee")
   expect_equal(m$posterior_version,
                as.character(utils::packageVersion("posterior")))
@@ -1106,12 +1106,12 @@ test_that("a SLURM dispatch without a job name is refused", {
 })
 
 test_that("runtime$walltime is accepted as an alias of runtime$time", {
-  st <- .lb_master_state(10L, NULL, list(walltime = "08:00:00"), "cluster", "j")
+  st <- .lb_master_state(10L, NULL, list(walltime = "08:00:00"), "testslurm", "j")
   expect_equal(st$SBATCH_TIME, "08:00:00")
   expect_equal(st$SBATCH_TIME_MS, 28800000L)
   st2 <- .lb_master_state(10L, NULL, list(time = "01:00:00",
                                           walltime = "08:00:00"),
-                          "cluster", "j")
+                          "testslurm", "j")
   expect_equal(st2$SBATCH_TIME, "01:00:00")
 })
 
@@ -1353,14 +1353,14 @@ test_that("a task that never succeeds does not block the other tasks", {
 
 test_that("the heartbeat names the master and carries the counts", {
   d <- new_tempdir()
-  st <- .lb_master_state(4L, NULL, list(), "cluster", "lbhb")
+  st <- .lb_master_state(4L, NULL, list(), "testslurm", "lbhb")
   st$OUT_DIRS <- d
   st$master_start_time <- proc.time()[["elapsed"]]
   expect_true(.lb_write_heartbeat(st, list(state = "dispatching", done = 7L,
                                            remaining = 3L)))
   kv <- readLines(file.path(d, "_master_heartbeat"))
   expect_true(any(grepl("^job_name=lbhb$", kv)))
-  expect_true(any(grepl("^site=cluster$", kv)))
+  expect_true(any(grepl("^site=testslurm$", kv)))
   expect_true(any(grepl(sprintf("^pid=%d$", Sys.getpid()), kv)))
   expect_true(any(grepl("^epoch=[0-9]+$", kv)))
   expect_true(any(grepl("^time=[0-9]{4}-", kv)))
@@ -1379,7 +1379,7 @@ test_that("the heartbeat names the master and carries the counts", {
 
 test_that("a heartbeat that cannot be written is logged once", {
   d <- new_tempdir()
-  st <- .lb_master_state(4L, NULL, list(), "cluster", "lbhb3")
+  st <- .lb_master_state(4L, NULL, list(), "testslurm", "lbhb3")
   st$OUT_DIRS <- d
   st$master_start_time <- proc.time()[["elapsed"]]
   Sys.chmod(d, "0500")
@@ -1421,7 +1421,7 @@ test_that("the master writes the heartbeat from inside the poll loop", {
 
 ## A `scancel` stub: a script that appends its arguments to a file and
 ## exits 0. No test in this file may run the real `scancel`: the test
-## machine is the local machine, and a real cancel would stop the user's
+## machine can be a login node, and a real cancel would stop the user's
 ## own jobs.
 stub_scancel <- function(dir) {
   path <- file.path(dir, "scancel_stub.sh")
@@ -1451,7 +1451,7 @@ test_that("self-cancel is inert without the flag or without a job id", {
   d <- new_tempdir()
   cmd <- stub_scancel(d)
   log <- file.path(d, "scancel.log")
-  ## No flag: a local machine or a master running its own local daemons.
+  ## No flag: a machine outside SLURM or a master running its own local daemons.
   expect_equal(.lb_retire_daemon(list(wallguard_selfcancel = FALSE,
                                       slurm_job_id = "4242",
                                       scancel_cmd = cmd)), "")
@@ -1607,7 +1607,7 @@ test_that("the respawn tick launches daemons that keep their output", {
   testthat::local_mocked_bindings(
     launch_remote = function(...) { seen <<- list(...); invisible(NULL) },
     .package = "mirai")
-  st <- .lb_master_state(10L, NULL, list(), "cluster", "j")
+  st <- .lb_master_state(10L, NULL, list(), "testslurm", "j")
   st$SQUEUE_CMD <- empty
   st$STALL_CYCLES <- 99L
   invisible(capture.output(.lb_respawn_tick(st, 0L, 5L)))
@@ -1627,7 +1627,7 @@ test_that("the first pool start and the stall reset keep the daemon output", {
     },
     host_url = function(...) "tcp://10.0.0.1:5555",
     .package = "mirai")
-  st <- .lb_master_state(4L, NULL, list(), "cluster", "j")
+  st <- .lb_master_state(4L, NULL, list(), "testslurm", "j")
   .lb_start_slurm_pool(st, 3L)
   expect_equal(calls[[1L]]$n, 3L)
   expect_true(isTRUE(calls[[1L]]$output))
@@ -1635,7 +1635,7 @@ test_that("the first pool start and the stall reset keep the daemon output", {
   pool <- Filter(function(a) identical(a$n, 2L), calls)
   expect_length(pool, 1L)
   expect_true(isTRUE(pool[[1L]]$output))
-  ## Local daemons (--site local, Cluster one allocation): their output
+  ## Local daemons (--site local, one SLURM allocation): their output
   ## goes to the master's stdout.
   calls <- list()
   .lb_start_local_pool(4L)

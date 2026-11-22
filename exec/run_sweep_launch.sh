@@ -41,7 +41,7 @@
 #                         before a launch, called as
 #                         `$LOOBENCH_PRECHECK check run_sweep`; a non-zero
 #                         exit means that a master is already running.
-#   LOOBENCH_SITE, LOOBENCH_SITE_FILE
+#   LOOBENCH_SITE, LOOBENCH_SITE_FILE, LOOBENCH_SITE_DIR
 #                         the site of the masters (see run_sweep.R).
 # A file `exec/launch_env.sh` in the package tree (or the file in
 # LOOBENCH_LAUNCH_ENV) is sourced first, so it can set these values for
@@ -386,7 +386,7 @@ fi
 # The settings that a child launcher (the queue starts run_sweep_launch.sh)
 # and the R process read, when they are set.
 for v in LOOBENCH_SHELL_SETUP LOOBENCH_PRECHECK LOOBENCH_LAUNCH_ENV \
-         POSTERIOR_DIR IWMM_DIR; do
+         LOOBENCH_SITE_DIR POSTERIOR_DIR IWMM_DIR; do
   if [ -n "${!v:-}" ]; then
     ENV_EXPORT="${ENV_EXPORT}export $v=$(printf %q "${!v}"); "
   fi

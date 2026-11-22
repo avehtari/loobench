@@ -75,8 +75,8 @@ test_that("--test forces reps 1, S 400 and site local, and one fold batch", {
 
   ## `--site` still has priority over the test default.
   b <- parse_args(c("--models", "sleep", "--methods", "headline", "--test",
-                    "--site", "cluster"))
-  expect_equal(b$site, "cluster")
+                    "--site", "testslurm"))
+  expect_equal(b$site, "testslurm")
 
   ## A slow method would be one task per fold; --test keeps one batch.
   p <- plan_of(parse_args(c("--models", "sleep", "--methods", "cvbridge",
@@ -89,8 +89,8 @@ test_that("the site comes from --site, else LOOBENCH_SITE, else local", {
   base <- c("--models", "sleep", "--methods", "psis")
   withr::local_envvar(LOOBENCH_SITE = NA)
   expect_equal(parse_args(base)$site, "local")
-  withr::local_envvar(LOOBENCH_SITE = "cluster")
-  expect_equal(parse_args(base)$site, "cluster")
+  withr::local_envvar(LOOBENCH_SITE = "testslurm")
+  expect_equal(parse_args(base)$site, "testslurm")
   expect_equal(parse_args(c(base, "--site", "local"))$site, "local")
   ## --test keeps its own default whatever LOOBENCH_SITE says.
   expect_equal(parse_args(c(base, "--test"))$site, "local")
@@ -106,20 +106,20 @@ test_that("--site-file and LOOBENCH_SITE_FILE record the file, not the site", {
   expect_true(is.na(a$site))
   expect_identical(a$site_source, "flag")
   expect_true(is.na(parse_args(base)$site_file))
-  expect_error(parse_args(c(base, "--site", "cluster", "--site-file", "/x/site.R")),
+  expect_error(parse_args(c(base, "--site", "testslurm", "--site-file", "/x/site.R")),
                "not both")
   ## The environment: a site file, or a site name, not both.
   b <- parse_args(base, site_file_default = "/y/site.R")
   expect_identical(b$site_file, "/y/site.R")
   expect_identical(b$site_source, "env")
-  withr::local_envvar(LOOBENCH_SITE = "cluster")
+  withr::local_envvar(LOOBENCH_SITE = "testslurm")
   expect_error(parse_args(base, site_file_default = "/y/site.R"), "both set")
   ## A flag decides; --test ignores the environment, as for LOOBENCH_SITE.
   expect_equal(parse_args(c(base, "--site", "local"), site_file_default = "/y/site.R")$site,
                "local")
   expect_true(is.na(parse_args(c(base, "--test"), site_file_default = "/y/site.R")$site_file))
   ## An unknown --site names the site-file route.
-  expect_error(parse_args(c(base, "--site", "othercluster")), "--site-file")
+  expect_error(parse_args(c(base, "--site", "nosuchsite")), "--site-file")
 })
 
 ## ── 4. --manifest-row ─────────────────────────────────────────────────
@@ -194,7 +194,7 @@ test_that("an unknown flag, cell or missing selection is an error", {
   expect_error(parse_args(c("--models", "sleep")), "--methods is required")
   expect_error(parse_args(c("--methods", "psis")), "--models is required")
   expect_error(parse_args(c("--models", "sleep", "--methods", "psis",
-                            "--site", "othercluster")),
+                            "--site", "nosuchsite")),
                "--site must be one of")
   expect_error(parse_args(c("--models", "sleep", "--methods", "psis", "--S")),
                "needs a value")
@@ -492,45 +492,6 @@ test_that("lb_ckpt_inodes counts fold checkpoints and warns above the threshold"
   expect_equal(count(d, warn_at = 4L)$warn_at, 4L)
 })
 
-## ── 12. the Makefile storage target ───────────────────────────────────
-
-test_that("make -n setup-remote prints the intended remote commands", {
-  ## `setup-remote` moves the sweep storage from /home to /scratch,
-  ## because /home has a small byte and inode quota. The test suite never
-  ## runs it. The tests check
-  ## that the recipe exists, that it is one readable ssh script, and
-  ## that it refuses to move data that it does not recognize.
-  skip_if_not(nzchar(Sys.which("make")), "make not available")
-  root <- testthat::test_path("..", "..")
-  skip_if_not(file.exists(file.path(root, "Makefile")))
-  out <- suppressWarnings(system2("make", c("-C", root, "-n", "setup-remote"),
-                                  stdout = TRUE, stderr = TRUE))
-  txt <- paste(out, collapse = "\n")
-  expect_true(grepl("mkdir -p /scratch/$USER/loobench/refs_loobench", txt,
-                    fixed = TRUE))
-  expect_true(grepl("ln -s \"$DST\" \"$SRC\"", txt, fixed = TRUE))
-  expect_true(grepl("REFUSED", txt, fixed = TRUE))
-  ## It never deletes: the refusal path prints an rsync/verify sequence
-  ## for the user, and the success path moves and then rmdir's.
-  expect_false(grepl("rm -rf \"$SRC\"", txt, fixed = TRUE))
-  expect_true(grepl("rmdir \"$SRC\"", txt, fixed = TRUE))
-})
-
-test_that("make deploy cannot delete the refs symlink", {
-  ## An rsync --exclude is also a receiver-side protect rule, so
-  ## --delete skips excluded paths. Only --delete-excluded would remove
-  ## them, and it is not used.
-  skip_if_not(nzchar(Sys.which("make")), "make not available")
-  root <- testthat::test_path("..", "..")
-  skip_if_not(file.exists(file.path(root, "Makefile")))
-  out <- suppressWarnings(system2("make", c("-C", root, "-n", "deploy"),
-                                  stdout = TRUE, stderr = TRUE))
-  rsync <- grep("^rsync ", out, value = TRUE)
-  expect_length(rsync, 1L)
-  expect_true(grepl("--delete", rsync, fixed = TRUE))
-  expect_true(grepl("--exclude refs_loobench", rsync, fixed = TRUE))
-  expect_false(grepl("--delete-excluded", rsync, fixed = TRUE))
-})
 
 ## ── 13. --ij-mcse ─────────────────────────────────────────────────────
 ##

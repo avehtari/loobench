@@ -349,7 +349,7 @@ fi
 # The settings that a child launcher (the queue starts run_sweep_launch.sh)
 # and the R process read, when they are set.
 for v in LOOBENCH_SHELL_SETUP LOOBENCH_PRECHECK LOOBENCH_LAUNCH_ENV \
-         POSTERIOR_DIR IWMM_DIR; do
+         LOOBENCH_SITE_DIR POSTERIOR_DIR IWMM_DIR; do
   if [ -n "${!v:-}" ]; then
     ENV_EXPORT="${ENV_EXPORT}export $v=$(printf %q "${!v}"); "
   fi

@@ -7,7 +7,7 @@ skip_if_no_site <- function(name)
                         sprintf("no built-in site file '%s'", name))
 
 ## A second SLURM site for the tests that need two different preambles:
-## it sets every field that the `cluster` site leaves empty.
+## it sets every field that the `testslurm` site leaves empty.
 lb_test_site <- function()
   site_entry("testsite",
              shell_setup = c("module purge", "module load r-env"),
