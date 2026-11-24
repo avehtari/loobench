@@ -1,6 +1,6 @@
 # loobench audit
 
-Last updated: 2026-11-20
+Last updated: 2026-11-24
 
 This document defines how `loobench` scores a cross-validation
 estimator against the reference of a cell.  It covers the inputs and
@@ -520,6 +520,16 @@ value in that rep.
   (`?load_sweep`).  It fills fold MCSE values that are not finite or
   are 0, from refits with the same seeds.  A finite stored value
   stays.
+- A sweep directory can hold a post-MM patch file, `_postmm_patch.rds`
+  (`?load_sweep`; columns `rep_id`, `fold`, `column`, `old`, `value`).
+  It replaces post-MM MCSE, bias and relESS values (`mcse_*`,
+  `bias_jensen_truncgpd_*`, `rel_ess_truncgpd_*`) with values
+  recomputed from refits with the same seeds.  A row applies only when
+  the stored value equals `old`; another stored value stops the load.
+  `load_sweep()` applies it before the MCSE patch file.  A patch that
+  does not fit its arm stops `audit_table()` too, so the audit does not
+  score the method from another arm.  The patch acts only on the arm
+  that holds it; the arm priority decides which arm the audit scores.
 
 Reason for the cell-total sources: the `rss` source assumes that the
 fold errors are independent.  Every PSIS-type estimator reweights the

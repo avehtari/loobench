@@ -499,6 +499,87 @@ test_that("an NA fold MCSE is counted, and an MCSE patch file fills it", {
   expect_error(load_sweep(dir), "not mcse_ columns")
 })
 
+test_that("a post-MM patch file replaces stored values that match `old`", {
+  root <- audit_toy_root()
+  dir <- resume_dir_for(resolve_model("sleep"), 400L, root = root)
+  df <- load_sweep(dir)
+  expect_identical(attr(df, "postmm_patched"), 0L)
+  old <- function(r, k) df$mcse_psis[df$rep_id == r & df$fold == k]
+  patch <- data.frame(rep_id = c(1L, 2L), fold = c(1L, 3L),
+                      column = "mcse_psis", old = c(old(1L, 1L), old(2L, 3L)),
+                      value = c(0.11, 0.22), stringsAsFactors = FALSE)
+  pf <- file.path(dir, "_postmm_patch.rds")
+  saveRDS(patch, pf)
+  dp <- load_sweep(dir)
+  expect_identical(attr(dp, "postmm_patched"), 2L)
+  expect_equal(dp$mcse_psis[dp$rep_id == 1L & dp$fold == 1L], 0.11)
+  expect_equal(dp$mcse_psis[dp$rep_id == 2L & dp$fold == 3L], 0.22)
+  ## Every other value stays.
+  keep <- !(paste(dp$rep_id, dp$fold) %in% c("1 1", "2 3"))
+  expect_identical(dp$mcse_psis[keep], df$mcse_psis[keep])
+  expect_identical(dp$elpd_psis, df$elpd_psis)
+  ## The MCSE patch file runs after it: a value that the post-MM patch
+  ## set is finite, so the MCSE patch does not change it.
+  saveRDS(data.frame(rep_id = 1L, fold = 1L, column = "mcse_psis", value = 9,
+                     stringsAsFactors = FALSE),
+          file.path(dir, "_mcse_patch.rds"))
+  dq <- load_sweep(dir)
+  expect_equal(dq$mcse_psis[dq$rep_id == 1L & dq$fold == 1L], 0.11)
+  unlink(file.path(dir, "_mcse_patch.rds"))
+  ## One per-rep file at a time: only the rows of its rep apply.
+  r1 <- readRDS(per_rep_path(dir, resolve_model("sleep"), 1L))
+  expect_error(.lb_apply_postmm_patch(r1, dir), "not in the sweep")
+  p1 <- .lb_apply_postmm_patch(r1, dir, reps_in_frame = TRUE)
+  expect_identical(attr(p1, "postmm_patched"), 1L)
+  expect_equal(p1$mcse_psis[p1$fold == 1L], 0.11)
+  ## A stored value other than `old` stops the load.
+  bad <- patch
+  bad$old[1L] <- bad$old[1L] + 1e-6
+  saveRDS(bad, pf)
+  expect_error(load_sweep(dir), "expects the stored value")
+  ## A (rep, fold) that is not in the sweep stops the load.
+  bad <- patch
+  bad$fold[1L] <- 999L
+  saveRDS(bad, pf)
+  expect_error(load_sweep(dir), "not in the sweep")
+  ## Only post-MM MCSE, bias and relESS columns can be patched.
+  bad <- patch
+  bad$column <- "elpd_psis"
+  saveRDS(bad, pf)
+  expect_error(load_sweep(dir), "not post-MM MCSE")
+  bad$column <- "mcse_no_such_method"
+  saveRDS(bad, pf)
+  expect_error(load_sweep(dir), "not post-MM MCSE")
+  saveRDS(patch[, c("rep_id", "fold", "column", "value")], pf)
+  expect_error(load_sweep(dir), "must be a data.frame")
+  ## A duplicated (rep, fold, column) row stops the load.
+  saveRDS(rbind(patch, patch[1L, ]), pf)
+  expect_error(load_sweep(dir), "duplicated")
+  ## A finite stored value cannot become a value that is not finite.
+  bad <- patch
+  bad$value[1L] <- NA_real_
+  saveRDS(bad, pf)
+  expect_error(load_sweep(dir), "not finite")
+  ## An NA stored value matches an NA `old`.
+  f2 <- per_rep_path(dir, resolve_model("sleep"), 2L)
+  d2 <- readRDS(f2)
+  d2$mcse_psis[d2$fold == 3L] <- NA_real_
+  saveRDS(d2, f2)
+  na_patch <- patch[2L, ]
+  na_patch$old <- NA_real_
+  saveRDS(na_patch, pf)
+  dn <- load_sweep(dir)
+  expect_identical(attr(dn, "postmm_patched"), 1L)
+  expect_equal(dn$mcse_psis[dn$rep_id == 2L & dn$fold == 3L], 0.22)
+  ## In the audit, a patch that does not fit its arm stops the table.
+  bad <- na_patch
+  bad$old <- 1
+  saveRDS(bad, pf)
+  expect_error(suppressWarnings(utils::capture.output(
+    audit_table(root, cells = "sleep", S = 400L))), "expects the stored value")
+  unlink(pf)
+})
+
 test_that("the predicted-bias sum counts the folds it leaves out", {
   df <- data.frame(rep_id = rep(1:3, each = 4L), fold = rep(1:4, 3L),
                    elpd_psis = -1, mcse_psis = 0.1, k_psis = 0.2,

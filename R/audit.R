@@ -370,6 +370,75 @@
   df
 }
 
+## The post-MM patch file of a sweep directory, `_postmm_patch.rds`: a
+## data.frame with `rep_id`, `fold`, `column`, `old` and `value`. It
+## replaces stored MCSE, bias and relESS values with values that a
+## corrected estimator computed from refits with the same seeds. Only
+## the columns that match `.LB_POSTMM_PATCH_COLS` can be patched. Each
+## row replaces one value, and only when the stored value equals `old`
+## (relative difference at most 1e-12, or both NA). Another stored value
+## stops the load: the patch belongs to other per-rep files. A row whose
+## (rep, fold) is not in the frame, a duplicated (rep, fold, column) and
+## a value that is not finite where `old` is finite also stop the load.
+## The number of replaced values is the attribute `postmm_patched`.
+.LB_POSTMM_PATCH_FILE <- "_postmm_patch.rds"
+.LB_POSTMM_PATCH_COLS <- "^(mcse_|bias_jensen_truncgpd_|rel_ess_truncgpd_)"
+
+## `reps_in_frame = TRUE` uses only the rows of the reps that `df` holds,
+## for a caller that reads one per-rep file at a time.
+#' @noRd
+.lb_apply_postmm_patch <- function(df, dir, reps_in_frame = FALSE) {
+  attr(df, "postmm_patched") <- 0L
+  p_file <- file.path(dir, .LB_POSTMM_PATCH_FILE)
+  if (!file.exists(p_file)) return(df)
+  p <- readRDS(p_file)
+  need <- c("rep_id", "fold", "column", "old", "value")
+  if (!is.data.frame(p) || !all(need %in% names(p)))
+    stop(sprintf("load_sweep(%s): %s must be a data.frame with columns %s",
+                 dir, .LB_POSTMM_PATCH_FILE, paste(need, collapse = ", ")))
+  if (isTRUE(reps_in_frame))
+    p <- p[as.integer(p$rep_id) %in% as.integer(df$rep_id), , drop = FALSE]
+  if (!nrow(p)) return(df)
+  cols <- unique(as.character(p$column))
+  bad_col <- cols[!grepl(.LB_POSTMM_PATCH_COLS, cols) | !cols %in% names(df)]
+  if (length(bad_col))
+    stop(sprintf(paste0("load_sweep(%s): %s names column(s) that are not ",
+                        "post-MM MCSE, bias or relESS columns of the sweep: %s"),
+                 dir, .LB_POSTMM_PATCH_FILE, paste(bad_col, collapse = ", ")))
+  key_df <- paste(df$rep_id, df$fold)
+  key_p <- paste(as.integer(p$rep_id), as.integer(p$fold))
+  dup <- duplicated(paste(key_p, p$column))
+  if (any(dup))
+    stop(sprintf("load_sweep(%s): %s has %d duplicated (rep_id, fold, column) row(s), first %s %s",
+                 dir, .LB_POSTMM_PATCH_FILE, sum(dup), key_p[which(dup)[1L]],
+                 p$column[which(dup)[1L]]))
+  lost <- is.finite(as.numeric(p$old)) & !is.finite(as.numeric(p$value))
+  if (any(lost))
+    stop(sprintf("load_sweep(%s): %s replaces %d finite value(s) with a value that is not finite, first %s %s",
+                 dir, .LB_POSTMM_PATCH_FILE, sum(lost), key_p[which(lost)[1L]],
+                 p$column[which(lost)[1L]]))
+  j <- match(key_p, key_df)
+  if (anyNA(j))
+    stop(sprintf("load_sweep(%s): %s has %d row(s) whose (rep_id, fold) is not in the sweep, first %s",
+                 dir, .LB_POSTMM_PATCH_FILE, sum(is.na(j)), key_p[which(is.na(j))[1L]]))
+  for (i in seq_len(nrow(p))) {
+    cl <- as.character(p$column[i])
+    stored <- as.numeric(df[[cl]][j[i]])
+    old <- as.numeric(p$old[i])
+    same <- (is.na(stored) && is.na(old)) ||
+      (is.finite(stored) && is.finite(old) &&
+         abs(stored - old) <= 1e-12 * max(abs(old), .Machine$double.xmin))
+    if (!same)
+      stop(sprintf(paste0("load_sweep(%s): %s row %d (rep %s, fold %s, %s) ",
+                          "expects the stored value %.17g, the sweep has %.17g"),
+                   dir, .LB_POSTMM_PATCH_FILE, i, p$rep_id[i], p$fold[i], cl,
+                   old, stored))
+    df[[cl]][j[i]] <- as.numeric(p$value[i])
+  }
+  attr(df, "postmm_patched") <- nrow(p)
+  df
+}
+
 ## The MCSE-form marker of a sweep directory. A registry method with a
 ## variant column (`mcse_<id>_loopkg` or `mcse_<id>_lognormal`) writes
 ## the delta-form fold MCSE to `mcse_<id>` and the comparison form to the
@@ -426,6 +495,15 @@
 #' finite or are 0 in the per-rep files, for example values recomputed
 #' later from refits with the same seeds. A finite stored value stays.
 #'
+#' # The post-MM patch file
+#'
+#' An optional `_postmm_patch.rds` (columns `rep_id`, `fold`, `column`,
+#' `old`, `value`) replaces post-MM MCSE, bias and relESS values
+#' (`mcse_*`, `bias_jensen_truncgpd_*`, `rel_ess_truncgpd_*`) with values
+#' recomputed from refits with the same seeds. A row applies only when
+#' the stored value equals `old`; another value stops the load. The
+#' loader applies this file before the MCSE patch file.
+#'
 #' # The fold MCSE form
 #'
 #' A per-rep file with `mcse_<id>` of a PSIS, bridge or brute-force method
@@ -438,7 +516,8 @@
 #' @param dir A sweep directory, normally from [resume_dir_for()].
 #' @return A data.frame of every fold row of every rep, with attributes
 #'   `ij` (named list of sidecars), `dir`, `cell`, `S`, `n_files`,
-#'   `mcse_patched` (the number of patched values) and
+#'   `mcse_patched` (the number of patched values), `postmm_patched` (the
+#'   number of values the post-MM patch file replaced) and
 #'   `mcse_lognormal_cols` (see above).
 #' @export
 #' @examples
@@ -511,6 +590,9 @@ load_sweep <- function(dir) {
   parts <- lapply(parts, function(d) d[, ref_nm, drop = FALSE])
   df <- do.call(rbind, parts)
   df <- df[order(df$rep_id, df$fold), , drop = FALSE]
+  ## The post-MM patch compares with the values of the per-rep files, so
+  ## it goes before the MCSE patch, which fills missing values.
+  df <- .lb_apply_postmm_patch(df, dir)
   df <- .lb_apply_mcse_patch(df, dir)
   rownames(df) <- NULL
 
@@ -1694,7 +1776,11 @@ verdict <- function(scores) {
     ## heartbeat is a sweep that has assembled no rep yet. That is not an
     ## error; skip the arm without a message.
     if (!.lb_au_arm_has_reps(d, spec$id)) return(NULL)
+    ## A post-MM patch that does not fit its arm stops the audit: with the
+    ## arm left out, the audit would score the method from another arm.
     raw <- tryCatch(load_sweep(d), error = function(e) {
+      if (grepl(.LB_POSTMM_PATCH_FILE, conditionMessage(e), fixed = TRUE))
+        stop(conditionMessage(e), call. = FALSE)
       cat(sprintf("[audit] %s: arm %s unreadable (%s)\n", spec$id,
                   basename(d), conditionMessage(e)))
       NULL

@@ -12,7 +12,8 @@ load_sweep(dir)
 \value{
 A data.frame of every fold row of every rep, with attributes
 \code{ij} (named list of sidecars), \code{dir}, \code{cell}, \code{S}, \code{n_files},
-\code{mcse_patched} (the number of patched values) and
+\code{mcse_patched} (the number of patched values), \code{postmm_patched} (the
+number of values the post-MM patch file replaced) and
 \code{mcse_lognormal_cols} (see above).
 }
 \description{
@@ -44,6 +45,15 @@ An optional \verb{_mcse_patch.rds} (columns \code{rep_id}, \code{fold}, \code{co
 \code{value}) replaces fold MCSE values (\verb{mcse_*} columns) that are not
 finite or are 0 in the per-rep files, for example values recomputed
 later from refits with the same seeds. A finite stored value stays.
+}
+
+\section{The post-MM patch file}{
+An optional \verb{_postmm_patch.rds} (columns \code{rep_id}, \code{fold}, \code{column},
+\code{old}, \code{value}) replaces post-MM MCSE, bias and relESS values
+(\verb{mcse_*}, \verb{bias_jensen_truncgpd_*}, \verb{rel_ess_truncgpd_*}) with values
+recomputed from refits with the same seeds. A row applies only when
+the stored value equals \code{old}; another value stops the load. The
+loader applies this file before the MCSE patch file.
 }
 
 \section{The fold MCSE form}{
