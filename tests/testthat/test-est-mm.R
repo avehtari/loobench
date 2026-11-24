@@ -214,7 +214,7 @@ test_that("the log-lik selection matches loo's elpd identity or returns NULL", {
 ## last observation is an outlier, so its fold has k_psis > 0.7 and MM
 ## runs. The test closure records the last unconstrained draws that loo
 ## evaluates: with `split = TRUE` these are the split draws.
-lb_mm_toy <- function(seed, n, outlier, S = 4000L) {
+lb_mm_toy <- function(seed, n, outlier, S = 4000L, cfg = .lb_mm_config(list())) {
   set.seed(seed)
   y <- c(stats::rnorm(n - 1L), outlier)
   mu <- stats::rnorm(S, mean(y), 1 / sqrt(n))
@@ -230,7 +230,7 @@ lb_mm_toy <- function(seed, n, outlier, S = 4000L) {
       last <<- u
       stats::dnorm(y[n], u[, 1L], 1, log = TRUE)
     },
-    cfg = .lb_mm_config(list()), n_chains = 1L))
+    cfg = cfg, n_chains = 1L))
   list(p = p, run = run, mu = mu, ll_orig = ll_orig,
        ll_split = stats::dnorm(y[n], last[, 1L], 1, log = TRUE),
        upars_split = last[, 1L])
@@ -392,10 +392,27 @@ test_that("the post-MM Jensen term comes from the truncGPD fit at the paired dra
     e <- posterior::ess_basic(matrix(L, ncol = n_ch)) / length(L)
     if (is.finite(e) && e > 0) max(min(e, 1), 1e-3) else 1
   }
-  r_infl <- infl_reff(t$run$lw_post, t$ll_split, 1L)
+  ## The toy fold ends with the split step, so the relESS comes from the
+  ## two halves of the influence series (one chain each, as `n_chains` is
+  ## 1).
+  expect_true(t$run$split)
+  w <- exp(t$run$lw_post - max(t$run$lw_post))
+  w <- w / sum(w)
+  g <- exp(t$ll_split - max(t$ll_split))
+  L <- w * (g / sum(w * g) - 1)
+  half <- seq_len(length(L) / 2L)
+  rel1 <- function(x) {
+    e <- posterior::ess_basic(matrix(x, ncol = 1L)) / length(x)
+    max(min(e, 1), 1e-3)
+  }
+  v <- sum((L[half] - mean(L[half]))^2) / rel1(L[half]) +
+    sum((L[-half] - mean(L[-half]))^2) / rel1(L[-half])
+  r_split <- max(min(sum(L^2) / v, 1), 1e-3)
   expect_gt(t$run$bias_tg, 0)
-  expect_equal(t$run$bias_tg, b / r_infl, tolerance = 1e-12)
-  ## With 4 chains the chain layout enters the influence r_eff.
+  expect_equal(t$run$bias_tg, b / r_split, tolerance = 1e-12)
+  ## Without `r_infl`, `.lb_mm_gate()` uses the by-chain form without
+  ## halves. This checks that path: with 4 chains the chain layout enters
+  ## the influence r_eff.
   g4 <- .lb_mm_gate(t$run$lw_post, t$ll_split, 4L)
   expect_equal(g4$bias_tg, b / infl_reff(t$run$lw_post, t$ll_split, 4L),
                tolerance = 1e-12)
@@ -410,6 +427,46 @@ test_that("the post-MM Jensen term comes from the truncGPD fit at the paired dra
   expect_true(is.na(.lb_mm_gate(NULL, t$ll_split, 1L)$bias_tg))
   expect_true(is.na(.lb_mm_gate(NULL, t$ll_split, 1L)$bias_tg_wlik))
   expect_true(is.na(.lb_mm_post_gate(t$run$lw_post, NULL, 1L)$bias_tg))
+})
+
+test_that("the MM run reports whether the fold ends with the split step", {
+  t <- lb_mm_toy(seed = 1L, n = 6L, outlier = 14)
+  expect_true(t$run$split)
+  expect_identical(attr(t$run$mm, "lb_split_done"), TRUE)
+  ## Without split, every draw is transformed and the flag is FALSE.
+  f <- lb_mm_toy(seed = 1L, n = 6L, outlier = 14,
+                 cfg = .lb_mm_config(list(split = FALSE)))
+  expect_false(f$run$split)
+  expect_false(any(f$upars_split == f$mu))
+  ## MM runs on the fold, but no transformation is accepted (the log
+  ## density fails after its first call): no split step. The `try()` of
+  ## the loo copy prints the error message; that output is expected.
+  set.seed(1L)
+  n <- 6L
+  y <- c(stats::rnorm(n - 1L), 14)
+  mu <- stats::rnorm(4000L, mean(y), 1 / sqrt(n))
+  ll <- stats::dnorm(y[n], mu, 1, log = TRUE)
+  p <- psis_elpd_fold(ll, n_chains = 1L)
+  calls <- 0L
+  r <- suppressWarnings(.lb_mm_run_loo(
+    x = NULL, psis_loo = p$psis_loo, upars = cbind(mu = mu), ll_fold = ll,
+    log_prob_fun = function(u) {
+      calls <<- calls + 1L
+      if (calls >= 2L) stop("log density failed")
+      stats::dnorm(u[, 1L], mean(y), 1 / sqrt(n), log = TRUE)
+    },
+    ll_upars_fun = function(u) stats::dnorm(y[n], u[, 1L], 1, log = TRUE),
+    cfg = .lb_mm_config(list()), n_chains = 1L))
+  expect_gt(p$k, 0.7)
+  expect_false(r$split)
+  expect_identical(attr(r$mm, "lb_split_done"), FALSE)
+  ## The split flag changes the influence relESS of the Jensen term.
+  ## `k_F` and the `_wlik` variant do not use the halves.
+  g_plain <- .lb_mm_post_gate(t$run$lw_post, t$run$ll_post, 4L)
+  g_split <- .lb_mm_post_gate(t$run$lw_post, t$run$ll_post, 4L, split = TRUE)
+  expect_identical(g_split$k_F, g_plain$k_F)
+  expect_identical(g_split$bias_tg_wlik, g_plain$bias_tg_wlik)
+  expect_lt(abs(g_split$bias_tg), abs(g_plain$bias_tg))
 })
 
 # ── Stan parameter names ───────────────────────────────────────────────

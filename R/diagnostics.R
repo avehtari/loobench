@@ -10,7 +10,9 @@
 ## Eq. 6 log-normal form, which gives the `_lognormal` variant columns),
 ## `.lb_ij_reff()` (the by-chain `ess_basic` relative
 ## efficiency of an influence series, which [ij_total_mcse()],
-## `.lb_infl_mcse()` and the per-fold bridge IJ terms share) and
+## `.lb_infl_mcse()` and the per-fold bridge IJ terms share),
+## `.lb_split_infl_var()` (the variance of a split moment-matched
+## estimate, by halves, with `.lb_ij_reff()` per half) and
 ## `.lb_es_ess_chains()` (the
 ## chain-major `ess_mean` call that the MCSE and diagnostic functions
 ## of this file and of `R/est_bridge.R` share; each caller keeps its own
@@ -222,11 +224,19 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
 #' @param n_chains integer chain count, for the `r_eff` of `L`.
 #' @param log_w optional log weights; used when `w` is `NULL`.  The
 #'   function normalizes them with a max-shift.
+#' @param split `TRUE` when the draws come from a split moment-matching
+#'   step (two halves from two proposals).  Then the variance is that of
+#'   [.lb_split_infl_var()], `mcse` is its square root, and `r_eff` is
+#'   `c2 / variance` clipped to `[1e-3, 1]`.  The clip at 1 makes `r_eff`
+#'   conservative for a caller that needs one relESS.  An odd `S` splits
+#'   at `floor(S/2)`.  A degenerate variance or `S < 4` gives the form
+#'   without `split`.
 #' @return list with `mcse`, `r_eff` and `c2`; all `NA_real_` on a
 #'   degenerate input (an empty or non-finite `log_g` where the weight is
 #'   positive, a weight sum that is not positive, `p_hat = 0`).
 #' @noRd
-.lb_infl_mcse <- function(log_g, w = NULL, n_chains = 1L, log_w = NULL) {
+.lb_infl_mcse <- function(log_g, w = NULL, n_chains = 1L, log_w = NULL,
+                          split = FALSE) {
   na <- list(mcse = NA_real_, r_eff = NA_real_, c2 = NA_real_)
   log_g <- as.numeric(log_g)
   s_draws <- length(log_g)
@@ -265,8 +275,55 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
   if (length(n_ch) != 1L || is.na(n_ch) || n_ch < 1L ||
         s_draws %% n_ch != 0L)
     n_ch <- 1L
+  if (isTRUE(split) && s_draws >= 4L) {
+    v <- .lb_split_infl_var(infl, n_ch)
+    if (is.finite(v) && v > 0)
+      return(list(mcse = sqrt(v), r_eff = .lb_clip_reff(c2 / v), c2 = c2))
+  }
   r_eff <- .lb_clip_reff(.lb_ij_reff(infl, n_ch))
   list(mcse = sqrt(c2 / r_eff), r_eff = r_eff, c2 = c2)
+}
+
+#' Variance of a split moment-matched estimate, by halves
+#'
+#' With `split = TRUE`, moment matching gives draws in two halves: rows
+#' `1..floor(S/2)` come from one proposal and the other rows from
+#' another (loo:
+#' transformed and original draws; iwmm: two transformations).  The
+#' weights refer to the mixture of the two proposals, so the estimate is
+#' a stratified estimate with two strata.  The difference between the
+#' mean influences of the halves is not Monte Carlo variance.  A by-chain
+#' ESS of the whole series counts it as between-chain variance and gives
+#' a relESS near the lower clip.
+#'
+#' The variance is `sum_h sum_{s in h} (L_s - mean_h L)^2 / r_h`.  `r_h`
+#' is the clipped [.lb_ij_reff()] of half `h`.  The first half is rows
+#' `1..floor(S/2)`, as in loo and iwmm.  With an even `S` and an even
+#' chain count, each half has `n_chains / 2` whole chains.  Otherwise the
+#' half boundary is inside a chain, and each half counts as one chain.
+#' The ESS of one chain does not use the chain boundaries inside the half.
+#'
+#' The subtraction of the half means also removes a real difference
+#' between the chains of the two halves, for example when the chains of
+#' the full fit do not mix.  The convergence diagnostics of the full fit
+#' must find that case.
+#'
+#' @param infl numeric influence series, chain-major, length at least 4.
+#' @param n_chains integer chain count that divides the length.
+#' @return the variance, or `NA_real_` on a degenerate input.
+#' @noRd
+.lb_split_infl_var <- function(infl, n_chains) {
+  s_half <- length(infl) %/% 2L
+  n_h <- if (2L * s_half == length(infl) && n_chains %% 2L == 0L &&
+               s_half %% (n_chains %/% 2L) == 0L)
+    n_chains %/% 2L else 1L
+  halves <- list(infl[seq_len(s_half)], infl[-seq_len(s_half)])
+  v <- vapply(halves, function(x) {
+    ss <- sum((x - mean(x))^2)
+    if (ss == 0) return(0)
+    ss / .lb_clip_reff(.lb_ij_reff(x, n_h))
+  }, numeric(1))
+  sum(v)
 }
 
 #' relESS of a brute-force truncGPD summand
@@ -284,10 +341,14 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
 #' @param log_g numeric S-vector of log values, chain-major.
 #' @param n_chains integer chain count.
 #' @param log_w optional log weights of the same length.
+#' @param split `TRUE` for draws of a split moment-matching step; see
+#'   [.lb_infl_mcse()].
 #' @return one number in `[1e-3, 1]`.
 #' @noRd
-.lb_truncgpd_rel_ess <- function(log_g, n_chains = 1L, log_w = NULL) {
-  r <- tryCatch(.lb_infl_mcse(log_g, n_chains = n_chains, log_w = log_w)$r_eff,
+.lb_truncgpd_rel_ess <- function(log_g, n_chains = 1L, log_w = NULL,
+                                 split = FALSE) {
+  r <- tryCatch(.lb_infl_mcse(log_g, n_chains = n_chains, log_w = log_w,
+                              split = split)$r_eff,
                 error = function(e) NA_real_)
   .lb_clip_reff(r)
 }
@@ -1345,9 +1406,9 @@ mm_gate_diagnostics <- function(lw_before, lw_after, log_lik,
 #' is not positive, so a caller can fall back to the uncorrected sum of
 #' squares.
 #'
-#' [ij_total_mcse()], the per-fold MCSE [.lb_infl_mcse()] and the
-#' per-fold bridge terms (`.lb_ij_fold_terms()`, `R/est_bridge.R`) use
-#' this definition.
+#' [ij_total_mcse()], the per-fold MCSE [.lb_infl_mcse()] (also per half
+#' in [.lb_split_infl_var()]) and the per-fold bridge terms
+#' (`.lb_ij_fold_terms()`, `R/est_bridge.R`) use this definition.
 #'
 #' @param x numeric influence series, chain-major.
 #' @param n_chains integer chain count.

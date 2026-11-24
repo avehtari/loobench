@@ -101,8 +101,12 @@ LB_LOO_MM_VERSION <- "2.10.1.9000"
                            is_method = is_method, npars = npars,
                            tail_reff = tail_reff, ...))
 
+  ## `lb_split_done[i]` is TRUE when fold i ends with the split step, so
+  ## its draws are two halves from two proposals. loo does not record this.
+  split_done <- rep(FALSE, N)
   for (ii in seq_along(I)) {
     i <- mm_list[[ii]]$i
+    split_done[i] <- isTRUE(mm_list[[ii]]$split_done)
     loo$pointwise[i, "elpd_loo"] <- mm_list[[ii]]$elpd_loo_i
     loo$pointwise[i, "p_loo"] <- mm_list[[ii]]$p_loo
     loo$pointwise[i, "mcse_elpd_loo"] <- mm_list[[ii]]$mcse_elpd_loo
@@ -128,6 +132,7 @@ LB_LOO_MM_VERSION <- "2.10.1.9000"
   loo$se_looic <- loo$estimates["looic", "SE"]
   .lb_loo_fn("throw_pareto_warnings")(loo$diagnostics$pareto_k, k_threshold)
   if (!split) .lb_loo_fn("throw_large_kf_warning")(kfs, k_threshold)
+  attr(loo, "lb_split_done") <- split_done
   loo
 }
 
@@ -212,7 +217,7 @@ LB_LOO_MM_VERSION <- "2.10.1.9000"
   list(elpd_loo_i = elpd_loo_i, p_loo = lpd - elpd_loo_i,
        mcse_elpd_loo = mcse_elpd_loo, looic = -2 * elpd_loo_i, k = ki, kf = kfi,
        n_eff = min(1.0 / sum(exp(2 * lwi)), 1.0 / sum(exp(2 * lwfi))) * r_eff_i,
-       lwi = lwi, i = i)
+       lwi = lwi, i = i, split_done = isTRUE(split && (iterind > 1)))
 }
 
 ## Copy of `loo:::update_quantities_i()`; PSIS steps via [.lb_mm_is()].

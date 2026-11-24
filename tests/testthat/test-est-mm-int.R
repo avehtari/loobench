@@ -215,6 +215,27 @@ test_that("the integrated gate fits k_F on the finite-weight draws", {
   expect_true(is.finite(g$k_F))
   expect_equal(g$k_F, .lb_mm_gate(lw[keep], ll[keep], 1L)$k_F,
                tolerance = 1e-14)
+  ## The Jensen term uses the truncGPD fit of the finite-weight draws and
+  ## the relESS of all draws with the chain layout: a zero weight gives
+  ## zero influence. Autocorrelated draws give a relESS below 1, so the
+  ## relESS of all draws with 4 chains and that of the finite-weight
+  ## draws with one chain differ.
+  set.seed(2)
+  ar <- function(m)
+    as.numeric(stats::filter(stats::rnorm(m), 0.9, method = "recursive"))
+  xa <- unlist(lapply(1:4, function(ch) ar(250L)))
+  lla <- -3 + 0.5 * unlist(lapply(1:4, function(ch) ar(250L)))
+  lwa <- xa - matrixStats::logSumExp(xa)
+  lwa[1:100] <- -Inf
+  lwa <- lwa - matrixStats::logSumExp(lwa)
+  ka <- is.finite(lwa)
+  ga <- .lb_mm_post_gate(lwa, lla, 4L, TRUE)
+  ba <- as.numeric(truncgpd_mcse(lwa[ka] + lla[ka],
+                                 p_max = Inf)$bias_jensen_truncgpd)
+  expect_equal(ga$bias_tg, -ba / .lb_truncgpd_rel_ess(lla, 4L, log_w = lwa),
+               tolerance = 1e-12)
+  expect_false(isTRUE(all.equal(
+    ga$bias_tg, -ba / .lb_truncgpd_rel_ess(lla[ka], 1L, log_w = lwa[ka]))))
   ## With every weight finite the two rules are the same call.
   lw2 <- x - matrixStats::logSumExp(x)
   expect_identical(.lb_mm_post_gate(lw2, ll, 4L, TRUE),
@@ -385,15 +406,21 @@ test_that("the _loopkg MCSE is loo's mcse_elpd_loo, the default the influence fo
   expect_identical(out$mcse_psis_mm_int_an_loopkg,
                    unname(mm$pointwise[1L, "mcse_elpd_loo"]))
   ## The default: the delta form of the influence series of the post-MM
-  ## weights and the log-likelihood at the same draws.
+  ## weights and the log-likelihood at the same draws. The fold ends with
+  ## the split step (MM lowered k), so the variance is summed over the
+  ## two halves of the draws.
+  expect_lt(unname(mm$diagnostics$pareto_k[1L]), p$k)
   lw_post <- .lb_mm_log_weights(mm, 1L)
   ll_post <- .lb_mm_select_loglik(seen, lw_post,
                                   unname(mm$pointwise[1L, "elpd_loo"]))
   expect_false(is.null(ll_post))
   n_ch <- .lb_n_chains(lbmi_sampling, lbmi_bundle(length(mu)))
   expect_equal(out$mcse_psis_mm_int_an,
-               .lb_infl_mcse(ll_post, n_chains = n_ch, log_w = lw_post)$mcse,
+               .lb_infl_mcse(ll_post, n_chains = n_ch, log_w = lw_post,
+                             split = TRUE)$mcse,
                tolerance = 1e-12)
+  expect_lt(out$mcse_psis_mm_int_an,
+            .lb_infl_mcse(ll_post, n_chains = n_ch, log_w = lw_post)$mcse)
   expect_true(is.finite(out$mcse_psis_mm_int_an))
   expect_identical(out$k_w_psis_mm_int_an,
                    as.numeric(mm$diagnostics$pareto_k[1L]))

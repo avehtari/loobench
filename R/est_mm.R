@@ -22,7 +22,9 @@
 ##   elpd   `pointwise[, "elpd_loo"]` of the moment-matched loo object
 ##   mcse   the delta-form MCSE of the influence series of the post-MM
 ##          weights and the paired log-likelihood (the convention of the
-##          pre-MM `mcse`, [psis_elpd_fold()])
+##          pre-MM `mcse`, [psis_elpd_fold()]); after the split step, the
+##          variance is summed over the two halves of the draws
+##          ([.lb_split_infl_var()])
 ##   mcse_loopkg  `pointwise[, "mcse_elpd_loo"]` as loo returns it; loo has
 ##          already corrected it with the fold's r_eff
 ##   k_w    `diagnostics$pareto_k` of the moment-matched loo object
@@ -180,9 +182,12 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 ## (see [.lb_mm_select_loglik()]). With `split = TRUE`, rows 1..S/2 are
 ## transformed draws and rows S/2+1..S are original draws. `lw_before`
 ## is not passed: its only product is `k_F_iter0`, and no column of
-## this method carries it.
+## this method carries it. `r_infl` is the relESS of the influence
+## series ([.lb_truncgpd_rel_ess()]); the caller computes it on all
+## draws, so that the chain layout and the halves of a split step stay
+## in place. `NULL` computes it here, without a split.
 #' @noRd
-.lb_mm_gate <- function(lw_post, log_lik, n_chains) {
+.lb_mm_gate <- function(lw_post, log_lik, n_chains, r_infl = NULL) {
   if (is.null(lw_post) || length(lw_post) != length(log_lik))
     return(list(k_F = NA_real_, bias_tg = NA_real_, bias_tg_wlik = NA_real_))
   tg <- tryCatch(truncgpd_mcse(lw_post + log_lik, p_max = Inf),
@@ -199,14 +204,17 @@ LB_MM_TAIL_REFF <- c("one", "ess")
   ##
   ## `bias_tg` divides by the r_eff of the influence series of the
   ## post-MM weighted estimate (the weights `lw_post` and the paired
-  ## log-likelihood; [.lb_truncgpd_rel_ess()]). `bias_tg_wlik` divides by
+  ## log-likelihood; [.lb_truncgpd_rel_ess()]), by halves after the split
+  ## step. `bias_tg_wlik` divides by
   ## `ESS_mean(w * lik) / S` clamped to [1e-3, 1] (`out$ess` is that ESS),
-  ## a variant column.
+  ## a variant column. This ESS uses the chains of all draws and not the
+  ## halves of a split step.
   b <- if (is.null(tg)) NA_real_ else as.numeric(tg$bias_jensen_truncgpd)
   r_wlik <- if (isTRUE(is.finite(out$ess) && out$ess > 0))
     out$ess / length(lw_post) else 1
   r_wlik <- max(min(r_wlik, 1), 1e-3)
-  r_infl <- .lb_truncgpd_rel_ess(log_lik, n_chains, log_w = lw_post)
+  if (is.null(r_infl))
+    r_infl <- .lb_truncgpd_rel_ess(log_lik, n_chains, log_w = lw_post)
   out$bias_tg <- if (is.finite(b)) -b / r_infl else NA_real_
   out$bias_tg_wlik <- if (is.finite(b)) -b / r_wlik else NA_real_
   out
@@ -238,17 +246,23 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 
 ## The post-MM check of one run. `ll_post = NULL` (no candidate paired
 ## with the weights) gives NA. With `gate_finite = TRUE` and a zero
-## post-MM weight (`lw_post = -Inf`), the check is fitted on the draws
-## with a finite log weight and one chain; see [.lb_mm_run_loo()].
+## post-MM weight (`lw_post = -Inf`), the Pareto fits of the check use
+## the draws with a finite log weight and one chain; see
+## [.lb_mm_run_loo()]. The relESS of the influence series always uses all
+## draws: a draw with zero weight has zero influence, and the chain
+## layout and the halves of a split step (`split = TRUE`) stay in place.
 #' @noRd
-.lb_mm_post_gate <- function(lw_post, ll_post, n_chains, gate_finite = FALSE) {
+.lb_mm_post_gate <- function(lw_post, ll_post, n_chains, gate_finite = FALSE,
+                             split = FALSE) {
   if (is.null(ll_post))
     return(list(k_F = NA_real_, bias_tg = NA_real_, bias_tg_wlik = NA_real_))
+  r_infl <- .lb_truncgpd_rel_ess(ll_post, n_chains, log_w = lw_post,
+                                 split = split)
   if (isTRUE(gate_finite) && !all(is.finite(lw_post))) {
     keep <- is.finite(lw_post)
-    return(.lb_mm_gate(lw_post[keep], ll_post[keep], 1L))
+    return(.lb_mm_gate(lw_post[keep], ll_post[keep], 1L, r_infl = r_infl))
   }
-  .lb_mm_gate(lw_post, ll_post, n_chains)
+  .lb_mm_gate(lw_post, ll_post, n_chains, r_infl = r_infl)
 }
 
 ## One [.lb_loo_moment_match()] call on one fold, plus the
@@ -261,7 +275,9 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 ## The `log_lik_i_upars` closure records every vector that it returns,
 ## so that [.lb_mm_select_loglik()] can find the log-likelihood that
 ## pairs with the post-MM weights. Returns `list(mm, lw_post, ll_post,
-## k_w, k_F, bias_tg, bias_tg_wlik)`; `ll_post` is NULL when no
+## split, k_w, k_F, bias_tg, bias_tg_wlik)`. `split` is TRUE when the
+## fold ends with the split step of loo, so that rows 1..floor(S/2) and
+## the other rows come from two proposals. `ll_post` is NULL when no
 ## candidate matched, and then `k_F`, `bias_tg` and `bias_tg_wlik` are NA.
 ##
 ## `gate_finite = TRUE` (both sources of `.lb_mm_source()`) fits the
@@ -295,8 +311,10 @@ LB_MM_TAIL_REFF <- c("one", "ess")
   lw_post <- .lb_mm_log_weights(mm, 1L)
   ll_post <- .lb_mm_select_loglik(seen, lw_post,
                                   as.numeric(mm$pointwise[1L, "elpd_loo"]))
-  gate <- .lb_mm_post_gate(lw_post, ll_post, n_chains, gate_finite)
-  list(mm = mm, lw_post = lw_post, ll_post = ll_post,
+  split_done <- isTRUE(attr(mm, "lb_split_done")[1L])
+  gate <- .lb_mm_post_gate(lw_post, ll_post, n_chains, gate_finite,
+                           split = split_done)
+  list(mm = mm, lw_post = lw_post, ll_post = ll_post, split = split_done,
        k_w = as.numeric(mm$diagnostics$pareto_k[1L]),
        k_F = as.numeric(gate$k_F), bias_tg = as.numeric(gate$bias_tg),
        bias_tg_wlik = as.numeric(gate$bias_tg_wlik))
@@ -667,14 +685,16 @@ LB_MM_TAIL_REFF <- c("one", "ess")
   out$bias_tg_wlik <- run$bias_tg_wlik
   ## `mcse` is the delta form of the influence series of the post-MM
   ## weights and the paired log-likelihood (`.lb_infl_mcse()`), the
-  ## convention of the pre-MM `mcse`. The shift does not change it. It
-  ## is NA when no log-likelihood pairs with the weights.
+  ## convention of the pre-MM `mcse`. After the split step, the variance
+  ## is the sum over the two halves ([.lb_split_infl_var()]). The shift
+  ## does not change it. It is NA when no log-likelihood pairs with the
+  ## weights.
   ## `mcse_loopkg` is loo's value as returned: loo already corrects it with
   ## its own r_eff of the fold (`mcse_elpd(..., r_eff = r_eff_i)` inside
   ## `loo_moment_match_i`).
   mcse_infl <- if (is.null(run$ll_post)) NA_real_
     else .lb_infl_mcse(run$ll_post, n_chains = n_chains,
-                       log_w = run$lw_post)$mcse
+                       log_w = run$lw_post, split = isTRUE(run$split))$mcse
   out$mm <- list(
     elpd = as.numeric(mm$pointwise[1L, "elpd_loo"]) + shift,
     mcse = as.numeric(mcse_infl),

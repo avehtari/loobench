@@ -561,6 +561,75 @@ test_that("a fold where the moment-matching trigger does not fire passes through
                tolerance = 1e-12)
 })
 
+test_that("brute_mm uses the relESS by halves after the iwmm split step", {
+  p <- lb_pair(S = 800L)
+  y <- 1.4
+  ll_mat <- matrix(lb_toy_loglik(p$fold$upars, y), ncol = 1L)
+  fold <- lb_norm_bundle(p$fold, target = 1L, log_lik = ll_mat)
+  full <- lb_norm_bundle(p$full,
+                         log_lik = matrix(lb_toy_loglik(p$full$upars, y),
+                                          ncol = 1L))
+  ad <- lb_pair_adapter(fold, n_obs = 1L,
+                        log_lik_upars = function(bundle, obs_idx)
+                          function(upars, sum_obs = TRUE)
+                            lb_toy_loglik(as.matrix(upars), y))
+  spec <- resolve_model("sleep")
+  ## A fixed result of the split step: the two halves of the draws come
+  ## from two proposals (shifted means, different weights), so their mean
+  ## influences differ.
+  S <- nrow(p$fold$upars)
+  half2 <- seq_len(S)[-seq_len(S / 2)]
+  draws <- p$fold$upars
+  draws[, 2L] <- 0.1 * draws[, 2L]
+  draws[half2, 1L] <- draws[half2, 1L] + 1.5
+  set.seed(5L)
+  lw <- c(stats::rnorm(S / 2, 0, 0.2), stats::rnorm(S / 2, 0.8, 0.2))
+  lw <- lw - matrixStats::logSumExp(lw)
+  ll <- lb_toy_loglik(draws, y)
+  res <- list(draws = draws, log_weights = lw,
+              expectation = exp(matrixStats::logSumExp(lw + ll)),
+              diagnostics = list(pareto_k = 0.3, pareto_kf = 0.3))
+  ll_at <- function(u) lb_toy_loglik(as.matrix(u), y)
+  run_with <- function(split) {
+    testthat::local_mocked_bindings(
+      .lb_iwmm_run = function(...) list(res = res, split = split,
+                                        error = NA_character_))
+    est_brute_mm(ad, spec, full, 1L, list(bias_gate = -1), 1L,
+                 lb_sampling4, memo_new())
+  }
+  sp <- run_with(TRUE)
+  no <- run_with(FALSE)
+  expect_equal(sp$mcse_brute_mmraw,
+               .lb_mcse_iwmm(res, ll_at, 4L, split = TRUE), tolerance = 1e-12)
+  expect_equal(no$mcse_brute_mmraw, .lb_mcse_iwmm(res, ll_at, 4L),
+               tolerance = 1e-12)
+  expect_lt(sp$mcse_brute_mmraw, no$mcse_brute_mmraw)
+  expect_equal(sp$rel_ess_truncgpd_brute_mmraw,
+               .lb_truncgpd_rel_ess(ll, 4L, log_w = lw, split = TRUE),
+               tolerance = 1e-12)
+  expect_gt(sp$rel_ess_truncgpd_brute_mmraw, no$rel_ess_truncgpd_brute_mmraw)
+  ## The elpd and the log-normal variant do not depend on the split flag.
+  expect_identical(sp$elpd_brute_mmraw, no$elpd_brute_mmraw)
+  expect_identical(sp$mcse_brute_mmraw_lognormal, no$mcse_brute_mmraw_lognormal)
+})
+
+test_that(".lb_iwmm_run reports the accepted split value", {
+  skip_if_not_installed("iwmm")
+  p <- lb_pair(S = 800L)
+  y <- 1.4
+  ll_at <- function(u) lb_toy_loglik(as.matrix(u), y)
+  lp <- function(draws, ...) apply(as.matrix(draws), 1L, function(x)
+    p$fold$fit$log_prob(unconstrained_variables = x))
+  cfg <- list(k_threshold = 0.5, cov_transform = TRUE, split = c(TRUE, FALSE))
+  set.seed(101L)
+  expect_true(.lb_iwmm_run(p$fold$upars, lp, ll_at, cfg)$split)
+  cfg$split <- FALSE
+  set.seed(101L)
+  r <- .lb_iwmm_run(p$fold$upars, lp, ll_at, cfg)
+  expect_false(is.null(r$res))
+  expect_false(r$split)
+})
+
 test_that("the memoized brute-force fold keeps its bounds for the draws sidecar", {
   p <- lb_pair(S = 800L)
   y <- 1.4

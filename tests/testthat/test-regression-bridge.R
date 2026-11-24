@@ -240,6 +240,12 @@ test_that(".lb_mcse_iwmm and .lb_iwmm_k give the stored values", {
                     REG_MODULE, "mcse_iwmm")
   expect_regression(.lb_mcse_iwmm(res, ll_at, 4L), REG_MODULE,
                     "mcse_iwmm_delta")
+  ## `res` comes from the split step, so the production form is the one
+  ## with `split = TRUE`. On this toy the halves differ little, so the two
+  ## values are close; test-est-bridge.R checks the split form on halves
+  ## that differ.
+  expect_regression(.lb_mcse_iwmm(res, ll_at, 4L, split = TRUE), REG_MODULE,
+                    "mcse_iwmm_delta_split")
   expect_regression(.lb_iwmm_k(res, "pareto_k"), REG_MODULE, "iwmm_k")
   expect_regression(.lb_iwmm_k(res, "pareto_kf"), REG_MODULE, "iwmm_kf")
   expect_regression(log(as.numeric(res$expectation)), REG_MODULE,

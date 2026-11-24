@@ -825,11 +825,14 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ##
 ## `form = "delta"` (the default) is [.lb_infl_mcse()]: the delta form
 ## with the `r_eff` of the influence series, clipped to `[1e-3, 1]`.
+## `split = TRUE` (draws of the iwmm split step) sums the variance over
+## the two halves of the draws ([.lb_split_infl_var()]). The `lognormal`
+## form ignores `split`: its `r_eff` uses the chains of all draws.
 ## `form = "lognormal"` is loo Eq. 6 with the log-normal moment match and
 ## the `r_eff` of `log_g` ([.lb_dup_mcse_weighted_lme()]).
 #' @noRd
 .lb_mcse_iwmm <- function(res, log_lik_at, n_chains = 1L,
-                          form = c("delta", "lognormal")) {
+                          form = c("delta", "lognormal"), split = FALSE) {
   form <- match.arg(form)
   if (is.null(res$draws) || is.null(res$log_weights)) return(NA_real_)
   log_g <- tryCatch(as.numeric(log_lik_at(res$draws)), error = function(e) NULL)
@@ -871,13 +874,16 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   if (identical(form, "lognormal"))
     return(.lb_dup_mcse_weighted_lme(log_g, w = w, n_chains = n_ch))
   if (n_ch < 1L || length(log_g) %% n_ch != 0L) n_ch <- 1L
-  .lb_infl_mcse(log_g, w = w, n_chains = n_ch)$mcse
+  .lb_infl_mcse(log_g, w = w, n_chains = n_ch, split = split)$mcse
 }
 
 ## The iwmm call itself, on prepared inputs: expectation-only moment
 ## matching, `log_expectation_fun = TRUE`, and the split sequence: try
 ## `split = TRUE` first, then `split = FALSE`, and accept the first
-## finite positive expectation.
+## finite positive expectation. Returns `list(res, split, error)`.
+## `split` is TRUE when the accepted result comes from `split = TRUE`:
+## then rows 1..floor(S/2) of `res$draws` come from one transformation
+## and the other rows from another.
 #' @noRd
 .lb_iwmm_run <- function(upars, log_prob_prop, log_lik_at, cfg) {
   ## A missing `iwmm` is a configuration defect, not a per-fold MM
@@ -893,6 +899,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
                 "checkout to the cluster."), call. = FALSE)
   err <- NA_character_
   res <- NULL
+  split_used <- FALSE
   for (sp in cfg$split) {
     r <- tryCatch(
       iwmm::moment_match(
@@ -911,15 +918,16 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
     if (!is.null(r) && !is.null(r$expectation) && is.finite(r$expectation) &&
           r$expectation > 0) {
       res <- r
+      split_used <- isTRUE(sp)
       break
     }
   }
   if (is.null(res))
-    return(list(res = NULL,
+    return(list(res = NULL, split = FALSE,
                 error = if (is.na(err))
                           "moment_match returned a non-finite expectation"
                         else err))
-  list(res = res, error = NA_character_)
+  list(res = res, split = split_used, error = NA_character_)
 }
 
 ## The moment-matching trigger of `brute_mm`, per fold. See "THE
@@ -1009,15 +1017,18 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   ## i.e. `log_weights + log_lik` at the post-MM draws, with `p_max = Inf`
   ## and no hybrid bound: the weight has no upper bound. Its relESS is
   ## that of the influence series of the weighted estimate (the iwmm
-  ## weights and the post-MM log-likelihood).
+  ## weights and the post-MM log-likelihood), by halves after the split
+  ## step.
   tg_mm <- if (!is.null(ll_mm) && length(ll_mm) == length(res$log_weights))
     .lb_bf_truncgpd(as.numeric(res$log_weights) + ll_mm,
                     r_eff = .lb_truncgpd_rel_ess(
                       ll_mm, base$n_chains,
-                      log_w = as.numeric(res$log_weights)))
+                      log_w = as.numeric(res$log_weights),
+                      split = isTRUE(run$split)))
   else .lb_bf_truncgpd(numeric(0), r_eff = NA_real_)
   out$mm <- list(elpd = log(as.numeric(res$expectation)),
-                 mcse = .lb_mcse_iwmm(res, ll_at_mm, base$n_chains),
+                 mcse = .lb_mcse_iwmm(res, ll_at_mm, base$n_chains,
+                                      split = isTRUE(run$split)),
                  mcse_lognormal = .lb_mcse_iwmm(res, ll_at_mm, base$n_chains,
                                                 form = "lognormal"),
                  mcse_truncgpd = tg_mm$mcse, bias_truncgpd = tg_mm$bias,

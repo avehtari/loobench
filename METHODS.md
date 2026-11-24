@@ -1,6 +1,6 @@
 # loobench methods
 
-Last updated: 2026-11-20
+Last updated: 2026-11-24
 
 This document defines every estimator of the R package `loobench`.
 For each method it gives the definition, the fit that the method
@@ -150,6 +150,27 @@ Values from identical draws agree to 1e-12 or better.
   divides `S`.  When the chain count does not divide `S`, the IJ total
   uses `r_eff = 1` and the fold MCSE the one-chain ESS: the two use
   different `r_eff` conventions.
+- MCSE after the split step of moment matching (`psis_mm`,
+  `psis_mm_int_<m>`, `brute_mm`): with `split = TRUE`, rows
+  `1..⌊S/2⌋` and the other rows come from two proposals (loo: the
+  transformed and the original draws; iwmm: two transformations).  The
+  weights refer to the mixture of the two, so the estimate is
+  stratified with two strata.  The difference between the mean
+  influences of the halves is not Monte Carlo variance.  A by-chain ESS
+  of the whole series counts it as between-chain variance and gives a
+  relESS near the lower clip.  The variance is therefore
+  `v = Σ_h Σ_{s∈h} (L_s − L̄_h)² / r_h`, with `r_h = ESS_basic` of half
+  `h` divided by its length, clipped to `[1e-3, 1]`.  With an even `S`
+  and an even chain count, each half has `n_chains / 2` whole chains;
+  otherwise each half counts as one chain.  The MCSE is `sqrt(v)`.  A
+  caller that needs one relESS (the truncated-GPD MCSE and the Jensen
+  term) uses `r_eff = c2 / v`, clipped to `[1e-3, 1]`.  `r_eff` can be
+  above 1 before the clip, because the strata remove the between-half
+  part; the clip at 1 makes it conservative.  The subtraction of the
+  half means also removes a real difference between the chains of the
+  two halves.  The convergence diagnostics of the full fit must find
+  that case.  The `_lognormal` and `_wlik` variant columns use the
+  chains of all draws and not the halves.
 - MCSE variant columns, each with its own `r_eff`:
   - `mcse_<id>_loopkg` (PSIS family): the MCSE of the loo package.  The
     `r_eff = 1` loo plug-in is mapped back to the relative variance,
@@ -406,7 +427,10 @@ Post-MM diagnostics (§10.1):
   `+ mcse_tg² / (2 r_eff)`.  `r_eff` is the influence r_eff of the
   post-MM weighted estimate (§1.4): `ESS_basic(L) / S` by chains of
   `L_s = w_s (g_s / p̂ − 1)` with the post-MM weights and the paired
-  log-likelihood, clipped to `[1e-3, 1]`.  It is `NA` when no
+  log-likelihood, clipped to `[1e-3, 1]`; after the split step, the
+  `r_eff = c2 / v` of the halves (§1.4).  It uses all draws, also the
+  draws with zero weight (zero influence), so that the chains and the
+  halves stay in place.  It is `NA` when no
   log-likelihood pairs with the post-MM weights.  The variant
   `bias_jensen_truncgpd_psis_mm_wlik` divides by
   `ESS_mean(w_s p(y | θ_s)) / S` instead.
@@ -707,7 +731,8 @@ an exact value.
   `bias_jensen_truncgpd_brute_mmraw_sdiv`, `mcse_truncgpd_brute_mmraw`,
   `mcse_truncgpd_brute_mmraw_sdiv`, `k_truncgpd_brute_mmraw`,
   `rel_ess_truncgpd_brute_mmraw`.  The relESS of the post-MM pair is
-  that of the influence series of the weighted (post-MM) estimate.  The audit reads the `brute` columns of
+  that of the influence series of the weighted (post-MM) estimate, by
+  halves after the iwmm split step (§1.4).  The audit reads the `brute` columns of
   the same arm for the folds without MM.
 
 ### 7.3 `brute_mmraw` (derived audit row)
@@ -1310,7 +1335,8 @@ generalized Pareto distribution (GPD), truncated at a finite point
 influence series of the estimate (§1.4) as an iterations × chains
 matrix.  For a plain mean `L` is linear in the likelihood values, so
 relESS is their relative by-chain ESS.  For the post-MM summand of
-`brute_mm` `L` is the influence series of the weighted estimate.  A
+`brute_mm` `L` is the influence series of the weighted estimate; after
+the iwmm split step, relESS is the `c2 / v` of the halves (§1.4).  A
 chain count that does not divide `S` gives one chain.  relESS divides
 the draw count only in the variance: `M`, `τ_M` and the higher-order
 Jensen fields use `S`.  The argument `r_eff` of `truncgpd_mcse()`

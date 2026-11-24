@@ -588,3 +588,65 @@ test_that("mm_gate_diagnostics guards bad input", {
   expect_false(is.na(out2$k_w))
   expect_true(is.na(out2$k_F))
 })
+
+test_that(".lb_infl_mcse with split sums the variance over the two halves", {
+  ## Two halves with different distributions, as after the split step of
+  ## moment matching. Each half has independent draws.
+  set.seed(11)
+  S <- 4000L
+  lw <- c(stats::rnorm(S / 2, 0, 0.3), stats::rnorm(S / 2, 0.5, 0.3))
+  ll <- c(stats::rnorm(S / 2, -1, 0.5), stats::rnorm(S / 2, -2, 0.5))
+  w <- exp(lw - max(lw))
+  w <- w / sum(w)
+  g <- exp(ll - max(ll))
+  L <- w * (g / sum(w * g) - 1)
+  rel <- function(x, n_ch) {
+    e <- posterior::ess_basic(matrix(x, ncol = n_ch)) / length(x)
+    max(min(e, 1), 1e-3)
+  }
+  half <- seq_len(S / 2)
+  var_split <- function(n_ch)
+    sum((L[half] - mean(L[half]))^2) / rel(L[half], n_ch) +
+      sum((L[-half] - mean(L[-half]))^2) / rel(L[-half], n_ch)
+  ## Four chains: each half has two chains.
+  out <- .lb_infl_mcse(ll, n_chains = 4L, log_w = lw, split = TRUE)
+  v4 <- var_split(2L)
+  expect_equal(out$mcse, sqrt(v4), tolerance = 1e-12)
+  expect_equal(out$c2, sum(L^2), tolerance = 1e-12)
+  expect_equal(out$r_eff, max(min(sum(L^2) / v4, 1), 1e-3), tolerance = 1e-12)
+  ## Without split, the by-chain ESS counts the difference of the half
+  ## means as between-chain variance and gives a relESS near the clip.
+  plain <- .lb_infl_mcse(ll, n_chains = 4L, log_w = lw)
+  expect_lt(plain$r_eff, 0.01)
+  expect_lt(out$mcse, plain$mcse / 10)
+  ## An odd chain count puts the half boundary inside a chain: each half
+  ## counts as one chain.
+  expect_equal(.lb_infl_mcse(ll, n_chains = 5L, log_w = lw, split = TRUE)$mcse,
+               sqrt(var_split(1L)), tolerance = 1e-12)
+  ## The relESS of the truncGPD paths is the same clipped value.
+  expect_equal(.lb_truncgpd_rel_ess(ll, 4L, log_w = lw, split = TRUE),
+               out$r_eff, tolerance = 1e-12)
+  ## An odd draw count splits at floor(S/2), as loo and iwmm do; each
+  ## half counts as one chain.
+  infl_of <- function(ll, lw) {
+    w <- exp(lw - max(lw))
+    w <- w / sum(w)
+    g <- exp(ll - max(ll))
+    w * (g / sum(w * g) - 1)
+  }
+  var_of <- function(L, h, n_ch)
+    sum((L[h] - mean(L[h]))^2) / rel(L[h], n_ch) +
+      sum((L[-h] - mean(L[-h]))^2) / rel(L[-h], n_ch)
+  Lo <- infl_of(ll[-1L], lw[-1L])
+  expect_equal(.lb_infl_mcse(ll[-1L], n_chains = 1L, log_w = lw[-1L],
+                             split = TRUE)$mcse,
+               sqrt(var_of(Lo, seq_len((S - 1L) %/% 2L), 1L)),
+               tolerance = 1e-12)
+  ## A zero weight gives zero influence; the draw stays in its half.
+  lw0 <- lw
+  lw0[c(1L, S)] <- -Inf
+  L0 <- infl_of(ll, lw0)
+  expect_identical(L0[c(1L, S)], c(0, 0))
+  expect_equal(.lb_infl_mcse(ll, n_chains = 4L, log_w = lw0, split = TRUE)$mcse,
+               sqrt(var_of(L0, half, 2L)), tolerance = 1e-12)
+})

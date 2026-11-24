@@ -1,6 +1,6 @@
 # loobench glossary
 
-Last updated: 2026-11-20
+Last updated: 2026-11-24
 
 This document defines the terms of the `loobench` package and every
 column of its per-fold result frames and of its audit table.  The
@@ -237,7 +237,7 @@ trigger read the default columns.
 | `mcse_truncgpd_brute_mmraw` | truncGPD MCSE of the post-MM summand; NA where MM did not run. | `brute_mm` (row `brute_mmraw`) |
 | `mcse_truncgpd_brute_sdiv`, `mcse_truncgpd_brute_hybrid_sdiv`, `mcse_truncgpd_brute_mmraw_sdiv` | The truncGPD MCSEs with the divisor `S` instead of `S relESS`. | `brute`, `brute_mm` |
 | `rel_ess_truncgpd_brute` | relESS of the truncGPD pair: `(mcse_truncgpd_brute_sdiv / mcse_truncgpd_brute)^2`. | `brute` |
-| `rel_ess_truncgpd_brute_mmraw` | relESS of the post-MM truncGPD pair (influence series of the weighted estimate); NA where MM did not run. | `brute_mm` (row `brute_mmraw`) |
+| `rel_ess_truncgpd_brute_mmraw` | relESS of the post-MM truncGPD pair (influence series of the weighted estimate; by halves after the iwmm split step, METHODS.md §1.4); NA where MM did not run. | `brute_mm` (row `brute_mmraw`) |
 | `mm_brute_mm_applied` | `TRUE` when the moment-matching trigger fired and the post-MM check passed. | `brute_mm` |
 
 For the folds without MM, the audit reads the `brute` columns of the
