@@ -499,6 +499,46 @@ test_that("an NA fold MCSE is counted, and an MCSE patch file fills it", {
   expect_error(load_sweep(dir), "not mcse_ columns")
 })
 
+test_that("a post-MM patch can set the psis_mm Jensen columns to NA, no other column", {
+  dir <- withr::local_tempdir()
+  df <- data.frame(rep_id = 1L, fold = 1:2,
+                   mcse_psis_mm = c(0.5, 0.6),
+                   bias_jensen_truncgpd_psis = c(0.01, 0.02),
+                   bias_jensen_truncgpd_psis_mm = c(0.12, 0.2),
+                   bias_jensen_truncgpd_psis_mm_wlik = c(0.13, 0.21),
+                   bias_jensen_truncgpd_psis_mm_int_qu = c(0.3, 0.4),
+                   bias_jensen_truncgpd_psis_mm_int_qu_wlik = c(0.31, 0.41))
+  pf <- file.path(dir, "_postmm_patch.rds")
+  patch <- data.frame(rep_id = 1L, fold = c(1L, 2L),
+                      column = c("bias_jensen_truncgpd_psis_mm",
+                                 "bias_jensen_truncgpd_psis_mm_int_qu"),
+                      old = c(0.12, 0.4), value = NA_real_,
+                      stringsAsFactors = FALSE)
+  saveRDS(patch, pf)
+  expect_output(dp <- .lb_apply_postmm_patch(df, dir), "2 finite post-MM Jensen")
+  expect_identical(attr(dp, "postmm_patched"), 2L)
+  expect_true(is.na(dp$bias_jensen_truncgpd_psis_mm[1L]))
+  expect_true(is.na(dp$bias_jensen_truncgpd_psis_mm_int_qu[2L]))
+  expect_identical(dp$bias_jensen_truncgpd_psis_mm[2L], 0.2)
+  ## Every other column, and Inf or NaN in the Jensen column, still stop
+  ## the load.
+  for (cl in c("mcse_psis_mm", "bias_jensen_truncgpd_psis",
+               "bias_jensen_truncgpd_psis_mm_wlik",
+               "bias_jensen_truncgpd_psis_mm_int_qu_wlik")) {
+    bad <- patch[1L, ]
+    bad$column <- cl
+    bad$old <- df[[cl]][1L]
+    saveRDS(bad, pf)
+    expect_error(.lb_apply_postmm_patch(df, dir), "not finite", info = cl)
+  }
+  for (v in c(Inf, NaN)) {
+    bad <- patch[1L, ]
+    bad$value <- v
+    saveRDS(bad, pf)
+    expect_error(.lb_apply_postmm_patch(df, dir), "not finite", info = format(v))
+  }
+})
+
 test_that("a post-MM patch file replaces stored values that match `old`", {
   root <- audit_toy_root()
   dir <- resume_dir_for(resolve_model("sleep"), 400L, root = root)

@@ -380,9 +380,16 @@
 ## stops the load: the patch belongs to other per-rep files. A row whose
 ## (rep, fold) is not in the frame, a duplicated (rep, fold, column) and
 ## a value that is not finite where `old` is finite also stop the load.
+## Exception: the post-MM Jensen columns of `psis_mm` and
+## `psis_mm_int_<m>` (`.LB_POSTMM_NA_OK_COLS`) can become NA (not NaN).
+## The audit does not read them. When the post-MM summand is constant on
+## its largest draws, the GPD fit of the tail gives k = Inf, and the bias
+## is NA. The `_wlik` variant columns are not in the exception. The
+## loader logs the number of such rows and the first one.
 ## The number of replaced values is the attribute `postmm_patched`.
 .LB_POSTMM_PATCH_FILE <- "_postmm_patch.rds"
 .LB_POSTMM_PATCH_COLS <- "^(mcse_|bias_jensen_truncgpd_|rel_ess_truncgpd_)"
+.LB_POSTMM_NA_OK_COLS <- "^bias_jensen_truncgpd_psis_mm(_int_(an|la|qu))?$"
 
 ## `reps_in_frame = TRUE` uses only the rows of the reps that `df` holds,
 ## for a caller that reads one per-rep file at a time.
@@ -412,7 +419,15 @@
     stop(sprintf("load_sweep(%s): %s has %d duplicated (rep_id, fold, column) row(s), first %s %s",
                  dir, .LB_POSTMM_PATCH_FILE, sum(dup), key_p[which(dup)[1L]],
                  p$column[which(dup)[1L]]))
-  lost <- is.finite(as.numeric(p$old)) & !is.finite(as.numeric(p$value))
+  v <- as.numeric(p$value)
+  lost <- is.finite(as.numeric(p$old)) & !is.finite(v)
+  na_ok <- lost & is.na(v) & !is.nan(v) &
+    grepl(.LB_POSTMM_NA_OK_COLS, as.character(p$column))
+  if (any(na_ok))
+    lb_log("load_sweep(%s): %s sets %d finite post-MM Jensen value(s) to NA (no GPD fit of the tail), first %s %s",
+           dir, .LB_POSTMM_PATCH_FILE, sum(na_ok), key_p[which(na_ok)[1L]],
+           p$column[which(na_ok)[1L]])
+  lost <- lost & !na_ok
   if (any(lost))
     stop(sprintf("load_sweep(%s): %s replaces %d finite value(s) with a value that is not finite, first %s %s",
                  dir, .LB_POSTMM_PATCH_FILE, sum(lost), key_p[which(lost)[1L]],
@@ -501,8 +516,13 @@
 #' `old`, `value`) replaces post-MM MCSE, bias and relESS values
 #' (`mcse_*`, `bias_jensen_truncgpd_*`, `rel_ess_truncgpd_*`) with values
 #' recomputed from refits with the same seeds. A row applies only when
-#' the stored value equals `old`; another value stops the load. The
-#' loader applies this file before the MCSE patch file.
+#' the stored value equals `old`; another value stops the load. A value
+#' that is not finite where `old` is finite also stops the load, except
+#' NA (not NaN) in `bias_jensen_truncgpd_psis_mm` and
+#' `bias_jensen_truncgpd_psis_mm_int_<m>`. The audit does not read these
+#' columns. When the post-MM summand is constant on its largest draws,
+#' the GPD fit of the tail gives k = Inf, and the bias is NA.
+#' The loader applies this file before the MCSE patch file.
 #'
 #' # The fold MCSE form
 #'

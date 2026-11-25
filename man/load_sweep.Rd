@@ -52,8 +52,13 @@ An optional \verb{_postmm_patch.rds} (columns \code{rep_id}, \code{fold}, \code{
 \code{old}, \code{value}) replaces post-MM MCSE, bias and relESS values
 (\verb{mcse_*}, \verb{bias_jensen_truncgpd_*}, \verb{rel_ess_truncgpd_*}) with values
 recomputed from refits with the same seeds. A row applies only when
-the stored value equals \code{old}; another value stops the load. The
-loader applies this file before the MCSE patch file.
+the stored value equals \code{old}; another value stops the load. A value
+that is not finite where \code{old} is finite also stops the load, except
+NA (not NaN) in \code{bias_jensen_truncgpd_psis_mm} and
+\verb{bias_jensen_truncgpd_psis_mm_int_<m>}. The audit does not read these
+columns. When the post-MM summand is constant on its largest draws,
+the GPD fit of the tail gives k = Inf, and the bias is NA.
+The loader applies this file before the MCSE patch file.
 }
 
 \section{The fold MCSE form}{

@@ -526,6 +526,13 @@ value in that rep.
   `bias_jensen_truncgpd_*`, `rel_ess_truncgpd_*`) with values
   recomputed from refits with the same seeds.  A row applies only when
   the stored value equals `old`; another stored value stops the load.
+  A new value that is not finite where `old` is finite also stops the
+  load, except NA (not NaN) in `bias_jensen_truncgpd_psis_mm` and
+  `bias_jensen_truncgpd_psis_mm_int_<m>`.  The audit does not read
+  these columns.  When the post-MM summand is constant on its largest
+  draws, the GPD fit of the tail gives k = Inf, and the bias is NA.
+  The patch does not change the `_wlik` variant columns; on a patched
+  fold they keep the stored value.
   `load_sweep()` applies it before the MCSE patch file.  A patch that
   does not fit its arm stops `audit_table()` too, so the audit does not
   score the method from another arm.  The patch acts only on the arm
