@@ -61,9 +61,10 @@
 ##
 ## ── THIS METHOD NEEDS A CmdStan THAT HAS `laplace_latent_solve_tol` ──
 ##
-## The GQ shells call `laplace_latent_solve_tol`. Stock CmdStan builds do
-## not have it: 2.40.0-rc0 with stanc3 v2.39.0-15 does not, a build with
-## stanc3 b96c001 does. With the wrong build the model does not compile.
+## The GQ shells call `laplace_latent_solve_tol`. CmdStan 2.40.0 and later
+## have it; 2.39.0 and older do not. With an older build the model does
+## not compile. A directory name does not give the version: check
+## `stanc --version`.
 ## `.lb_isc_compile()` re-raises the compile error with the build
 ## requirement and has no fallback. A silent fallback would let a sweep
 ## exit 0 without the correction.
@@ -532,9 +533,9 @@ isc_combine_replicates <- function(rep_arr, ess_isc, cfg,
 ## reshaped into the (iter, chain, parameter) array CmdStan expects.
 ##
 ## `chains > 1` is safe only on a CmdStan whose standalone GQ seeds the
-## RNG of each chain with its chain id. A stock build seeds every chain
-## identically and returns perfectly correlated inner weights. The
-## default ISC configuration uses `chains = 1`.
+## RNG of each chain with its chain id. A CmdStan without this fix seeds
+## every chain identically and returns perfectly correlated inner
+## weights. The default ISC configuration uses `chains = 1`.
 #' @noRd
 .lb_isc_fitted_params <- function(spec, bundle, cfg,
                                   who = "est_psis_int_la_isc",
@@ -555,8 +556,8 @@ isc_combine_replicates <- function(rep_arr, ess_isc, cfg,
   nch <- if (cfg$chains > 1L && (s %% cfg$chains) == 0L) cfg$chains else 1L
   if (nch > 1L)
     lb_log(paste0("isc GQ %s: chains = %d. This needs a CmdStan with the ",
-                  "standalone-GQ chain-id RNG fix; a stock build gives ",
-                  "perfectly correlated inner weights."),
+                  "standalone-GQ chain-id RNG fix; a CmdStan without it ",
+                  "gives perfectly correlated inner weights."),
            resolve_model(spec)$id, nch)
   per <- s %/% nch
   arr <- array(NA_real_, dim = c(per, nch, ncol(par_mat)),
@@ -575,10 +576,11 @@ isc_combine_replicates <- function(rep_arr, ess_isc, cfg,
                             bundle_kind = "full fit") {
   tryCatch(compile_model(path), error = function(e)
     stop(sprintf(paste0("%s(%s, %s): %s did not compile. This ",
-                        "shell calls laplace_latent_solve_tol, which only ",
-                        "some CmdStan builds have (a stock build does NOT). ",
-                        "Check `stanc --version` before ",
-                        "you re-run; there is no R-engine fallback. (%s)"),
+                        "shell calls laplace_latent_solve_tol, which needs ",
+                        "CmdStan 2.40.0 or later (2.39.0 and older do NOT ",
+                        "have it; a directory name does not give the ",
+                        "version). Check `stanc --version` before you ",
+                        "re-run; there is no R-engine fallback. (%s)"),
                  who, resolve_model(spec)$id, bundle_kind, basename(path),
                  conditionMessage(e))))
 }

@@ -1,9 +1,9 @@
 ## test-est-isc.R --- `psis_int_la_isc`, the split-RQMC ISC correction.
 ##
 ## The estimator runs a `*_la_isc_gq_ext.stan` shell as standalone
-## generated quantities. The shell needs a CmdStan build with
-## `laplace_latent_solve_tol`, and a default CmdStan does not have one.
-## This file tests all steps except the compile and the GQ run:
+## generated quantities. The shell needs `laplace_latent_solve_tol`
+## (CmdStan 2.40.0 or later). This file tests all steps except the
+## compile and the GQ run:
 ##
 ##   1. availability: the six `la` cells resolve to their shell, the
 ##      other 21 cells refuse;

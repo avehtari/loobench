@@ -161,7 +161,9 @@ A cell is one `model_entry()` in `MODEL_REGISTRY`
    - `int`: the integrate-loo program (generated quantities only) of
      the `*_int_<m>` methods.  A cell with it must declare
      `integration`; a LOO cell declares one mode.
-   - `isc`: the ISC shell of `psis_int_la_isc`.
+   - `isc`: the ISC shell of the `*_la_isc` methods (`psis_int_la_isc`,
+     `psis_mm_int_la_isc`, `brute_int_la_isc`, `mixis_int_la_isc`,
+     `mixis_bal_int_la_isc`).
    - `marg`: a fitted marginal model (`psis_marg` on a LOO cell;
      `brute_marg`, `mlbridge_marg`, `cvbridge_marg` on a LOGO cell).
 

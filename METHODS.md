@@ -794,8 +794,8 @@ named by role:
 | role | program | methods |
 |---|---|---|
 | `mixis` | mixture program | `mixis`, `mixis_bal`; their fits also serve `mixis_*int_*` |
-| `int` | integrate-loo (GQ only) | `psis_int_*`, `psis_mm_int_*`, `brute_int_*`, `mixis_*int_*` |
-| `isc` | ISC shell of the cell | `psis_int_la_isc` |
+| `int` | integrate-loo (GQ only) | `psis_int_*`, `psis_mm_int_*`, `brute_int_*`, `mixis_*int_*` (not `*_la_isc`) |
+| `isc` | ISC shell of the cell | `psis_int_la_isc`, `psis_mm_int_la_isc`, `brute_int_la_isc`, `mixis_*int_la_isc` |
 | `marg` | fitted marginal model | `psis_marg` (LOO); `brute_marg`, `*bridge_marg` (LOGO) |
 
 - `mixis`: when the role exists, `adapter_opts$mixis_mode` defaults to
@@ -899,8 +899,8 @@ the MCSE of integrated PSIS is about 2 times too small.
   adds `s² / (2r)` on the log scale.  `s²` is the sample variance of
   the `r` log estimates.
 - Fit: full fit plus a GQ pass of the cell's ISC shell.  The shell
-  needs a CmdStan build that provides `laplace_latent_solve_tol`.  The
-  only engine is Stan; there is no fallback.
+  needs `laplace_latent_solve_tol`, which CmdStan 2.40.0 and later
+  provide.  The only engine is Stan; there is no fallback.
 - MCSE: the PSIS MCSE of §3.1 on the corrected matrix.  Cell total:
   `mcse_psis_int_la_isc_ij`.  At 100 reps, the IJ / realized-SD ratio
   is 0.95 to 1.01, against 0.67 to 0.78 for the RSS.

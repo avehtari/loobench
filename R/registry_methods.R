@@ -107,10 +107,12 @@ METHOD_COLUMN_PREFIXES <- c("elpd_", "mcse_", "k_", "k_w_", "k_F_",
 ## chain. The engine is Stan only: an unavailable engine is an error, and
 ## there is no silent R fallback.
 ##
-## The four ISC methods (`psis_int_la_isc`, `brute_int_la_isc`,
-## `mixis_int_la_isc`, `mixis_bal_int_la_isc`) share this one object, so
-## their inner correction cannot drift apart. `.lb_isc_config()` reads it
-## through `METHOD_REGISTRY$psis_int_la_isc$config`.
+## Five ISC methods use this one object: `psis_int_la_isc`,
+## `brute_int_la_isc`, `mixis_int_la_isc` and `mixis_bal_int_la_isc` as
+## their `config`, and `psis_mm_int_la_isc` through
+## `METHOD_REGISTRY$psis_int_la_isc$config`. So their inner correction is
+## always the same. `.lb_isc_config()` reads it through
+## `METHOD_REGISTRY$psis_int_la_isc$config`.
 #' @noRd
 .LB_ISC_METHOD_CONFIG <- list(mode = "la", mis = 64L, qmc = 2L, nu = 0,
                               chains = 1L, r = 2L, split = 1L, splitvar = 2L,

@@ -116,7 +116,8 @@ LB_QUEUE_SESSION_MAX <- 30L
 ## last line of the log, and a master log of many megabytes is read at
 ## every poll.
 LB_QUEUE_LOG_TAIL_BYTES <- 65536L
-## The one method whose Stan program needs the patched CmdStan.
+## The ISC method that gets the walltime floor ([queue_row_isc_floor()]).
+## The other ISC methods ([queue_isc_ids()]) get the ISC CmdStan only.
 LB_QUEUE_ISC_METHOD <- "psis_int_la_isc"
 ## The walltime floor of `queue_plan_row()`. It applies to a reference
 ## row at S >= 16000 (the registry time is the S = 4000 figure) and to
@@ -343,8 +344,9 @@ queue_parse_args <- function(argv) {
        ## environment and stops when no site is given.
        site = if (given("--site")) val("--site") else "",
        site_file = if (given("--site-file")) val("--site-file") else "",
-       ## A CmdStan build with `laplace_latent_solve_tol` for the rows of
-       ## `psis_int_la_isc`; "" passes no `--cmdstan` to those masters.
+       ## A CmdStan with `laplace_latent_solve_tol` (2.40.0 or later) for
+       ## the rows of the ISC methods; "" passes no `--cmdstan` to those
+       ## masters.
        cmdstan_isc = if (given("--cmdstan-isc")) val("--cmdstan-isc") else "",
        order = order,
        include_nondefault = given("--include-nondefault"),
@@ -643,23 +645,51 @@ queue_row_all_folds <- function(row, ids = character(0)) {
   isTRUE(reg) || queue_row_ij_mcse(row)
 }
 
-#' Does this row need the patched CmdStan and the 24 h walltime floor?
+#' The ids of the ISC methods
 #'
-#' [LB_QUEUE_ISC_METHOD] has a Stan program that only the patched
-#' CmdStan compiles, and one of its reps is ~67 worker-h.
+#' The registry methods with `requires_program = "isc"`. Their Stan
+#' programs call `laplace_latent_solve_tol`, which CmdStan 2.40.0 and
+#' later have. The built-in registry is enough: a manifest row names
+#' built-in methods only.
 #'
-#' Two sources: the resolved method ids of the row, and the row's
-#' `methods` string. The string is read with [.q_split()], the splitter
-#' of the sweep CLI, so one separator set applies to `--methods`, to
-#' [queue_row_mix_factor()] and here.
+#' @return Character vector of method ids.
+queue_isc_ids <- function() {
+  reg <- utils::getFromNamespace("METHOD_REGISTRY", "loobench")
+  names(Filter(function(e) identical(e$requires_program, "isc"), reg))
+}
+
+## TRUE when one of `ids` is in the resolved ids or in the row's
+## `methods` string. The string is read with [.q_split()], the splitter
+## of the sweep CLI, so one separator set applies to `--methods`, to
+## [queue_row_mix_factor()] and here.
+.q_row_has <- function(row, ids, want) {
+  any(as.character(ids) %in% want) ||
+    any(.q_split(as.character(row$methods %||% "")) %in% want)
+}
+
+#' Does this row need the ISC CmdStan?
+#'
+#' A row needs it when it carries an ISC method ([queue_isc_ids()]).
+#' The launch then passes `--cmdstan-isc`, when given, as `--cmdstan`.
+#' Give it when the CmdStan of the site is older than 2.40.0.
 #'
 #' @param row one manifest row.
 #' @param ids the resolved method ids of the row.
 #' @return `TRUE` or `FALSE`.
-queue_row_needs_isc <- function(row, ids = character(0)) {
-  LB_QUEUE_ISC_METHOD %in% as.character(ids) ||
-    LB_QUEUE_ISC_METHOD %in% .q_split(as.character(row$methods %||% ""))
-}
+queue_row_needs_isc <- function(row, ids = character(0))
+  .q_row_has(row, ids, queue_isc_ids())
+
+#' Does this row get the 24 h walltime floor of the ISC rows?
+#'
+#' Only a row with [LB_QUEUE_ISC_METHOD]: one of its reps is ~67
+#' worker-h, so a 12 h daemon cannot finish one task. The other ISC
+#' methods have no such measurement; their walltime comes from the
+#' per-task sizing.
+#'
+#' @inheritParams queue_row_needs_isc
+#' @return `TRUE` or `FALSE`.
+queue_row_isc_floor <- function(row, ids = character(0))
+  .q_row_has(row, ids, LB_QUEUE_ISC_METHOD)
 
 #' Plan one manifest row: tasks, batch size, pool size, walltime, claim
 #'
@@ -687,7 +717,7 @@ queue_row_needs_isc <- function(row, ids = character(0)) {
 #'   S = 4000 fold refits. At S = 16000 a single fold is 3 to 4 times
 #'   longer (`fit_timings.csv`), and a walltime kill inside a task
 #'   loses the running folds. A row that carries
-#'   [LB_QUEUE_ISC_METHOD]: one ISC rep is ~67 worker-h
+#'   [LB_QUEUE_ISC_METHOD] ([queue_row_isc_floor()]): one rep is ~67 worker-h
 #'   (`est_worker_h`), so a 12 h daemon cannot finish one task. The
 #'   master then only replaces daemons after walltime kills, and the
 #'   row makes no progress.
@@ -765,7 +795,8 @@ queue_plan_row <- function(row, args, env = queue_sweep_env(),
            as.character(row$cell), w)
 
   time <- queue_row_time(p$time, task_wall_s)
-  if (big_ref || needs_isc) time <- .q_longer_time(time, LB_QUEUE_MIN_TIME)
+  if (big_ref || queue_row_isc_floor(row, ids))
+    time <- .q_longer_time(time, LB_QUEUE_MIN_TIME)
   workers <- max(1L, min(n_tasks, LB_QUEUE_MAX_WORKERS))
   wt <- .q_time_min(time)
   data.frame(
@@ -1452,9 +1483,10 @@ if (!exists("LB_SOURCING_FOR_TEST")) {
         sum(schedule$est_worker_h, na.rm = TRUE))
   n_isc <- sum(schedule$needs_isc %in% TRUE & schedule$status != "skipped")
   if (n_isc > 0L && !nzchar(args$cmdstan_isc))
-    q_log(paste0("WARNING: %d row(s) need a CmdStan build with ",
-                 "laplace_latent_solve_tol, and no --cmdstan-isc is given; ",
-                 "their masters use the CmdStan of the site"), n_isc)
+    q_log(paste0("WARNING: %d row(s) need a CmdStan with ",
+                 "laplace_latent_solve_tol (2.40.0 or later), and no ",
+                 "--cmdstan-isc is given; their masters use the CmdStan of ",
+                 "the site"), n_isc)
 
   ## ── the schedule table (printed by every run, not only --dry-run) ──
   ## `batch` is folds per task and `task_h` the per-task wall-time estimate

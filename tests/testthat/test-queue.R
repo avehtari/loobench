@@ -420,6 +420,26 @@ test_that("the ISC decision reads every separator of the methods string", {
   expect_false(Q$queue_row_needs_isc(row("")))
 })
 
+test_that("every method with requires_program isc makes an ISC row", {
+  row <- function(m) data.frame(methods = m, stringsAsFactors = FALSE)
+  ids <- Q$queue_isc_ids()
+  expect_true(all(c("psis_int_la_isc", "psis_mm_int_la_isc",
+                    "brute_int_la_isc", "mixis_int_la_isc",
+                    "mixis_bal_int_la_isc") %in% ids))
+  expect_false("psis_int_la" %in% ids)
+  for (id in ids) {
+    expect_true(Q$queue_row_needs_isc(row(paste("psis", id, sep = ";"))),
+                info = id)
+    expect_true(Q$queue_row_needs_isc(row("psis"), id), info = id)
+  }
+  ## The 24 h floor stays on the rows of psis_int_la_isc.
+  expect_true(Q$queue_row_isc_floor(row("psis;psis_int_la_isc")))
+  expect_true(Q$queue_row_isc_floor(row("psis"), "psis_int_la_isc"))
+  for (id in setdiff(ids, Q$LB_QUEUE_ISC_METHOD))
+    expect_false(Q$queue_row_isc_floor(row(paste("psis", id, sep = ";"))),
+                 info = id)
+})
+
 test_that("the ISC decision of every manifest row has one reading", {
   skip_if_not(file.exists(MANIFEST))
   man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
@@ -953,7 +973,7 @@ test_that("the launcher command carries the manifest row and the tag", {
                     "--time", "12:00:00", "--site", "local") %in% a))
   ## The row runs its own `reps`: the queue passes no rep count.
   expect_false("--reps" %in% a)
-  ## The patched CmdStan goes only to the rows that need it.
+  ## The ISC CmdStan goes only to the rows that need it.
   expect_false("--cmdstan" %in% a)
   isc <- sched
   isc$needs_isc <- TRUE
@@ -1166,6 +1186,28 @@ test_that("the planner reports the warnings of a row", {
   seen <- character(0)
   Q$queue_plan_row(row, args, Q$queue_sweep_env(EXEC), log_fn = rec)
   expect_length(seen, 0L)
+})
+
+test_that("an ISC row without psis_int_la_isc gets the ISC CmdStan, not the 24 h floor", {
+  skip_if_not(file.exists(MANIFEST))
+  args <- Q$queue_parse_args(c("--queue", MANIFEST, "--site", "local"))
+  man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
+  man$row_k <- seq_len(nrow(man))
+  row <- man[man$cell == "sleep" & man$tag == "fast" & man$S == 4000L, ,
+             drop = FALSE][1L, , drop = FALSE]
+  env <- Q$queue_sweep_env(EXEC)
+  pl0 <- Q$queue_plan_row(row, args, env, log_fn = function(...) NULL)
+  expect_false(pl0$needs_isc)
+  expect_false(identical(pl0$time, Q$LB_QUEUE_MIN_TIME))
+  ## The methods string names an ISC method other than psis_int_la_isc.
+  row$methods <- "psis;brute_int_la_isc"
+  pl <- Q$queue_plan_row(row, args, env, log_fn = function(...) NULL)
+  expect_true(pl$needs_isc)
+  expect_identical(pl$time, pl0$time)
+  ## psis_int_la_isc keeps the floor.
+  row$methods <- "psis;psis_int_la_isc"
+  pl2 <- Q$queue_plan_row(row, args, env, log_fn = function(...) NULL)
+  expect_identical(pl2$time, Q$LB_QUEUE_MIN_TIME)
 })
 
 test_that("the schedule passes --ij-mcse on exactly the IJ rows", {
