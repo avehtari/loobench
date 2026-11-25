@@ -22,7 +22,8 @@ tail_dir <- function(settings = NULL, column = "elpd_psis_mm",
 }
 
 test_that("every moment-matching method declares the tail rule", {
-  ids <- c("psis_mm", "psis_mm_int_an", "psis_mm_int_qu", "psis_mm_int_la")
+  ids <- c("psis_mm", "psis_mm_int_an", "psis_mm_int_qu", "psis_mm_int_la",
+           "psis_mm_int_la_isc")
   for (id in ids)
     expect_identical(METHOD_REGISTRY[[id]]$config$tail_reff, "one", info = id)
   expect_identical(LB_MM_DEFAULTS$tail_reff, "one")

@@ -165,7 +165,8 @@ test_that("fold-kind restrictions match the estimator semantics", {
                "psis_mm_int_an", "psis_mm_int_la", "psis_mm_int_qu"))
     expect_identical(METHOD_REGISTRY[[id]]$fold_kinds, c("loo", "logo"),
                      info = id)
-  for (id in c("psis_int_la_isc", "mlbridge_marg", "cvbridge_marg"))
+  for (id in c("psis_int_la_isc", "psis_mm_int_la_isc", "mlbridge_marg",
+               "cvbridge_marg"))
     expect_identical(METHOD_REGISTRY[[id]]$fold_kinds, "logo", info = id)
 })
 
@@ -208,7 +209,7 @@ test_that("requires_program is declared on exactly the integrated family", {
             mixis_bal_int_la_isc = "isc",
             ## integrated PSIS + moment matching
             psis_mm_int_an = "int", psis_mm_int_qu = "int",
-            psis_mm_int_la = "int")
+            psis_mm_int_la = "int", psis_mm_int_la_isc = "isc")
   got <- vapply(method_ids("estimator"),
                 function(id) METHOD_REGISTRY[[id]]$requires_program %||% NA_character_,
                 character(1))

@@ -659,14 +659,25 @@ isc_log_lik <- function(ad, spec, bundle, config = list(), seed = NULL,
          if (identical(cfg$isc_group, 0L)) "every group"
          else sprintf("group %d only", cfg$isc_group),
          fp$S, format(cfg$draws))
+  .lb_isc_run_gq(model, fp$draws, fp$n_chains, sd, cfg, seed, debias, spec,
+                 n_folds(spec, data), "isc_log_lik")
+}
+
+## One ISC generated-quantities run and the replicate combination. Shared
+## by [isc_log_lik()] (the draws of a fit) and [isc_log_lik_upars()]
+## (constrained rows of moment matching). Returns the `S x N_1` matrix of
+## [isc_log_lik()], with the same `"isc"` attribute.
+#' @noRd
+.lb_isc_run_gq <- function(model, fp_draws, n_chains, sd, cfg, seed, debias,
+                           spec, nf, who) {
   ## `generate_quantities()` does not accept `$sample()`'s
   ## `show_messages` / `show_exceptions` on every cmdstanr version, so
   ## they are not passed here.
   ## `sig_figs` keeps the precision of the cell in the output CSV of
-  ## the pass; `fp$draws` goes in as a draws object, which cmdstanr
+  ## the pass; `fp_draws` goes in as a draws object, which cmdstanr
   ## writes at the round-trip precision of `data.table::fwrite()`.
-  gq <- model$generate_quantities(fitted_params = fp$draws, data = sd,
-                                  seed = seed, parallel_chains = fp$n_chains,
+  gq <- model$generate_quantities(fitted_params = fp_draws, data = sd,
+                                  seed = seed, parallel_chains = n_chains,
                                   sig_figs = .lb_gq_sig_figs(spec))
   get_m <- function(v) unclass(posterior::as_draws_matrix(
     gq$draws(v, format = "matrix")))
@@ -682,10 +693,9 @@ isc_log_lik <- function(ad, spec, bundle, config = list(), seed = NULL,
   m <- comb$log_lik
   ## Width assertion: the shell emits one column per GROUP, and a LOGO
   ## fold is a group, so a mismatch would index the wrong fold.
-  nf <- n_folds(spec, data)
   if (ncol(m) != nf)
-    stop(sprintf(paste0("isc_log_lik(%s): log_lik_g_isc has %d columns, the ",
-                        "cell has %d folds"), spec$id, ncol(m), nf))
+    stop(sprintf(paste0("%s(%s): log_lik_g_isc has %d columns, the ",
+                        "cell has %d folds"), who, spec$id, ncol(m), nf))
   dimnames(m) <- list(NULL, colnames(log_la))
   attr(m, "isc") <- list(
     raw = comb$raw, laplace = log_la, s2 = comb$s2, debias = comb$kind,
@@ -693,6 +703,119 @@ isc_log_lik <- function(ad, spec, bundle, config = list(), seed = NULL,
     k_isc_pooled = tryCatch(get_m("k_isc_pooled"), error = function(e) NULL),
     ess_isc = ess)
   m
+}
+
+#' Corrected integrated log-likelihood of one fold at unconstrained rows
+#'
+#' The ISC counterpart of [integrated_log_lik_upars()], for moment
+#' matching on the corrected fold log-likelihood (`psis_mm_int_la_isc`).
+#' The returned function constrains the rows with the full fit
+#' (`fit$constrain_variables()`), keeps the variables of the ISC shell's
+#' `parameters` block in the shell's order, and runs the shell as
+#' standalone generated quantities. It returns column `fold` of the
+#' corrected matrix, with the replicate debias of `psis_int_la_isc`
+#' (`debias = "log"`).
+#'
+#' The shell's `parameters` block holds the brms parameters and the
+#' per-group latents `r_1_*` (the warm start of the Laplace solve). The
+#' full fit has `r_1_*` as transformed parameters, so the constrained
+#' rows carry them, and they follow the moment-matching transformation of
+#' the non-centered parameters.
+#'
+#' When the shell declares `isc_group`, a call corrects the held-out
+#' group only (a LOGO fold is a group), as `brute_int_la_isc` does. Every
+#' call uses the seed of the full fit, and a re-run of the rep gives the
+#' same values. CmdStan uses one random-number stream for all rows of a
+#' call, so row `s` gets the same inner random numbers in two calls with
+#' the same rows and the same mask. A mask that removes rows changes the
+#' random numbers of the rows after them. A call with one group does not
+#' reproduce the values of the full pass of [isc_log_lik()], which
+#' draws the random numbers of all groups in turn; `psis_mm_int_la_isc`
+#' therefore starts moment matching from this function at the original
+#' rows.
+#'
+#' Rows where `mask` is `FALSE` are not sent to the generated quantities
+#' and get the value 0, as in [integrated_log_lik_upars()].
+#'
+#' Cost: one CmdStan `generate_quantities` run per call, against the rows
+#' in `mask`.
+#'
+#' @param ad Adapter, see [adapter_for()].
+#' @param spec Cell id or registry entry.
+#' @param bundle The full-fit bundle; `$fit` must still be available.
+#' @param fold Fold id (the group of a LOGO fold).
+#' @param config ISC configuration (defaults from the registry, as in
+#'   [isc_log_lik()]).
+#' @param seed Optional GQ seed; the default is the seed of the full fit.
+#' @return A function `(upars, mask = NULL)` that returns a numeric
+#'   vector of length `nrow(upars)`.
+#' @export
+isc_log_lik_upars <- function(ad, spec, bundle, fold, config = list(),
+                              seed = NULL) {
+  spec <- resolve_model(spec)
+  who <- "isc_log_lik_upars"
+  path <- isc_stan_file(spec)
+  if (is.null(bundle$fit))
+    stop(sprintf(paste0("%s(%s): the full-fit bundle has no CmdStanMCMC ",
+                        "(fit is NULL), so constrain_variables() cannot map ",
+                        "the unconstrained rows back."), who, spec$id))
+  data <- ad$load_data(spec)
+  nf <- n_folds(spec, data)
+  fold <- suppressWarnings(as.integer(fold))
+  if (length(fold) != 1L || is.na(fold) || fold < 1L || fold > nf)
+    stop(sprintf("%s(%s): fold %s outside 1:%d", who, spec$id,
+                 paste(format(fold), collapse = " "), nf))
+  group <- if ("isc_group" %in% stan_data_vars(path)) fold else 0L
+  cfg <- .lb_isc_config(utils::modifyList(config %||% list(),
+                                          list(isc_group = group)))
+  .lb_isc_require_engine(cfg, spec, who)
+  sd <- isc_standata(spec, cfg, ad$standata(spec, data, train_idx = NULL))
+  pars <- isc_parameters(spec)
+  model <- .lb_isc_compile(path, spec, who, "moment-matched rows")
+  fit <- bundle$fit
+  seed <- as.integer(seed %||% seed_for(spec, bundle$meta$rep_id %||% 1L,
+                                        "full"))
+  function(upars, mask = NULL) {
+    upars <- as.matrix(upars)
+    n <- nrow(upars)
+    keep_rows <- if (is.null(mask)) rep(TRUE, n) else as.logical(mask)
+    if (length(keep_rows) != n)
+      stop(sprintf("%s(%s): mask has length %d, upars has %d rows", who,
+                   spec$id, length(keep_rows), n))
+    keep_rows[is.na(keep_rows)] <- FALSE
+    out <- numeric(n)
+    if (!any(keep_rows)) return(out)
+    t0 <- Sys.time()
+    con <- .lb_constrain_draws(fit, upars[keep_rows, , drop = FALSE])
+    fp <- .lb_isc_upars_params(fit, con, pars, spec)
+    m <- .lb_isc_run_gq(model, fp, 1L, sd, cfg, seed, "log", spec, nf, who)
+    lb_log("%s %s fold %d: %d of %d rows, %s, %.1f s", who, spec$id, fold,
+           sum(keep_rows), n,
+           if (identical(cfg$isc_group, 0L)) "every group"
+           else sprintf("group %d only", cfg$isc_group),
+           as.numeric(difftime(Sys.time(), t0, units = "secs")))
+    out[keep_rows] <- as.numeric(m[, fold])
+    out
+  }
+}
+
+## The shell's `parameters` block from constrained rows, as a draws
+## matrix in the order of the block (the order [isc_log_lik()] uses).
+## [.lb_gq_fitted_params()] gives Stan's column names and keeps the
+## order of the fit; this step reorders the variables to the order of
+## `pars` and stops when one of them is missing.
+#' @noRd
+.lb_isc_upars_params <- function(fit, con, pars, spec) {
+  x <- .lb_gq_fitted_params(fit, con, pars)
+  vars <- posterior::variables(x)
+  base <- sub("\\[.*$", "", vars)
+  miss <- setdiff(pars, base)
+  if (length(miss))
+    stop(sprintf(paste0("isc_log_lik_upars(%s): the constrained rows have no ",
+                        "values for %s, which %s declares as parameters"),
+                 resolve_model(spec)$id, paste(miss, collapse = ", "),
+                 basename(isc_stan_file(spec))))
+  posterior::subset_draws(x, variable = vars[order(match(base, pars))])
 }
 
 # ── The corrected matrix of one bundle ─────────────────────────────────
@@ -709,6 +832,22 @@ isc_log_lik <- function(ad, spec, bundle, config = list(), seed = NULL,
            function() isc_log_lik(ad, spec, bundle, cfg, seed = seed,
                                   group = group, debias = debias, who = who,
                                   bundle_kind = bundle_kind))
+}
+
+## The memo key of the full-fit ISC pass. The registry configuration has
+## the key `isc_log_lik`. Another configuration (a sweep override of
+## `psis_int_la_isc`) has a key with its values, so the pass of one
+## configuration never serves a method that uses another. The key has no
+## fold id, so [memo_purge_fold()] keeps it.
+#' @noRd
+.lb_isc_full_key <- function(cfg) {
+  f <- c("mis", "qmc", "r", "nu", "chains", "split", "splitvar", "split_r",
+         "isc_group")
+  def <- .lb_isc_config(list())
+  if (identical(cfg[f], def[f])) return("isc_log_lik")
+  sprintf("isc_log_lik_cfg_%s",
+          paste(vapply(f, function(nm) format(cfg[[nm]]), character(1)),
+                collapse = "_"))
 }
 
 ## The paths that read every column of the corrected matrix refuse a
@@ -753,8 +892,8 @@ est_psis_int_la_isc <- function(ad, spec, full, fold, config, rep_id, sampling,
                       "the split-RQMC ISC generated-quantities pass")
   ## `seed = NULL`: the pass takes the seed of the full fit from the
   ## bundle's own rep id ([isc_log_lik()]).
-  m <- .lb_isc_gq_bundle(ad, spec, full, cfg, memo, "isc_log_lik", NULL,
-                         who = who, bundle_kind = "full fit")
+  m <- .lb_isc_gq_bundle(ad, spec, full, cfg, memo, .lb_isc_full_key(cfg),
+                         NULL, who = who, bundle_kind = "full fit")
   fold <- as.integer(fold)
   if (is.na(fold) || fold < 1L || fold > ncol(m))
     stop(sprintf("est_psis_int_la_isc(%s): fold %s outside 1:%d", spec$id,

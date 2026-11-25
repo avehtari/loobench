@@ -112,7 +112,7 @@
 ##                          "hybside": 0 where `k_psis > 0.7` (MM ran),
 ##                          the PSIS predictor elsewhere; the MM side has
 ##                          no valid predictor
-##   psis_mm_int_<m>
+##   psis_mm_int_<m>        (m = an, la, qu, la_isc)
 ##                          "hybside" on `mm_<id>_applied`: 0 where MM is
 ##                          applied, `bias_jensen_truncgpd_psis_int_<m>`
 ##                          elsewhere
@@ -163,7 +163,7 @@
   ## flag: 0 where MM is applied, the plain integrated PSIS predictor
   ## (`psis_int_<m>`) elsewhere. A failed MM fold reports
   ## the plain PSIS value, so it takes the PSIS predictor.
-  if (grepl("^psis_mm_int_(an|la|qu)$", method)) {
+  if (grepl("^psis_mm_int_(an|la|qu|la_isc)$", method)) {
     plain <- sub("^psis_mm_int_", "psis_int_", method)
     nm <- sprintf("bias_jensen_truncgpd_%s", plain)
     ap_nm <- sprintf("mm_%s_applied", method)
@@ -393,7 +393,7 @@
 ## The number of replaced values is the attribute `postmm_patched`.
 .LB_POSTMM_PATCH_FILE <- "_postmm_patch.rds"
 .LB_POSTMM_PATCH_COLS <- "^(mcse_|bias_jensen_truncgpd_|rel_ess_truncgpd_)"
-.LB_POSTMM_NA_OK_COLS <- "^bias_jensen_truncgpd_psis_mm(_int_(an|la|qu))?$"
+.LB_POSTMM_NA_OK_COLS <- "^bias_jensen_truncgpd_psis_mm(_int_(an|la|qu|la_isc))?$"
 
 ## `reps_in_frame = TRUE` uses only the rows of the reps that `df` holds,
 ## for a caller that reads one per-rep file at a time.
@@ -942,6 +942,7 @@ compose_hybrids <- function(df, spec = NULL) {
     psis_mm_int_an  = .lb_au_flag_mm_int(df, "psis_mm_int_an"),
     psis_mm_int_la  = .lb_au_flag_mm_int(df, "psis_mm_int_la"),
     psis_mm_int_qu  = .lb_au_flag_mm_int(df, "psis_mm_int_qu"),
+    psis_mm_int_la_isc = .lb_au_flag_mm_int(df, "psis_mm_int_la_isc"),
     brute_mmraw     = .lb_au_flag_simple(df, "k_brute_mmraw"),
     ## `k_mixis` is not the primary MixIS diagnostic, but it stays inside
     ## the maximum.

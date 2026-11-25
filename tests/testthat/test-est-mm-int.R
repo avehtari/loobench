@@ -556,3 +556,209 @@ test_that(".lb_gq_fitted_params gives Stan's column names for the GQ header", {
   expect_error(.lb_gq_fitted_params(fit, cbind(bad, b = 0), c("b", "Intercept")),
                "has 2 constrained columns")
 })
+
+# ── 5. psis_mm_int_la_isc: MM on the corrected column ──────────────────
+
+## The mock of [isc_log_lik_upars()]: the toy log-likelihood of the fold,
+## or `ll_fun(fold)` when given. Every closure call is recorded in `rec`
+## with the fold, the ISC configuration and the rows.
+lbmi_isc_upars_mock <- function(rec, ll_fun = lbmi_ll_at) {
+  function(ad, spec, bundle, fold, config = list(), seed = NULL) {
+    fold <- as.integer(fold)
+    f <- ll_fun(fold)
+    function(upars, mask = NULL) {
+      rec$calls <- c(rec$calls, list(list(fold = fold, config = config,
+                                          u = as.matrix(upars)[, 1L])))
+      f(upars, mask)
+    }
+  }
+}
+
+test_that("psis_mm_int_la_isc runs MM on the corrected matrix of psis_int_la_isc", {
+  mu <- lbmi_draws()
+  m <- lbmi_matrix(mu)
+  rec <- new.env()
+  rec$calls <- list()
+  local_mocked_bindings(
+    isc_log_lik_upars = lbmi_isc_upars_mock(rec),
+    integrated_log_lik_upars = function(...)
+      stop("the isc source must not call the integrate-loo program"))
+  ad <- lbmi_adapter(mu)
+  spec <- resolve_model("gcse_bb_group")
+  full <- lbmi_bundle(length(mu), cell = "gcse_bb_group")
+  memo <- memo_new()
+  assign("isc_log_lik", m, envir = memo)
+  cfg <- utils::modifyList(METHOD_REGISTRY$psis_mm_int_la_isc$config,
+                           list(k_threshold = 0.3))
+  folds <- seq_along(LBMI_Y)
+  out <- lapply(folds, function(f) suppressWarnings(
+    est_psis_mm_int_la_isc(ad, spec, full, f, cfg, 1L, lbmi_sampling, memo)))
+  ref <- lapply(folds, function(f)
+    est_psis_int_la_isc(ad, spec, full, f, METHOD_REGISTRY$psis_int_la_isc$config,
+                        1L, lbmi_sampling, memo))
+  for (o in out)
+    expect_identical(names(o), method_columns("psis_mm_int_la_isc"))
+  applied <- vapply(out, function(o) o$mm_psis_mm_int_la_isc_applied,
+                    logical(1))
+  expect_identical(applied, c(rep(FALSE, 4L), TRUE, TRUE))
+  ## Not fired: exactly psis_int_la_isc on the same matrix.
+  for (f in 1:4) {
+    info <- sprintf("fold %d", f)
+    expect_identical(out[[f]]$elpd_psis_mm_int_la_isc,
+                     ref[[f]]$elpd_psis_int_la_isc, info = info)
+    expect_identical(out[[f]]$mcse_psis_mm_int_la_isc,
+                     ref[[f]]$mcse_psis_int_la_isc, info = info)
+    expect_identical(out[[f]]$k_psis_mm_int_la_isc,
+                     ref[[f]]$k_psis_int_la_isc, info = info)
+  }
+  ## Fired: finite post-MM values, another elpd, the ISC closure of the
+  ## fold with the registry ISC configuration.
+  for (f in 5:6) {
+    o <- out[[f]]
+    expect_true(is.finite(o$elpd_psis_mm_int_la_isc))
+    expect_false(identical(o$elpd_psis_mm_int_la_isc,
+                           ref[[f]]$elpd_psis_int_la_isc))
+    expect_true(is.finite(o$k_w_psis_mm_int_la_isc))
+    expect_true(is.finite(o$mcse_psis_mm_int_la_isc))
+  }
+  expect_setequal(unique(vapply(rec$calls, function(cl) cl$fold, integer(1))),
+                  5:6)
+  for (cl in rec$calls)
+    expect_identical(cl$config, .lb_isc_config(list()))
+  ## MM starts from the closure at the original rows.
+  for (f in 5:6) {
+    first <- Filter(function(cl) identical(cl$fold, f), rec$calls)[[1L]]
+    expect_identical(first$u, mu, info = sprintf("fold %d", f))
+  }
+  keys <- ls(memo)
+  expect_length(grep("^psis_mm_int_la_isc_fold[0-9]+_", keys), length(folds))
+  expect_length(grep("^psis_mm_int_la_fold", keys), 0L)
+})
+
+test_that("psis_mm_int_la_isc refuses a cell without an ISC shell and a draws-only bundle", {
+  full <- lbmi_bundle(100L)
+  expect_error(est_psis_mm_int_la_isc(adapter_base(),
+                                      resolve_model("pupil_group"), full, 1L,
+                                      list(), 1L, lbmi_sampling, memo_new()),
+               "not available on cell")
+  full$fit <- NULL
+  expect_error(est_psis_mm_int_la_isc(adapter_base(),
+                                      resolve_model("gcse_bb_group"), full, 1L,
+                                      list(), 1L, lbmi_sampling, memo_new()),
+               "fit = NULL")
+  expect_error(isc_log_lik_upars(adapter_base(), "gcse_bb_group", full, 1L),
+               "fit is NULL")
+  ## An ISC field in the MM config, and a shell without the group
+  ## selector.
+  full <- lbmi_bundle(100L, cell = "gcse_bb_group")
+  expect_error(est_psis_mm_int_la_isc(adapter_base(),
+                                      resolve_model("gcse_bb_group"), full, 1L,
+                                      list(mis = 32L), 1L, lbmi_sampling,
+                                      memo_new()),
+               "config\\$mis is an ISC field")
+  expect_error(est_psis_mm_int_la_isc(adapter_base(),
+                                      resolve_model("verbagg_m1_group"), full,
+                                      1L, list(), 1L, lbmi_sampling,
+                                      memo_new()),
+               "does not declare isc_group")
+})
+
+test_that("psis_mm_int_la_isc makes no MM step when the start k is low", {
+  ## The closure gives well-behaved values for fold 6 at every row: the
+  ## start k is below the threshold, MM makes no step, and the reported
+  ## values are the PSIS values of the start call on the original scale.
+  mu <- lbmi_draws()
+  m <- lbmi_matrix(mu)
+  rec <- new.env()
+  rec$calls <- list()
+  calm <- function(fold) function(u, mask = NULL) {
+    v <- lbmi_ll(0, as.matrix(u)[, 1L]) - 1000
+    if (!is.null(mask)) v[!mask] <- 0
+    v
+  }
+  local_mocked_bindings(isc_log_lik_upars = lbmi_isc_upars_mock(rec, calm))
+  memo <- memo_new()
+  assign("isc_log_lik", m, envir = memo)
+  cfg <- utils::modifyList(METHOD_REGISTRY$psis_mm_int_la_isc$config,
+                           list(k_threshold = 0.3))
+  out <- suppressWarnings(est_psis_mm_int_la_isc(
+    lbmi_adapter(mu), resolve_model("gcse_bb_group"),
+    lbmi_bundle(length(mu), cell = "gcse_bb_group"), 6L, cfg, 1L,
+    lbmi_sampling, memo))
+  start <- psis_elpd_fold(calm(6L)(cbind(mu = mu)), n_chains = 4L)
+  expect_lt(start$k, 0.3)
+  expect_true(out$mm_psis_mm_int_la_isc_applied)
+  expect_length(rec$calls, 1L)
+  expect_equal(out$elpd_psis_mm_int_la_isc, start$elpd, tolerance = 1e-10)
+  expect_equal(out$k_w_psis_mm_int_la_isc, start$k, tolerance = 1e-10)
+})
+
+test_that("isc_log_lik_upars corrects the held-out group with the full-fit seed", {
+  rec <- new.env()
+  local_mocked_bindings(
+    n_folds = function(spec, data) 3L,
+    isc_standata = function(spec, config, base_standata) {
+      rec$standata_group <- config$isc_group
+      list()
+    },
+    .lb_isc_compile = function(path, spec, who, bundle_kind) "model",
+    .lb_constrain_draws = function(fit, upars) {
+      rec$rows <- nrow(upars)
+      upars
+    },
+    .lb_isc_upars_params = function(fit, con, pars, spec) con,
+    .lb_isc_run_gq = function(model, fp_draws, n_chains, sd, cfg, seed,
+                              debias, spec, nf, who) {
+      rec$seed <- seed
+      rec$debias <- debias
+      rec$group <- cfg$isc_group
+      ## Column g holds 10 * g plus the row value.
+      sweep(matrix(fp_draws[, 1L], nrow(fp_draws), nf), 2L, 10 * seq_len(nf),
+            "+")
+    })
+  ad <- adapter_base(list(load_data = function(spec) list(),
+                          standata = function(spec, data, train_idx = NULL)
+                            list()))
+  full <- lbmi_bundle(10L, cell = "gcse_bb_group")
+  f <- isc_log_lik_upars(ad, "gcse_bb_group", full, 2L)
+  expect_identical(rec$standata_group, 2L)
+  v <- f(cbind(mu = c(0.5, 1, 2)), mask = c(TRUE, FALSE, TRUE))
+  expect_identical(v, c(20.5, 0, 22))
+  expect_identical(rec$rows, 2L)
+  expect_identical(rec$group, 2L)
+  expect_identical(rec$debias, "log")
+  expect_identical(rec$seed,
+                   as.integer(seed_for(resolve_model("gcse_bb_group"), 1L,
+                                       "full")))
+  expect_identical(f(cbind(mu = 1), mask = FALSE), 0)
+  expect_error(f(cbind(mu = c(1, 2)), mask = TRUE), "mask has length 1")
+  expect_error(isc_log_lik_upars(ad, "gcse_bb_group", full, 4L),
+               "outside 1:3")
+})
+
+test_that("the full-fit ISC pass has one memo key per configuration", {
+  def <- .lb_isc_config(list())
+  expect_identical(.lb_isc_full_key(def), "isc_log_lik")
+  k32 <- .lb_isc_full_key(.lb_isc_config(list(mis = 32L)))
+  expect_match(k32, "^isc_log_lik_cfg_32_")
+  expect_false(grepl("fold", k32))
+  expect_false(identical(k32, .lb_isc_full_key(.lb_isc_config(list(r = 4L)))))
+})
+
+test_that(".lb_isc_upars_params gives the shell's parameter order", {
+  ## The fit has the latents `r_1_1` as transformed parameters after the
+  ## parameters; the shell declares them as parameters, in its own order.
+  fit <- list(metadata = function() list(variables = c(
+    "lp__", "b[1]", "Intercept", "z_1[1,1]", "z_1[1,2]", "r_1_1[1]",
+    "r_1_1[2]")))
+  con <- matrix(1:12, nrow = 2,
+                dimnames = list(NULL, c("b", "Intercept", "z_1[1,1]",
+                                        "z_1[1,2]", "r_1_1[1]", "r_1_1[2]")))
+  spec <- resolve_model("gcse_bb_group")
+  out <- .lb_isc_upars_params(fit, con, c("Intercept", "r_1_1", "b"), spec)
+  expect_identical(posterior::variables(out),
+                   c("Intercept", "r_1_1[1]", "r_1_1[2]", "b[1]"))
+  expect_equal(unname(as.numeric(out[, "r_1_1[2]"])), c(11, 12))
+  expect_error(.lb_isc_upars_params(fit, con, c("Intercept", "sd_1"), spec),
+               "no values for sd_1")
+})

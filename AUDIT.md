@@ -634,7 +634,7 @@ upper bound.
 | `psis`, `psis_marg` | `bias_jensen_truncgpd_<id>` |
 | `psis_int_an`, `_la`, `_qu`, `_la_isc` | `bias_jensen_truncgpd_<id>` |
 | `psis_mm` | 0 where `k_psis > 0.7`, else `bias_jensen_truncgpd_psis` |
-| `psis_mm_int_<m>` | 0 where `mm_<id>_applied`, else `bias_jensen_truncgpd_psis_int_<m>` |
+| `psis_mm_int_<m>` (`<m>` = `an`, `la`, `qu`, `la_isc`) | 0 where `mm_<id>_applied`, else `bias_jensen_truncgpd_psis_int_<m>` |
 | `mixis`, `mixis_bal`, `mixis_int_*`, `mixis_bal_int_*` | `bias_jensen_<id>` |
 | other methods | none; `tot_bias_pred` is `NA` |
 
@@ -772,7 +772,7 @@ the two methods is biased.  It does not show which.
 | `psis_marg` | `k_psis_marg > 0.7` | finite k |
 | `psis_int_an`, `_la`, `_qu`, `_la_isc` | `k_<id> > 0.7` | finite k |
 | `psis_mm` | `k_mm > 0.7` (see below); §3.3 | finite `k_mm` |
-| `psis_mm_int_<m>` | as `psis_mm`, on `k_w_<id>`, `k_<id>`, `mm_<id>_applied` | finite value |
+| `psis_mm_int_<m>` (`<m>` = `an`, `la`, `qu`, `la_isc`) | as `psis_mm`, on `k_w_<id>`, `k_<id>`, `mm_<id>_applied` | finite value |
 | `mixis` | `max(k_mixis, k_mixis_common) > 0.7`, or both NA | max finite, or both NA |
 | `mixis_bal` | as `mixis`, on `k_mixis_bal`, `k_mixis_bal_common` | as `mixis` |
 | `brute` | `k_truncgpd_brute > 0.7` and `abs(b_hyb) > 1` | both finite |

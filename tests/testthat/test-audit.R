@@ -1234,7 +1234,8 @@ test_that("psis_int_la_isc sums its own PSIS truncGPD predictor", {
 test_that("the integrated MM ids take the psis_mm flag and predictor rules", {
   cases <- list(c(id = "psis_mm_int_an", plain = "psis_int_an"),
                 c(id = "psis_mm_int_qu", plain = "psis_int_qu"),
-                c(id = "psis_mm_int_la", plain = "psis_int_la"))
+                c(id = "psis_mm_int_la", plain = "psis_int_la"),
+                c(id = "psis_mm_int_la_isc", plain = "psis_int_la_isc"))
   for (cs in cases) {
     id <- cs[["id"]]
     df <- data.frame(rep_id = 1L, fold = 1:3,

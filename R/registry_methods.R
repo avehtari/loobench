@@ -682,6 +682,37 @@ METHOD_REGISTRY <- .method_registry(
     cost = "slow",
     description = "Integrated PSIS plus moment matching, Laplace"),
 
+  ## `psis_mm_int_la` on the corrected Laplace marginal of
+  ## `psis_int_la_isc`: the pre-MM values are those of `psis_int_la_isc`,
+  ## and the log-likelihood at the moment-matched rows is the cell's ISC
+  ## shell ([isc_log_lik_upars()]). `config` holds the MM fields only, and
+  ## the estimator refuses an ISC field there. The ISC configuration is
+  ## `.LB_ISC_METHOD_CONFIG` through `METHOD_REGISTRY$psis_int_la_isc$config`:
+  ## the field `split` has another meaning in the two configurations.
+  ## `mode` names the integration mode for the tools that read it; the
+  ## estimator does not use it. Only cells whose ISC shell declares
+  ## `isc_group`: each MM step then corrects the held-out group only.
+  method_entry(
+    id = "psis_mm_int_la_isc", family = "integrated",
+    estimate = est_ref("psis_mm_int_la_isc"),
+    columns = c("elpd_psis_mm_int_la_isc", "mcse_psis_mm_int_la_isc",
+                "mcse_psis_mm_int_la_isc_loopkg", "k_psis_mm_int_la_isc",
+                "k_w_psis_mm_int_la_isc", "k_F_psis_mm_int_la_isc",
+                "bias_jensen_truncgpd_psis_mm_int_la_isc",
+                "bias_jensen_truncgpd_psis_mm_int_la_isc_wlik",
+                "mm_psis_mm_int_la_isc_applied",
+                "n_lp_inf_psis_mm_int_la_isc"),
+    needs = "integrated_log_lik",
+    requires_program = "isc",
+    fold_kinds = "logo",
+    config = list(mode = "la", k_threshold = 0.7, max_iters = 30L,
+                  split = TRUE, cov = TRUE, tail_reff = "one"),
+    cost = "slow",
+    ## Each MM step on a fired fold is one ISC pass on S rows, so the
+    ## method runs only when a sweep names it.
+    headline = FALSE,
+    description = "psis_int_la_isc plus moment matching"),
+
 
   ## ── integrated brute force and integrated MixIS ───────────────────
   ##

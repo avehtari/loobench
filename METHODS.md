@@ -232,6 +232,7 @@ audit scores it from columns that an estimator writes, §7.3).  The
 | `mixis_bal_int_la` | integrated | logo | brms, stan | bal. mixture + GQ | int | fast |
 | `mixis_bal_int_la_isc` | integrated | logo | brms | bal. mixture + GQ | isc | slow |
 | `psis_int_la_isc` | integrated | logo | brms, stan | full + GQ | isc | slow |
+| `psis_mm_int_la_isc` | integrated | logo | brms, stan | full + GQ | isc | slow |
 | `psis_marg` | integrated | loo | brms, stan | marginal full | marg | fast |
 | `mlbridge_marg` | integrated | logo | brms | marginal full + refit | marg | slow |
 | `cvbridge_marg` | integrated | logo | brms | marginal full + refit | marg | slow |
@@ -1221,6 +1222,29 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
 - Columns: `elpd_<id>`, `mcse_<id>`, `mcse_<id>_loopkg`, `k_<id>`,
   `k_w_<id>`, `k_F_<id>`, `bias_jensen_truncgpd_<id>`,
   `bias_jensen_truncgpd_<id>_wlik`, `mm_<id>_applied`, `n_lp_inf_<id>`.
+- ISC variant `psis_mm_int_la_isc`: the same method on the corrected
+  Laplace marginal of `psis_int_la_isc` (§8.6).  The MM decision
+  (`k̂ > k_threshold`) and the values of the folds without MM are those
+  of `psis_int_la_isc` on the same fit (the same GQ pass and seed),
+  unless the sweep overrides the ISC configuration of
+  `psis_int_la_isc`.  At the transformed draws, the cell's ISC shell
+  runs as generated quantities on the constrained draws
+  (`isc_log_lik_upars()`).  The shell takes the per-group latents
+  `r_1_*` from the constrained draws as the warm start.  A call
+  corrects the held-out group only (`isc_group`), with the seed of the
+  full fit, so its inner random numbers differ from those of the full
+  pass.  MM therefore starts from this call at the original draws:
+  all k comparisons inside MM use one random-number stream.  When the
+  start k is at or below the threshold, MM makes no step and reports
+  the PSIS values of the start call with `mm_<id>_applied = TRUE`.
+  The audit then reads such a fold as an MM fold: bias predictor 0
+  and the flag on `k_w_<id>`, which is the start k.
+  The replicate debias is the log-scale debias of `psis_int_la_isc`.
+  The bias predictor uses `bias_jensen_truncgpd_psis_int_la_isc`, so
+  it needs `psis_int_la_isc` in the same arm.  `config` holds the MM
+  fields only; the ISC configuration is the registry configuration of
+  `psis_int_la_isc`.  LOGO cells whose ISC shell declares `isc_group`
+  only.
 
 ## 9. Composites
 

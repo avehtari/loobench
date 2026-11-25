@@ -310,7 +310,7 @@ log-likelihood; on a LOGO cell, the integrated group log-likelihood.
 Integrated PSIS with moment matching (METHODS.md): the columns
 of `psis_mm` (§3.3), with the method id as suffix, plus
 `n_lp_inf_<id>`. `<id>` is one of `psis_mm_int_an`, `psis_mm_int_la`,
-`psis_mm_int_qu`.
+`psis_mm_int_qu`, `psis_mm_int_la_isc`.
 
 | column | meaning | method(s) |
 |---|---|---|

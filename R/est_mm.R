@@ -67,6 +67,11 @@
 ##   source         fold log-likelihood      log-likelihood at upars       log density
 ##   "conditional"  [.lb_fold_log_lik()]     `ad$log_lik_upars()`          [.lb_log_density_mm()]
 ##   "integrated"   [integrated_log_lik()]   [integrated_log_lik_upars()]  [.lb_log_density_mm()]
+##   "isc"          [isc_log_lik()]          [isc_log_lik_upars()]         [.lb_log_density_mm()]
+##
+## `psis_mm_int_la_isc` uses the source `isc`: the corrected Laplace
+## marginal of `psis_int_la_isc` (`R/est_isc.R`) in place of the
+## integrate-loo Laplace marginal.
 ##
 ## Both log densities map a Stan domain exception to `-Inf`. The MM
 ## transformation can move a draw onto a constraint boundary (for
@@ -520,6 +525,9 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 ##              It runs only on a fold where MM fires, after the fit
 ##              check, because it can compile a program or read the
 ##              adapter's `log_lik_upars` member.
+##   restart    TRUE (source `isc` only): MM starts from the closure at
+##              the original rows, not from `log_lik`
+##              ([.lb_mm_fold_run()]).
 #' @noRd
 .lb_mm_source <- function(ad, spec, full, fold, memo, who, source, mode) {
   if (identical(source, "conditional")) {
@@ -546,6 +554,30 @@ LB_MM_TAIL_REFF <- c("one", "ess")
         })
       }))
   }
+  if (identical(source, "isc")) {
+    ## The corrected matrix of `psis_int_la_isc` with the registry ISC
+    ## configuration, under the memo key of that configuration
+    ## ([.lb_isc_full_key()]) and with the seed of the full fit. Without a
+    ## sweep override of the ISC configuration, the pre-MM values of a
+    ## fold are those of `psis_int_la_isc` on the same fit.
+    cfg_isc <- .lb_isc_config(list())
+    m <- .lb_isc_gq_bundle(ad, spec, full, cfg_isc, memo,
+                           .lb_isc_full_key(cfg_isc), NULL, who = who,
+                           bundle_kind = "full fit")
+    f <- as.integer(fold)
+    if (is.na(f) || f < 1L || f > ncol(m))
+      stop(sprintf("%s(%s): fold %s outside 1:%d", who, spec$id,
+                   format(fold), ncol(m)))
+    ll <- as.numeric(m[, f])
+    fin <- ll[is.finite(ll)]
+    return(list(
+      log_lik = ll,
+      shift = if (length(fin)) max(fin) else 0,
+      gate_finite = TRUE,
+      restart = TRUE,
+      closures = function() .lb_mm_int_closures(
+        ad, full, isc_log_lik_upars(ad, spec, full, f, cfg_isc))))
+  }
   if (!identical(source, "integrated"))
     stop(sprintf("%s(%s): unknown moment-matching source \"%s\"", who,
                  spec$id, format(source)))
@@ -556,7 +588,7 @@ LB_MM_TAIL_REFF <- c("one", "ess")
   ## the MM MCSE with `relative_eff(exp(log_lik))`, which is then NA. The
   ## fold run moves the log-likelihood by this constant before MM and adds it
   ## back to the elpd; the weights, the Pareto-k and the MCSE do not
-  ## change under the shift.
+  ## change under the shift. The `isc` source uses the same shift.
   fin <- ll[is.finite(ll)]
   list(
     log_lik = ll,
@@ -591,8 +623,9 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 ## expensive part. The conditional key is
 ## `psis_mm_fold<f>_...`; the integrated key is
 ## `psis_mm_int_<mode>_fold<f>_...`, with the mode resolved by
-## [integration_resolve()]. So a conditional and an integrated run never
-## share a memo entry, and two modes never share one.
+## [integration_resolve()]. The `isc` key is
+## `psis_mm_int_la_isc_fold<f>_...`. So a conditional and an integrated
+## run never share a memo entry, and two modes never share one.
 #' @noRd
 .lb_mm_fold <- function(ad, spec, full, fold, cfg, sampling, memo,
                         who = "est_psis_mm", source = "conditional",
@@ -602,6 +635,7 @@ LB_MM_TAIL_REFF <- c("one", "ess")
     mode <- integration_resolve(spec, mode, "int")$mode
     tag <- sprintf("psis_mm_int_%s", mode)
   }
+  if (identical(source, "isc")) tag <- "psis_mm_int_la_isc"
   key <- sprintf("%s_fold%s_k%.6f_i%d_s%d_c%d_t%s_ij%d", tag, format(fold),
                  cfg$k_threshold, as.integer(cfg$max_iters),
                  isTRUE(cfg$split), isTRUE(cfg$cov), cfg$tail_reff %||% "one",
@@ -653,9 +687,40 @@ LB_MM_TAIL_REFF <- c("one", "ess")
   shift <- as.numeric(src$shift %||% 0)
   ll_upars_mm <- if (identical(shift, 0)) cl$ll_upars else
     function(u) cl$ll_upars(u) - shift
+  ## `restart` (source `isc`): the closure draws other inner random
+  ## numbers than the pass that gave `ll_fold`. MM therefore starts from
+  ## the closure at the original rows, so that the k comparisons inside
+  ## MM use one random-number stream. The psis object is built on the
+  ## shifted values, so that its elpd is on the scale of the MM steps
+  ## also when the start k is at or below the threshold and MM makes no
+  ## step.
+  psis_loo <- psis$psis_loo
+  ll_start <- ll_fold
+  if (isTRUE(src$restart)) {
+    err <- NULL
+    p0 <- tryCatch({
+      ll_start <- as.numeric(cl$ll_upars(upars))
+      psis_elpd_fold(ll_start - shift, n_chains = n_chains)
+    }, error = function(e) {
+      err <<- conditionMessage(e)
+      NULL
+    })
+    if (is.null(p0)) {
+      lb_log("%s(%s) fold %s: the start values of moment matching failed: %s",
+             who, spec$id, format(fold), err)
+      out$n_lp_inf <- as.integer(cl$n_inf())
+      out$status <- "failed"
+      return(out)
+    }
+    psis_loo <- p0$psis_loo
+    if (!.lb_mm_fired(p0$k, cfg$k_threshold))
+      lb_log(paste0("%s(%s) fold %s: k = %.3f at the start values of moment ",
+                    "matching (%.3f before); MM makes no step"),
+             who, spec$id, format(fold), p0$k, base$k)
+  }
   run <- tryCatch(
-    .lb_mm_run_loo(x = full$fit, psis_loo = psis$psis_loo, upars = upars,
-                   ll_fold = ll_fold - shift,
+    .lb_mm_run_loo(x = full$fit, psis_loo = psis_loo, upars = upars,
+                   ll_fold = ll_start - shift,
                    log_prob_fun = cl$log_prob,
                    ll_upars_fun = ll_upars_mm, cfg = cfg, n_chains = n_chains,
                    gate_finite = src$gate_finite),
@@ -784,13 +849,15 @@ est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
 ## the mode in the method id.
 #' @noRd
 .lb_est_mm_int <- function(ad, spec, full, fold, config, sampling, memo,
-                           mode, id) {
+                           mode, id, source = "integrated") {
   .lb_int_require_fit(full, spec, id,
-                      "the integrate-loo generated-quantities pass")
+                      if (identical(source, "isc"))
+                        "the split-RQMC ISC generated-quantities pass"
+                      else "the integrate-loo generated-quantities pass")
   cfg <- .lb_mm_config(config)
   mode <- (config %||% list())$mode %||% mode
   r <- .lb_mm_fold(ad, spec, full, fold, cfg, sampling, memo,
-                   who = sprintf("est_%s", id), source = "integrated",
+                   who = sprintf("est_%s", id), source = source,
                    mode = mode)
   applied <- identical(r$status, "fired")
   use <- if (applied) r$mm else r$base
@@ -825,4 +892,40 @@ est_psis_mm_int_la <- function(ad, spec, full, fold, config, rep_id,
                                sampling, memo)
   .lb_est_mm_int(ad, spec, full, fold, config, sampling, memo, "la",
                  "psis_mm_int_la")
+
+## `psis_mm` on the corrected fold log-likelihood of `psis_int_la_isc`
+## (source `isc`). The pre-MM values and the non-fired folds are those of
+## `psis_int_la_isc` on the same fit. At the moment-matched rows, the
+## log-likelihood is the ISC shell at the constrained rows
+## ([isc_log_lik_upars()]). The ISC configuration is the registry
+## configuration of `psis_int_la_isc`; `config` holds the MM fields only.
+#' @noRd
+est_psis_mm_int_la_isc <- function(ad, spec, full, fold, config, rep_id,
+                                   sampling, memo) {
+  spec <- resolve_model(spec)
+  who <- "est_psis_mm_int_la_isc"
+  ## An ISC field in `config` would have no effect: the ISC
+  ## configuration is the registry configuration of `psis_int_la_isc`.
+  ## `split` is an MM field here.
+  isc_fields <- c(setdiff(names(.LB_ISC_METHOD_CONFIG), c("mode", "split")),
+                  "isc_group", "draws")
+  bad <- intersect(names(config %||% list()), isc_fields)
+  if (length(bad))
+    stop(sprintf(paste0("%s(%s): config$%s is an ISC field. This method uses ",
+                        "the ISC configuration of psis_int_la_isc; its config ",
+                        "holds the moment-matching fields only."),
+                 who, spec$id, bad[[1L]]))
+  .lb_isc_require_engine(.lb_isc_config(list()), spec, who)
+  path <- isc_stan_file(spec)
+  ## Without the group selector, each MM call would correct every group
+  ## on every row, which is one full ISC pass per MM step.
+  if (!("isc_group" %in% stan_data_vars(path)))
+    stop(sprintf(paste0("%s(%s): %s does not declare isc_group, so each ",
+                        "moment-matching step would correct every group. Port ",
+                        "the selector into the shell, or run this cell with ",
+                        "psis_int_la_isc only."),
+                 who, spec$id, basename(path)))
+  .lb_est_mm_int(ad, spec, full, fold, config, sampling, memo, "la",
+                 "psis_mm_int_la_isc", source = "isc")
+}
 
