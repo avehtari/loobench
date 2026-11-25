@@ -231,12 +231,15 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
 #'   conservative for a caller that needs one relESS.  An odd `S` splits
 #'   at `floor(S/2)`.  A degenerate variance or `S < 4` gives the form
 #'   without `split`.
+#' @param keep_infl `TRUE` adds the influence series `L` as the element
+#'   `infl` (`NULL` on a degenerate input).  The cell-total IJ MCSE of
+#'   `psis_mm` sums these series over the folds.
 #' @return list with `mcse`, `r_eff` and `c2`; all `NA_real_` on a
 #'   degenerate input (an empty or non-finite `log_g` where the weight is
 #'   positive, a weight sum that is not positive, `p_hat = 0`).
 #' @noRd
 .lb_infl_mcse <- function(log_g, w = NULL, n_chains = 1L, log_w = NULL,
-                          split = FALSE) {
+                          split = FALSE, keep_infl = FALSE) {
   na <- list(mcse = NA_real_, r_eff = NA_real_, c2 = NA_real_)
   log_g <- as.numeric(log_g)
   s_draws <- length(log_g)
@@ -275,13 +278,18 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
   if (length(n_ch) != 1L || is.na(n_ch) || n_ch < 1L ||
         s_draws %% n_ch != 0L)
     n_ch <- 1L
+  out <- NULL
   if (isTRUE(split) && s_draws >= 4L) {
     v <- .lb_split_infl_var(infl, n_ch)
     if (is.finite(v) && v > 0)
-      return(list(mcse = sqrt(v), r_eff = .lb_clip_reff(c2 / v), c2 = c2))
+      out <- list(mcse = sqrt(v), r_eff = .lb_clip_reff(c2 / v), c2 = c2)
   }
-  r_eff <- .lb_clip_reff(.lb_ij_reff(infl, n_ch))
-  list(mcse = sqrt(c2 / r_eff), r_eff = r_eff, c2 = c2)
+  if (is.null(out)) {
+    r_eff <- .lb_clip_reff(.lb_ij_reff(infl, n_ch))
+    out <- list(mcse = sqrt(c2 / r_eff), r_eff = r_eff, c2 = c2)
+  }
+  if (isTRUE(keep_infl)) out$infl <- infl
+  out
 }
 
 #' Variance of a split moment-matched estimate, by halves

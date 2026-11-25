@@ -521,7 +521,10 @@ METHOD_REGISTRY <- .method_registry(
     ## (the ESS-based r_eff of the fold, loo's own rule). It changes the
     ## reported values, so the sweep manifest records it
     ## (`lb_sweep_method_settings()`).
-    config = list(k_threshold = 0.7, tail_reff = "one"),
+    ## `ij_mcse = TRUE` adds the IJ cell-total MCSE in the IJ sidecar and
+    ## requires every fold of the rep in one task (`R/est_mm.R`); it
+    ## does not change the columns.
+    config = list(k_threshold = 0.7, tail_reff = "one", ij_mcse = FALSE),
     cost = "fast",
     description = "PSIS with moment matching of the fold proposal"),
 

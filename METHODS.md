@@ -1,6 +1,6 @@
 # loobench methods
 
-Last updated: 2026-11-24
+Last updated: 2026-11-25
 
 This document defines every estimator of the R package `loobench`.
 For each method it gives the definition, the fit that the method
@@ -1579,6 +1579,30 @@ covariance.  A fold contributes a length-S vector, not a scalar.  The
 worker therefore runs every fold of the rep in one task and writes the
 total to the IJ sidecar of the rep.  It refuses a partial total: if a
 fold is missing, the total is `NA`.
+
+**IJ total of PSIS with moment matching** (`psis_mm`, with
+`ij_mcse = TRUE`).  The folds share the full fit as in the PSIS
+family, so the form is that of `mcse_ij` above.  The influence
+`L[i, s]` of a fold where MM did not run is the PSIS influence.  On a
+fold where MM ran, it is the same form with the post-MM weights and
+the fold log-likelihood at the draws behind these weights.  Row `s`
+stays with draw `s` of the full fit: after the split step, rows
+`1..S/2` are the transformed draws `T(θ_s)` and the other rows are
+`θ_s`.  The influence treats the transformation as fixed, although MM
+fits it on the same draws.
+
+- No fold of the rep ends with the split step: `mcse_ij = sqrt(Σ_s ψ_s²
+  / r_eff_ψ)`.
+- At least one fold ends with the split step: the variance of `ψ` is
+  the sum over the two halves of the draws, each with its own relESS,
+  as for the fold MCSE after the split step (§1.4).  The relESS of a
+  half is clipped to `[1e-3, 1]`; the first form does not clip.  A
+  chain count that does not divide `S` gives one chain.  A variance
+  that is not finite or not positive gives no total.
+
+The worker writes the total to the IJ sidecar of the rep, as for the
+CV bridge.  The audit reads it there (AUDIT.md §2.4).  A rep without
+a complete `psis_mm` record takes the RSS.
 
 **Joint total of MixIS** (`mcse_<id>_total`): §10.6.
 

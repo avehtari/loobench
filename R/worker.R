@@ -372,12 +372,22 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
 ## keeps `n_fold_ij` and `complete` so the audit sees why. A total built
 ## from a subset is a plausible number with no visible sign that it is
 ## wrong.
+##
+## A term with `split = TRUE` (`psis_mm` after the split step of moment
+## matching, [.lb_mm_ij_terms()]) comes from two proposals, one per half
+## of the draws. When any term has it, `shared` is the variance by
+## halves of `psi` ([.lb_split_infl_var()]), the rule of the fold MCSE
+## after the split step. A by-chain ESS of all draws counts the
+## difference of the half means as between-chain variance. `n_split`
+## counts these terms.
 #' @noRd
 .lb_ij_total_from_terms <- function(terms, n_folds, n_chains_full = 1L) {
   terms <- Filter(function(t) !is.null(t) && !is.null(t$L2), terms)
   rec <- list(n_folds = as.integer(n_folds), n_fold_ij = length(terms),
               n_draws = NA_integer_, ij_total_mcse = NA_real_,
-              complete = FALSE, note = NA_character_)
+              complete = FALSE, note = NA_character_,
+              n_split = sum(vapply(terms, function(t) isTRUE(t$split),
+                                   logical(1))))
   if (!length(terms)) {
     rec$note <- "no fold attached IJ terms"
     return(rec)
@@ -395,9 +405,24 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
     return(rec)
   }
   psi <- Reduce(`+`, lapply(terms, `[[`, "L2"))
+  refit <- sum(vapply(terms, function(t) as.numeric(t$l1ss), numeric(1)))
+  if (rec$n_split > 0L) {
+    n_ch <- suppressWarnings(as.integer(n_chains_full))
+    if (length(n_ch) != 1L || is.na(n_ch) || n_ch < 1L ||
+          length(psi) %% n_ch != 0L)
+      n_ch <- 1L
+    v <- if (length(psi) >= 4L) .lb_split_infl_var(psi, n_ch) else NA_real_
+    if (!is.finite(v) || v <= 0) {
+      rec$note <- "split variance unavailable"
+      return(rec)
+    }
+    rec$ij_total_mcse <- sqrt(v + refit)
+    rec$complete <- TRUE
+    rec$note <- "split by halves"
+    return(rec)
+  }
   rpsi <- .lb_ij_reff(psi, n_chains_full)
   shared <- if (is.finite(rpsi) && rpsi > 0) sum(psi^2) / rpsi else sum(psi^2)
-  refit <- sum(vapply(terms, function(t) as.numeric(t$l1ss), numeric(1)))
   rec$ij_total_mcse <- sqrt(shared + refit)
   rec$complete <- TRUE
   rec$note <- if (is.finite(rpsi) && rpsi > 0) "r_eff corrected"

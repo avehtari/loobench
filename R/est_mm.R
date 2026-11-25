@@ -571,9 +571,13 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 
 ## Returns
 ##   status "not_fired" | "fired" | "failed"
-##   base   list(elpd, mcse, mcse_loopkg, k)  pre-MM PSIS values of this fold
-##   mm     list(elpd, mcse, mcse_loopkg)     post-MM values, NULL unless
-##                                         "fired"
+##   base   list(elpd, mcse, mcse_loopkg, k, infl)  pre-MM PSIS values of
+##                                         this fold
+##   mm     list(elpd, mcse, mcse_loopkg, infl, split)  post-MM values,
+##                                         NULL unless "fired"
+##          `infl` is the influence series of the estimate (length S,
+##          NULL when it is not available) and `split` is TRUE after the
+##          split step; [.lb_mm_ij_terms()] reads both
 ##   k_w, k_F                    post-MM diagnostics, NA unless "fired"
 ##   bias_tg                     truncated-GPD Jensen term of the post-MM
 ##                               summand, divided by the influence r_eff;
@@ -598,9 +602,10 @@ LB_MM_TAIL_REFF <- c("one", "ess")
     mode <- integration_resolve(spec, mode, "int")$mode
     tag <- sprintf("psis_mm_int_%s", mode)
   }
-  key <- sprintf("%s_fold%s_k%.6f_i%d_s%d_c%d_t%s", tag, format(fold),
+  key <- sprintf("%s_fold%s_k%.6f_i%d_s%d_c%d_t%s_ij%d", tag, format(fold),
                  cfg$k_threshold, as.integer(cfg$max_iters),
-                 isTRUE(cfg$split), isTRUE(cfg$cov), cfg$tail_reff %||% "one")
+                 isTRUE(cfg$split), isTRUE(cfg$cov), cfg$tail_reff %||% "one",
+                 isTRUE(cfg$ij_mcse))
   memo_get(memo, key,
            function() .lb_mm_fold_run(ad, spec, full, fold, cfg, sampling,
                                       memo, who, source, mode))
@@ -616,6 +621,13 @@ LB_MM_TAIL_REFF <- c("one", "ess")
   psis <- psis_elpd_fold(ll_fold, n_chains = n_chains)
   base <- list(elpd = as.numeric(psis$elpd), mcse = as.numeric(psis$mcse),
                mcse_loopkg = as.numeric(psis$mcse_loopkg), k = as.numeric(psis$k))
+  ## The PSIS influence series of the fold, for the cell-total IJ MCSE
+  ## ([.lb_mm_ij_terms()]). The weights are those of `elpd`. Only with
+  ## `ij_mcse`: the ESS inside `.lb_infl_mcse()` costs time on every fold.
+  lw_base <- if (isTRUE(cfg$ij_mcse)) .lb_psis_fold_log_weights(psis)
+  base$infl <- if (is.null(lw_base)) NULL
+    else .lb_infl_mcse(ll_fold, n_chains = n_chains, log_w = lw_base,
+                       keep_infl = TRUE)$infl
   out <- list(status = "not_fired", base = base, mm = NULL,
               k_w = NA_real_, k_F = NA_real_, bias_tg = NA_real_,
               bias_tg_wlik = NA_real_,
@@ -692,14 +704,33 @@ LB_MM_TAIL_REFF <- c("one", "ess")
   ## `mcse_loopkg` is loo's value as returned: loo already corrects it with
   ## its own r_eff of the fold (`mcse_elpd(..., r_eff = r_eff_i)` inside
   ## `loo_moment_match_i`).
-  mcse_infl <- if (is.null(run$ll_post)) NA_real_
+  infl_post <- if (is.null(run$ll_post)) NULL
     else .lb_infl_mcse(run$ll_post, n_chains = n_chains,
-                       log_w = run$lw_post, split = isTRUE(run$split))$mcse
+                       log_w = run$lw_post, split = isTRUE(run$split),
+                       keep_infl = TRUE)
   out$mm <- list(
     elpd = as.numeric(mm$pointwise[1L, "elpd_loo"]) + shift,
-    mcse = as.numeric(mcse_infl),
-    mcse_loopkg = as.numeric(mm$pointwise[1L, "mcse_elpd_loo"]))
+    mcse = as.numeric(infl_post$mcse %||% NA_real_),
+    mcse_loopkg = as.numeric(mm$pointwise[1L, "mcse_elpd_loo"]),
+    infl = infl_post$infl, split = isTRUE(run$split))
   out
+}
+
+## The per-fold IJ terms of a moment-matching fold run, in the form of
+## [.lb_ij_fold_terms()]: `L2` is the influence series of the reported
+## estimate, `l1ss = 0` (no refit side), and `split` is TRUE when the
+## series comes from the split step of MM. Row `s` of the series belongs
+## to draw `s` of the full fit: with the split step, rows 1..S/2 are the
+## transformed draws `T(theta_s)` and the other rows are `theta_s`. The
+## influence treats the transformation as fixed. NULL when the reported
+## estimate has no influence series (MM ran and no log-likelihood pairs
+## with the post-MM weights); the rep then has no IJ total.
+#' @noRd
+.lb_mm_ij_terms <- function(r) {
+  use <- if (identical(r$status, "fired")) r$mm else r$base
+  infl <- use$infl
+  if (is.null(infl) || !length(infl) || !all(is.finite(infl))) return(NULL)
+  list(L2 = as.numeric(infl), l1ss = 0, split = isTRUE(use$split))
 }
 
 ## The reported diagnostic: the post-MM composite when MM ran, the
@@ -713,6 +744,13 @@ LB_MM_TAIL_REFF <- c("one", "ess")
 
 ## PSIS with moment matching of the fold proposal. MM is reported
 ## whenever it fired; there is no post-MM check.
+##
+## `config$ij_mcse = TRUE` attaches the per-fold IJ terms
+## ([.lb_mm_ij_terms()]) as the `"ij_terms"` attribute, as
+## [est_cvbridge()] does. The rep-level step sums the influence series
+## over all folds per draw, so the total keeps the covariance between
+## folds that the RSS of the fold MCSEs leaves out. The method then needs
+## every fold of the rep in one task ([.lb_needs_all_folds()]).
 #' @noRd
 est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
   cfg <- .lb_mm_config(config)
@@ -720,7 +758,7 @@ est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
                    who = "est_psis_mm")
   applied <- identical(r$status, "fired")
   use <- if (applied) r$mm else r$base
-  .lb_assert_columns(list(
+  out <- .lb_assert_columns(list(
     elpd_psis_mm = as.numeric(use$elpd),
     mcse_psis_mm = as.numeric(use$mcse),
     mcse_psis_mm_loopkg = as.numeric(use$mcse_loopkg %||% NA_real_),
@@ -730,6 +768,9 @@ est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
     bias_jensen_truncgpd_psis_mm = as.numeric(r$bias_tg %||% NA_real_),
     bias_jensen_truncgpd_psis_mm_wlik = as.numeric(r$bias_tg_wlik %||% NA_real_),
     mm_psis_mm_applied = applied), "psis_mm")
+  if (isTRUE(cfg$ij_mcse))
+    attr(out, "ij_terms") <- list(psis_mm = .lb_mm_ij_terms(r))
+  out
 }
 
 # ── Integrated estimators: psis_mm_int_<mode> ─────────────────────────

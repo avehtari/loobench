@@ -87,7 +87,11 @@
 ## a `cvbridge_mm` record whose stored component choice differs from the
 ## choice of this audit gives none either
 ## (`.lb_sidecar_rescue_match()`).
-.LB_MCSE_SIDECAR <- c("cvbridge", "cvbridge_mmall", "cvbridge_mm")
+##
+## `psis_mm` keeps its covariance-aware cell total in the sidecar too,
+## when the sweep ran it with `config$ij_mcse = TRUE` (`R/est_mm.R`). A
+## rep without a `psis_mm` record takes the per-fold RSS.
+.LB_MCSE_SIDECAR <- c("cvbridge", "cvbridge_mmall", "cvbridge_mm", "psis_mm")
 
 ## The per-fold bias predictor of each method, summed per rep into
 ## `bias_pred` (`tot_bias_pred`). Sources:
@@ -496,7 +500,8 @@
 #' # The IJ sidecars
 #'
 #' `<cell>_rep<NNN>_ij.rds` holds the covariance-aware cell-total MCSE
-#' of the bridge methods ([ij_sidecar_path()], `R/worker.R`). It is
+#' of the bridge methods, and of `psis_mm` when the sweep ran it with
+#' `config$ij_mcse = TRUE` ([ij_sidecar_path()], `R/worker.R`). It is
 #' returned as `attr(<result>, "ij")`, a list keyed by rep id as a
 #' character. The loader does not merge it into the frame as a recycled
 #' column: a cell-total scalar repeated on every fold row leads to a
@@ -1255,7 +1260,7 @@ compose_hybrids <- function(df, spec = NULL) {
 #'
 #' | value | meaning |
 #' |---|---|
-#' | `"sidecar"` | `ij_total_mcse` of the IJ sidecar (the bridge methods) |
+#' | `"sidecar"` | `ij_total_mcse` of the IJ sidecar (the bridge methods, and `psis_mm` from a sweep with `config$ij_mcse = TRUE`) |
 #' | `"ij"` | the per-rep `mcse_<id>_ij` column (the PSIS family) |
 #' | `"total"` | the per-rep `mcse_<id>_total` column (the MixIS methods), or the column that the `mcse_total` field of a user entry names ([method_entry()]) |
 #' | `"rss"` | `sqrt(sum_folds mcse^2)`, the fallback |
@@ -2011,6 +2016,32 @@ LB_ARM_LAST <- "ij"
   cand[order(rank, names(cand))]
 }
 
+## Merge two lists of IJ sidecars keyed by rep id. For a rep in both
+## lists, the result has the header fields of the `first` sidecar and the
+## union of the method records; a method with a record in both takes the
+## record of `first`. A NULL record does not replace a record. The audit
+## reads only the method records. A rep in one list keeps its sidecar
+## unchanged. So the `psis_mm`
+## record of a scoring arm is found also when the `ij` arm has a sidecar
+## of the same rep with only the bridge records.
+#' @noRd
+.lb_merge_ij <- function(first, second) {
+  out <- second %||% list()
+  for (k in names(first %||% list())) {
+    a <- first[[k]]
+    b <- out[[k]]
+    if (is.null(a)) next
+    if (!is.null(b)) {
+      terms <- b$terms %||% list()
+      for (id in names(a$terms %||% list()))
+        if (!is.null(a$terms[[id]])) terms[[id]] <- a$terms[[id]]
+      a$terms <- terms
+    }
+    out[[k]] <- a
+  }
+  out
+}
+
 ## Score method `m` of one cell in its arms. Try the arms in preference
 ## order (`LB_ARM_PRIORITY`, `ij` last) and keep the first that scores.
 ## A fallback is printed with the reason, and the arm that produced the
@@ -2025,12 +2056,14 @@ LB_ARM_LAST <- "ij"
   for (i in seq_along(cand)) {
     df_i <- cand[[i]]
     ## The sidecars of the IJ sweep are the default cell-total MCSE of
-    ## this method, whichever arm scores the elpd. They come first, so
-    ## `[[` by rep id finds them before the own sidecar of the scoring
-    ## arm. `aggregate_per_rep()` falls back to the per-rep cell-total
-    ## column and then to the RSS; `mcse_source` records which one it used.
-    agg_i <- aggregate_per_rep(df_i, m, ij = c(ij_sidecars,
-                                               attr(df_i, "ij") %||% list()))
+    ## this method, whichever arm scores the elpd. Per rep and per
+    ## method, their record comes before the record of the own sidecar
+    ## of the scoring arm; a method that only the own sidecar holds keeps
+    ## that record (`.lb_merge_ij()`). `aggregate_per_rep()` falls back
+    ## to the per-rep cell-total column and then to the RSS;
+    ## `mcse_source` records which one it used.
+    agg_i <- aggregate_per_rep(df_i, m, ij = .lb_merge_ij(
+      ij_sidecars, attr(df_i, "ij") %||% list()))
     sc_i <- score(agg_i)
     if (!is.null(sc_i)) {
       if (i > 1L)

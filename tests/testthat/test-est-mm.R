@@ -469,6 +469,146 @@ test_that("the MM run reports whether the fold ends with the split step", {
   expect_lt(abs(g_split$bias_tg), abs(g_plain$bias_tg))
 })
 
+# ── The cell-total IJ terms ────────────────────────────────────────────
+
+test_that("with ij_mcse and no MM fold, the psis_mm IJ total is the psis IJ total", {
+  f <- lb_fixture()
+  ad <- lb_adapter(f$y)
+  spec <- resolve_model("sleep")
+  memo <- memo_new()
+  outs <- lapply(seq_len(f$N), function(i)
+    est_psis_mm(ad, spec, f$bundle, i, list(ij_mcse = TRUE), 1L, lb_sampling,
+                memo))
+  expect_false(any(vapply(outs, `[[`, logical(1), "mm_psis_mm_applied")))
+  terms <- lapply(outs, function(o) attr(o, "ij_terms")$psis_mm)
+  ## Each fold gives a length-S series that sums to 0, without split.
+  for (t in terms) {
+    expect_length(t$L2, f$S)
+    expect_lt(abs(sum(t$L2)), 1e-12)
+    expect_identical(t$l1ss, 0)
+    expect_false(t$split)
+  }
+  rec <- .lb_ij_total_from_terms(terms, f$N, 4L)
+  expect_true(rec$complete)
+  expect_identical(rec$n_split, 0L)
+  psis <- est_psis(ad, spec, f$bundle, 1L, list(), 1L, lb_sampling, memo)
+  expect_equal(rec$ij_total_mcse, psis$mcse_psis_ij, tolerance = 1e-8)
+  ## One fold alone: the total is the fold MCSE, up to the clip of the
+  ## fold relESS at 1.
+  L <- terms[[1L]]$L2
+  r1 <- .lb_ij_reff(L, 4L)
+  one <- .lb_ij_total_from_terms(terms[1L], 1L, 4L)$ij_total_mcse
+  expect_equal(one, sqrt(sum(L^2) / r1), tolerance = 1e-12)
+  expect_equal(outs[[1L]]$mcse_psis_mm, sqrt(sum(L^2) / min(r1, 1)),
+               tolerance = 1e-12)
+  ## Without ij_mcse the row carries no terms.
+  plain <- est_psis_mm(ad, spec, f$bundle, 1L, list(), 1L, lb_sampling, memo)
+  expect_null(attr(plain, "ij_terms"))
+})
+
+test_that("the IJ terms of a split MM fold give its fold MCSE", {
+  t <- lb_mm_toy(seed = 1L, n = 6L, outlier = 14)
+  expect_true(t$run$split)
+  inf <- .lb_infl_mcse(t$run$ll_post, n_chains = 1L, log_w = t$run$lw_post,
+                       split = TRUE, keep_infl = TRUE)
+  ## `keep_infl` does not change the MCSE.
+  plain <- .lb_infl_mcse(t$run$ll_post, n_chains = 1L, log_w = t$run$lw_post,
+                         split = TRUE)
+  expect_identical(inf$mcse, plain$mcse)
+  expect_lt(abs(sum(inf$infl)), 1e-12)
+  r <- list(status = "fired", base = list(infl = rep(0, length(inf$infl))),
+            mm = list(infl = inf$infl, split = TRUE))
+  tm <- .lb_mm_ij_terms(r)
+  expect_true(tm$split)
+  expect_identical(tm$L2, inf$infl)
+  rec <- .lb_ij_total_from_terms(list(tm), 1L, 1L)
+  expect_equal(rec$ij_total_mcse, inf$mcse, tolerance = 1e-12)
+  expect_identical(rec$n_split, 1L)
+  expect_identical(rec$note, "split by halves")
+  ## A fold that did not fire uses the PSIS series; a fired fold without
+  ## a series gives no term.
+  r$status <- "not_fired"
+  expect_false(.lb_mm_ij_terms(r)$split)
+  expect_null(.lb_mm_ij_terms(list(status = "fired", mm = list(infl = NULL))))
+})
+
+test_that("a fold run where MM fires keeps the post-MM series and the split flag", {
+  ## The model of `lb_mm_toy()`, through `.lb_mm_fold_run()`: the source
+  ## and the loo check are stubs, and the MM call itself runs.
+  set.seed(1L)
+  n <- 6L
+  y <- c(stats::rnorm(n - 1L), 14)
+  mu <- stats::rnorm(4000L, mean(y), 1 / sqrt(n))
+  ll <- stats::dnorm(y[n], mu, 1, log = TRUE)
+  local_mocked_bindings(
+    .lb_mm_source = function(...) list(
+      log_lik = ll, gate_finite = FALSE,
+      closures = function() list(
+        log_prob = function(u) stats::dnorm(u[, 1L], mean(y), 1 / sqrt(n),
+                                            log = TRUE),
+        ll_upars = function(u) stats::dnorm(y[n], u[, 1L], 1, log = TRUE),
+        n_inf = function() 0L, n_err = function() 0L,
+        first_err = function() NA_character_)),
+    .lb_loo_mm_check = function() invisible(TRUE))
+  ad <- list(unconstrain = function(full) cbind(mu = mu))
+  run_fold <- function(cfg)
+    suppressWarnings(.lb_mm_fold_run(ad, resolve_model("sleep"),
+                                     list(fit = "stub"), 1L, cfg,
+                                     list(chains = 1L), memo_new(),
+                                     "est_psis_mm"))
+  r <- run_fold(.lb_mm_config(list(ij_mcse = TRUE)))
+  expect_identical(r$status, "fired")
+  expect_true(r$mm$split)
+  t <- lb_mm_toy(seed = 1L, n = 6L, outlier = 14)
+  want <- .lb_infl_mcse(t$run$ll_post, n_chains = 1L, log_w = t$run$lw_post,
+                        split = TRUE, keep_infl = TRUE)
+  expect_equal(r$mm$infl, want$infl, tolerance = 1e-12)
+  expect_equal(r$mm$mcse, want$mcse, tolerance = 1e-12)
+  ## The pre-MM series is the PSIS influence of the fold.
+  expect_length(r$base$infl, length(ll))
+  expect_lt(abs(sum(r$base$infl)), 1e-12)
+  tm <- .lb_mm_ij_terms(r)
+  expect_true(tm$split)
+  expect_identical(tm$L2, r$mm$infl)
+  ## Without ij_mcse the run has no pre-MM series, and the fold MCSE is
+  ## the same.
+  r0 <- run_fold(.lb_mm_config(list()))
+  expect_null(r0$base$infl)
+  expect_identical(r0$mm$mcse, r$mm$mcse)
+})
+
+test_that("the psis_mm config accepts ij_mcse, and it needs all folds", {
+  cfg <- lb_parse_config("psis_mm.ij_mcse=TRUE")
+  expect_true(cfg$psis_mm$ij_mcse)
+  entry <- METHOD_REGISTRY$psis_mm
+  expect_false(.lb_needs_all_folds(entry))
+  entry$config <- utils::modifyList(entry$config, cfg$psis_mm)
+  expect_true(.lb_needs_all_folds(entry))
+})
+
+test_that("one split term makes the rep total use the variance by halves", {
+  set.seed(5)
+  S <- 400L
+  a <- stats::rnorm(S) * 1e-3
+  a <- a - mean(a)
+  ## A term whose halves have different means, as after the split step.
+  b <- c(rep(0.002, S / 2L), rep(-0.002, S / 2L)) + stats::rnorm(S) * 1e-3
+  b <- b - mean(b)
+  ta <- list(L2 = a, l1ss = 0, split = FALSE)
+  tb <- list(L2 = b, l1ss = 0, split = TRUE)
+  rec <- .lb_ij_total_from_terms(list(ta, tb), 2L, 4L)
+  expect_true(rec$complete)
+  expect_identical(rec$n_split, 1L)
+  expect_equal(rec$ij_total_mcse, sqrt(.lb_split_infl_var(a + b, 4L)),
+               tolerance = 1e-12)
+  ## Without the split flag the by-chain ESS counts the half means as
+  ## variance between chains, and the total is larger.
+  tb$split <- FALSE
+  rec0 <- .lb_ij_total_from_terms(list(ta, tb), 2L, 4L)
+  expect_identical(rec0$n_split, 0L)
+  expect_gt(rec0$ij_total_mcse, rec$ij_total_mcse)
+})
+
 # ── Stan parameter names ───────────────────────────────────────────────
 
 test_that("constrained parameters flatten to Stan's own column names", {

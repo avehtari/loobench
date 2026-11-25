@@ -1,6 +1,6 @@
 # loobench glossary
 
-Last updated: 2026-11-24
+Last updated: 2026-11-25
 
 This document defines the terms of the `loobench` package and every
 column of its per-fold result frames and of its audit table.  The
@@ -116,7 +116,7 @@ Conventions:
 | **fold checkpoint** | `<sweep dir>/<cell>_rep<NNN>_folds/fold<NNNN>.rds`: the one-row frame of one fold, written after all methods of the fold succeed. A fold with any failed method writes nothing. The checkpoints of one rep are in its checkpoint directory `<cell>_rep<NNN>_folds/`. | `R/worker.R`, `R/io.R` |
 | **heartbeat** | `<sweep dir>/_master_heartbeat`. The master rewrites it on each poll with time, process id and task counts. It shows if the master is running. | `R/master.R` |
 | **id map** (read-time id map) | The two tables `inst/manifest/method_id_map.csv` and `inst/manifest/column_map.csv`. Every reader of a per-rep file, a fold checkpoint or an IJ sidecar applies them. The reader then reads a file with old method ids under the new names (§6). The readers rewrite no stored file. | `R/id_alias.R` |
-| **IJ sidecar** | `<sweep dir>/<cell>_rep<NNN>_ij.rds`: the rep-level IJ MCSE of the CV-bridge methods. A fold contributes a length-`S` influence vector, so this value cannot be a column. | `R/worker.R`, `R/io.R` |
+| **IJ sidecar** | `<sweep dir>/<cell>_rep<NNN>_ij.rds`: the rep-level IJ MCSE of the CV-bridge methods, and of `psis_mm` from a sweep with `config$ij_mcse = TRUE`. A fold contributes a length-`S` influence vector, so this value cannot be a column. | `R/worker.R`, `R/io.R` |
 | **fit-diagnostic sidecar** | `<sweep dir>/<cell>_rep<NNN>_fitdiag.rds`: the convergence statistics of the mixture fit(s) of one rep over every parameter (generated quantities excluded) and `lp__` (worst rhat, smallest `ess_bulk` and `ess_tail`, the `lp__` values, the variable counts, `bundle$diag`), and the MCMC ESS and Kish ESS of the common weight `u` of each MixIS method. Rep-level properties of a fit, so not columns. | `R/worker.R`, `R/io.R` |
 | **draws sidecar** | `<sweep dir>/<cell>_rep<NNN>_draws.rds`, written only by a sweep with `--keep-draws`: the per-draw held-out log-likelihood of every fold at the full-fit draws (`log_lik_full`, `S x n_folds`) and, where `brute` ran, at the fold-refit draws with the physical and full-data bounds (`brute`). Where integrated methods ran, also the integrated held-out log-likelihood per mode at the full-fit draws (`int`) and per integrated brute-force method at its refit draws with the bounds (`brute_int`). A diagnostic of the per-draw values then needs no new fit. `assemble_per_rep()` writes it before it prunes the checkpoints. | `R/draws.R`, `R/io.R` |
 | **launch** | One start of a master on a sweep. A sweep that resumes has several launches. Each launch rewrites the sweep manifest and the controls file. | `R/sweep_run.R`, `R/master.R` |

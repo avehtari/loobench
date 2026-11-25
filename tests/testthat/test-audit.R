@@ -648,6 +648,58 @@ test_that("aggregate_per_rep reads the bridge cell total from the sidecar", {
   expect_equal(agg$mcse_total, c(0.77, sqrt(4 * 0.2^2), sqrt(4 * 0.2^2)))
 })
 
+test_that("a psis_mm sidecar record gives the psis_mm cell total", {
+  df <- data.frame(rep_id = rep(1:2, each = 3L), fold = rep(1:3, 2L),
+                   elpd_psis_mm = -1, mcse_psis_mm = 0.1, k_psis_mm = 0.2,
+                   k_w_psis_mm = NA_real_, mm_psis_mm_applied = FALSE,
+                   stringsAsFactors = FALSE)
+  side <- function(r, methods, mcse) {
+    terms <- lapply(methods, function(id)
+      list(method = id, n_folds = 3L, n_fold_ij = 3L, n_draws = 100L,
+           ij_total_mcse = mcse, complete = TRUE, note = "split by halves"))
+    names(terms) <- methods
+    list(cell = "sleep", rep_id = r, S = 100L, n_folds = 3L, folds = 1:3,
+         n_chains_full = 4L, terms = terms)
+  }
+  own <- list(`1` = side(1L, "psis_mm", 0.5), `2` = side(2L, "psis_mm", 0.6))
+  agg <- aggregate_per_rep(df, "psis_mm", ij = own)
+  expect_identical(agg$mcse_source, c("sidecar", "sidecar"))
+  expect_equal(agg$mcse_total, c(0.5, 0.6))
+  ## The sidecar of the `ij` arm for rep 1 holds only a bridge record.
+  ## A lookup by rep id on `c()` of the two lists finds that sidecar
+  ## only; the merge keeps both records, so the record of the scoring arm
+  ## is used.
+  ij_arm <- list(`1` = side(1L, "cvbridge", 0.9))
+  lost <- aggregate_per_rep(df, "psis_mm", ij = c(ij_arm, own))
+  expect_identical(lost$mcse_source, c("rss", "sidecar"))
+  merged <- .lb_merge_ij(ij_arm, own)
+  expect_setequal(names(merged[["1"]]$terms), c("cvbridge", "psis_mm"))
+  agg2 <- aggregate_per_rep(df, "psis_mm", ij = merged)
+  expect_identical(agg2$mcse_source, c("sidecar", "sidecar"))
+  expect_equal(agg2$mcse_total, c(0.5, 0.6))
+  ## A method in both lists takes the record of the first list.
+  both <- .lb_merge_ij(list(`1` = side(1L, "psis_mm", 0.7)), own)
+  expect_equal(both[["1"]]$terms$psis_mm$ij_total_mcse, 0.7)
+  expect_equal(both[["2"]]$terms$psis_mm$ij_total_mcse, 0.6)
+  ## The scoring step merges the sidecars of the `ij` arm with those of
+  ## the scoring arm.
+  arm <- df
+  for (cn in setdiff(method_columns("psis_mm"), names(arm))) arm[[cn]] <- NA
+  attr(arm, "ij") <- own
+  sc <- .lb_score_in_arms(resolve_model("sleep"), list(essmm = arm),
+                          "psis_mm", LB_ARM_PRIORITY, ij_arm,
+                          function(agg) agg)
+  expect_identical(sc$arm, "essmm")
+  expect_identical(sc$agg$mcse_source, c("sidecar", "sidecar"))
+  expect_equal(sc$agg$mcse_total, c(0.5, 0.6))
+  ## An incomplete record (NA total) gives the RSS.
+  na_side <- own
+  na_side[["2"]]$terms$psis_mm$ij_total_mcse <- NA_real_
+  agg3 <- aggregate_per_rep(df, "psis_mm", ij = na_side)
+  expect_identical(agg3$mcse_source, c("sidecar", "rss"))
+  expect_equal(agg3$mcse_total[[2L]], sqrt(3 * 0.1^2))
+})
+
 ## The `cvbridge_mm` sidecar total and the guard on its stored
 ## component choice. `audit_method_rep()` sets
 ## `mm_cvbridge_mmall_applied = FALSE` on every fold with a finite
