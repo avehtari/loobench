@@ -351,10 +351,10 @@ program).  LOGO cells only.
 
 ### 3.9 Integrated mixture importance sampling
 
-The columns of `mixis` (§3.6), computed on the integrated group
-likelihood with the draws of the `mixis` fit (`mixis_int_<m>`) or the
-`mixis_bal` fit (`mixis_bal_int_<m>`).  No extra MCMC run.  LOGO cells
-only.  In the table, `<id>` is one of `mixis_int_an`, `mixis_int_la`,
+The columns of `mixis` (§3.6), computed on the integrated fold
+log-likelihood (per group on LOGO cells, per observation on LOO cells)
+with the draws of the `mixis` fit (`mixis_int_<m>`) or the `mixis_bal`
+fit (`mixis_bal_int_<m>`).  No extra MCMC run.  In the table, `<id>` is one of `mixis_int_an`, `mixis_int_la`,
 `mixis_int_qu`, `mixis_bal_int_an`, `mixis_bal_int_la`,
 `mixis_bal_int_qu`.  `mixis_int_la_isc` and `mixis_bal_int_la_isc` have
 the same columns, on the ISC-corrected Laplace marginal of the same

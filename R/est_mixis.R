@@ -490,7 +490,14 @@ LB_MIXIS_LCOMMON_MAX <- 1e10
   ## matrix is the integrated log-likelihood of the cell's integrate-loo
   ## program, evaluated on the mixture draws. Integrating the group
   ## effects out of the conditional mixture target gives exactly the
-  ## integrated mixture target, so no extra MCMC run is needed.
+  ## integrated mixture target, so no extra MCMC run is needed. With
+  ## `theta` the global parameters and `b` the group effects: on a LOGO
+  ## cell the term of group g is `M_g(theta) = p(y_g | theta)`; on a LOO
+  ## cell the term of observation n in group g is
+  ## `p(y_n | y_{g\n}, theta)`, which the integrate-loo program of a LOO
+  ## cell reports. Integrating `b` out of
+  ## `p(theta, b | y) / p(y_n | b_g, theta)` gives
+  ## `p(theta | y) / p(y_n | y_{g\n}, theta)`.
   ##
   ## `int_mode = "la_isc"` (`mixis_int_la_isc`, `mixis_bal_int_la_isc`)
   ## is the same construction with the ISC shell in place of the

@@ -97,7 +97,7 @@ test_that("each required programs role is declared by the cells that need it", {
     for (m in method_ids("estimator")) {
       role <- METHOD_REGISTRY[[m]]$requires_program
       if (is.null(role)) next
-      if (!identical(spec$fold_kind, METHOD_REGISTRY[[m]]$fold_kinds[1L]) ||
+      if (!(spec$fold_kind %in% METHOD_REGISTRY[[m]]$fold_kinds) ||
             !(spec$class %in% METHOD_REGISTRY[[m]]$classes))
         next                                   # refused earlier, on class
       ok <- role %in% names(spec$programs)

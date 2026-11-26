@@ -223,13 +223,13 @@ audit scores it from columns that an estimator writes, §7.3).  The
 | `brute_int_la` | integrated | loo, logo | brms, stan | refit + GQ | int | slow |
 | `brute_int_la_isc` | integrated | logo | brms | refit + GQ | isc | slow |
 | `brute_marg` | integrated | logo | brms | marginal refit | marg | slow |
-| `mixis_int_an` | integrated | logo | brms, stan | mixture + GQ | int | fast |
-| `mixis_int_qu` | integrated | logo | brms, stan | mixture + GQ | int | fast |
-| `mixis_int_la` | integrated | logo | brms, stan | mixture + GQ | int | fast |
+| `mixis_int_an` | integrated | loo, logo | brms, stan | mixture + GQ | int | fast |
+| `mixis_int_qu` | integrated | loo, logo | brms, stan | mixture + GQ | int | fast |
+| `mixis_int_la` | integrated | loo, logo | brms, stan | mixture + GQ | int | fast |
 | `mixis_int_la_isc` | integrated | logo | brms | mixture + GQ | isc | slow |
-| `mixis_bal_int_an` | integrated | logo | brms, stan | bal. mixture + GQ | int | fast |
-| `mixis_bal_int_qu` | integrated | logo | brms, stan | bal. mixture + GQ | int | fast |
-| `mixis_bal_int_la` | integrated | logo | brms, stan | bal. mixture + GQ | int | fast |
+| `mixis_bal_int_an` | integrated | loo, logo | brms, stan | bal. mixture + GQ | int | fast |
+| `mixis_bal_int_qu` | integrated | loo, logo | brms, stan | bal. mixture + GQ | int | fast |
+| `mixis_bal_int_la` | integrated | loo, logo | brms, stan | bal. mixture + GQ | int | fast |
 | `mixis_bal_int_la_isc` | integrated | logo | brms | bal. mixture + GQ | isc | slow |
 | `psis_int_la_isc` | integrated | logo | brms, stan | full + GQ | isc | slow |
 | `psis_mm_int_la_isc` | integrated | logo | brms, stan | full + GQ | isc | slow |
@@ -1067,11 +1067,19 @@ Mode `la`.  Config: `mode = "la"`.  Columns as above with
 ### 8.10 Integrated MixIS
 
 `mixis_int_*` and `mixis_bal_int_*` apply the MixIS closed form of §5
-to the S × G matrix of `log M_g(θ_s)`.  A GQ pass evaluates this
-matrix on the draws of the mixture fit of `mixis` (or of `mixis_bal`
-for `mixis_bal_int_*`).  Integration of the group effects out of the
-conditional mixture target gives the integrated mixture target, so the
-methods need no extra MCMC fit.  Valid on LOGO cells.  Cost: fast.
+to the fold matrix of the integrate-loo program.  On a LOGO cell it is
+the S × G matrix of `log M_g(θ_s)`.  On a LOO cell it is the S × N
+matrix of `log p(y_n | y_{g∖n}, θ_s)`, with g the group of
+observation n.  A GQ pass evaluates the matrix on the draws of the
+mixture fit of `mixis` (or of `mixis_bal` for `mixis_bal_int_*`).
+Integration of the group effects out of the conditional mixture target
+gives the integrated mixture target, so the methods need no extra MCMC
+fit.  For LOO, with `b` the group effects, integrating `b` out of
+`p(θ, b | y) / p(y_n | b_g, θ)` gives `p(θ | y) / p(y_n | y_{g∖n}, θ)`.
+The identity needs two conditions: `y_g` is conditionally independent
+given `(b_g, θ)`, and the integrate-loo program integrates every group
+effect.  With `qu` and `la` it holds up to the integration error.
+Valid on LOO and LOGO cells.  Cost: fast.
 
 For all six:
 

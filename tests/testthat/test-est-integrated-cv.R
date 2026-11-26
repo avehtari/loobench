@@ -174,13 +174,21 @@ test_that("the integrated ids resolve only on cells with the mode", {
   gb <- resolve_methods("headline", resolve_model("gcse_bb_group"))
   expect_true(all(c("mixis_int_qu", "mixis_int_la", "brute_int_qu") %in% gb))
   expect_false("mixis_int_an" %in% gb)
-  ## LOO cells: the integrated MixIS ids and brute_marg are LOGO only;
-  ## the integrated PSIS and brute-force ids run with the mode of the
-  ## cell.
+  ## LOO cells: brute_marg and the ISC ids are LOGO only; the integrated
+  ## PSIS, brute-force and MixIS ids run with the mode of the cell.
   hl <- resolve_methods("headline", resolve_model("sleep"))
-  expect_false(any(grepl("^(mixis|mixis_bal)_int_(an|qu|la)$|^brute_marg$", hl)))
+  expect_false("brute_marg" %in% hl)
   expect_true(all(c("psis_int_an", "psis_mm_int_an", "brute_int_an") %in% hl))
   expect_false(any(c("psis_int_qu", "psis_int_la", "brute_int_qu") %in% hl))
+  sp <- resolve_model("sleep")
+  expect_identical(resolve_methods(c("mixis_int_an", "mixis_bal_int_an"), sp),
+                   c("mixis_int_an", "mixis_bal_int_an"))
+  expect_true(all(c("mixis_int_an", "mixis_bal_int_an") %in% hl))
+  expect_false(any(c("mixis_int_qu", "mixis_bal_int_la") %in% hl))
+  expect_error(resolve_methods("mixis_int_la_isc", sp), "not valid on cell")
+  hq <- resolve_methods("headline", resolve_model("sleep_t"))
+  expect_true(all(c("mixis_int_qu", "mixis_bal_int_qu") %in% hq))
+  expect_false(any(c("mixis_int_an", "mixis_bal_int_an") %in% hq))
   expect_true("brute_int_qu" %in% resolve_methods("headline", resolve_model("roaches")))
 })
 
@@ -314,4 +322,27 @@ test_that("brute_int_<mode> on a LOO cell reads the column of the held-out obser
   expect_equal(out$mcse_brute_int_an, st$mcse)
   expect_equal(out$k_brute_int_an, st$k)
   expect_equal(get("draws_brute_int_an_fold5", envir = memo)$log_lik, m[, 5])
+})
+
+test_that("mixis_int_<mode> on a LOO cell is the closed form on the S x N matrix", {
+  spec <- resolve_model("sleep")
+  m <- int_matrix(200L, 144L, 12)
+  memo <- memo_new()
+  inject(memo, "mixture_fit", list(fit = "live", meta = list(rep_id = 1L)))
+  inject(memo, "int_gq_mix_an", m)
+  out <- est_mixis_int_an(adapter_for("brms"), spec, NULL, 7L, list(), 1L,
+                          SAMP_INT, memo)
+  expect_identical(names(out), method_columns("mixis_int_an"))
+  expect_equal(out$elpd_mixis_int_an, .lb_mixis_terms(m, NULL)$elpd[7])
+  ## The same value by hand: with w_s = 1 / sum_j exp(-m[s, j]),
+  ## elpd_i = log mean(w) - log mean(w exp(-m[, i])).
+  w <- 1 / rowSums(exp(-m))
+  expect_equal(out$elpd_mixis_int_an,
+               log(mean(w)) - log(mean(w * exp(-m[, 7]))), tolerance = 1e-10)
+  ## A matrix with the wrong number of columns stops the estimator.
+  memo2 <- memo_new()
+  inject(memo2, "mixture_fit", list(fit = "live", meta = list(rep_id = 1L)))
+  inject(memo2, "int_gq_mix_an", m[, 1:18])
+  expect_error(est_mixis_int_an(adapter_for("brms"), spec, NULL, 7L, list(), 1L,
+                                SAMP_INT, memo2), "144 folds")
 })

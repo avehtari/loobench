@@ -184,7 +184,7 @@ are three cost classes, chosen from the method ids of the row:
 | class | methods | formula |
 |---|---|---|
 | fold refits | `cvbridge*`, `brute`, `brute_mm`, `*bridge_marg` | `n_folds × fit_loo × reps / 3600 × sS` |
-| per rep | `psis_int_<m>` on a LOO cell, `psis_marg` | `reps × per_rep_wall / 3600 × sS` |
+| per rep | `psis_int_<m>`, `mixis_int_<m>`, `mixis_bal_int_<m>` on a LOO cell, `psis_marg` | `reps × per_rep_wall / 3600 × sS` |
 | fast | all other methods | `reps × (fit_full + 2 × fit_mix) / 3600 × sS` |
 
 - The pupil reference rows use the wall time of the marginal-model refit

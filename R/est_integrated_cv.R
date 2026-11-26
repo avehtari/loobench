@@ -33,6 +33,9 @@
 ## draws of the refit without observation i is
 ## `log p(y_i | y_{g(i)\i}, theta)`, the integrated held-out score of
 ## `psis_int_<mode>`: `elpd_i = log mean_s p(y_i | y_{g(i)\i}, theta_s)`.
+## On a LOO cell, `mixis_int_<mode>` and `mixis_bal_int_<mode>` apply the
+## MixIS closed form to the S x N matrix of
+## `log p(y_i | y_{g(i)\i}, theta)` at the mixture draws.
 ##
 ## Three further methods replace the integrate-loo program by the cell's
 ## ISC shell (`R/est_isc.R`), which corrects the Laplace marginal of

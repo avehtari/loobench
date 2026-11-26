@@ -162,11 +162,13 @@ test_that("fold-kind restrictions match the estimator semantics", {
   expect_identical(METHOD_REGISTRY$psis_int_an$fold_kinds, c("loo", "logo"))
   expect_identical(METHOD_REGISTRY$psis_marg$fold_kinds, "loo")
   for (id in c("psis_int_an", "psis_int_la", "psis_int_qu",
-               "psis_mm_int_an", "psis_mm_int_la", "psis_mm_int_qu"))
+               "psis_mm_int_an", "psis_mm_int_la", "psis_mm_int_qu",
+               "mixis_int_an", "mixis_int_qu", "mixis_int_la",
+               "mixis_bal_int_an", "mixis_bal_int_qu", "mixis_bal_int_la"))
     expect_identical(METHOD_REGISTRY[[id]]$fold_kinds, c("loo", "logo"),
                      info = id)
   for (id in c("psis_int_la_isc", "psis_mm_int_la_isc", "mlbridge_marg",
-               "cvbridge_marg"))
+               "cvbridge_marg", "mixis_int_la_isc", "mixis_bal_int_la_isc"))
     expect_identical(METHOD_REGISTRY[[id]]$fold_kinds, "logo", info = id)
 })
 

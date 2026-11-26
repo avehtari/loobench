@@ -845,7 +845,8 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_mixis_int_an", "mcse_mixis_int_an", "k_mixis_int_an",
                 "k_mixis_int_an_common", "mcse_mixis_int_an_total",
                 "bias_jensen_mixis_int_an"),
-    needs = "mixture_fit", requires_program = "int", fold_kinds = "logo",
+    needs = "mixture_fit", requires_program = "int",
+    fold_kinds = c("loo", "logo"),
     config = list(mode = "an"), cost = "fast",
     description = "Integrated mixture IS (analytic marginal)"),
 
@@ -855,7 +856,8 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_mixis_int_qu", "mcse_mixis_int_qu", "k_mixis_int_qu",
                 "k_mixis_int_qu_common", "mcse_mixis_int_qu_total",
                 "bias_jensen_mixis_int_qu"),
-    needs = "mixture_fit", requires_program = "int", fold_kinds = "logo",
+    needs = "mixture_fit", requires_program = "int",
+    fold_kinds = c("loo", "logo"),
     config = list(mode = "qu"), cost = "fast",
     description = "Integrated mixture IS (quadrature marginal)"),
 
@@ -865,7 +867,8 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_mixis_int_la", "mcse_mixis_int_la", "k_mixis_int_la",
                 "k_mixis_int_la_common", "mcse_mixis_int_la_total",
                 "bias_jensen_mixis_int_la"),
-    needs = "mixture_fit", requires_program = "int", fold_kinds = "logo",
+    needs = "mixture_fit", requires_program = "int",
+    fold_kinds = c("loo", "logo"),
     config = list(mode = "la"), cost = "fast",
     description = "Integrated mixture IS (Laplace marginal)"),
 
@@ -893,7 +896,8 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_mixis_bal_int_an", "mcse_mixis_bal_int_an",
                 "k_mixis_bal_int_an", "k_mixis_bal_int_an_common",
                 "mcse_mixis_bal_int_an_total", "bias_jensen_mixis_bal_int_an"),
-    needs = "mixture_fit_bal", requires_program = "int", fold_kinds = "logo",
+    needs = "mixture_fit_bal", requires_program = "int",
+    fold_kinds = c("loo", "logo"),
     config = list(mode = "an"), cost = "fast",
     description = "Integrated mixture IS, balanced alpha (analytic marginal)"),
 
@@ -903,7 +907,8 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_mixis_bal_int_qu", "mcse_mixis_bal_int_qu",
                 "k_mixis_bal_int_qu", "k_mixis_bal_int_qu_common",
                 "mcse_mixis_bal_int_qu_total", "bias_jensen_mixis_bal_int_qu"),
-    needs = "mixture_fit_bal", requires_program = "int", fold_kinds = "logo",
+    needs = "mixture_fit_bal", requires_program = "int",
+    fold_kinds = c("loo", "logo"),
     config = list(mode = "qu"), cost = "fast",
     description = "Integrated mixture IS, balanced alpha (quadrature marginal)"),
 
@@ -913,7 +918,8 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_mixis_bal_int_la", "mcse_mixis_bal_int_la",
                 "k_mixis_bal_int_la", "k_mixis_bal_int_la_common",
                 "mcse_mixis_bal_int_la_total", "bias_jensen_mixis_bal_int_la"),
-    needs = "mixture_fit_bal", requires_program = "int", fold_kinds = "logo",
+    needs = "mixture_fit_bal", requires_program = "int",
+    fold_kinds = c("loo", "logo"),
     config = list(mode = "la"), cost = "fast",
     description = "Integrated mixture IS, balanced alpha (Laplace marginal)"),
 
