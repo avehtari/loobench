@@ -172,7 +172,9 @@ test_that("the integrated ids resolve only on cells with the mode", {
   expect_true("mixis_int_an" %in% resolve_methods("headline", resolve_model("sleep_group")))
   expect_false("mixis_int_qu" %in% resolve_methods("headline", resolve_model("sleep_group")))
   gb <- resolve_methods("headline", resolve_model("gcse_bb_group"))
-  expect_true(all(c("mixis_int_qu", "mixis_int_la", "brute_int_qu") %in% gb))
+  expect_true(all(c("mixis_int_qu", "mixis_int_la_isc", "brute_int_qu") %in% gb))
+  ## The plain Laplace id is a comparison: not in headline.
+  expect_false("mixis_int_la" %in% gb)
   expect_false("mixis_int_an" %in% gb)
   ## LOO cells: brute_marg and the ISC ids are LOGO only; the integrated
   ## PSIS, brute-force and MixIS ids run with the mode of the cell.

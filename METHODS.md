@@ -248,6 +248,14 @@ audit scores it from columns that an estimator writes, §7.3).  The
 - `method_ids("estimator")` lists the 31 estimators.  `run_sweep()`
   refuses `brute_mmraw` as a derived audit row, and the keyword
   `headline` does not include it.
+- Laplace integration uses the ISC correction by default (§8.6).  The
+  plain Laplace ids `psis_int_la`, `psis_mm_int_la`, `brute_int_la`,
+  `mixis_int_la` and `mixis_bal_int_la` are comparisons that show the
+  error the correction removes.  The keyword `headline` leaves them out;
+  a sweep runs them only when it names them.  A cell with `la`
+  integration and no ISC shell must name them.  `psis_mm_int_la_isc`
+  and `brute_int_la_isc` correct the held-out group only, so `headline`
+  includes them only on a cell whose ISC shell declares `isc_group`.
 
 **Id grammar.**  An id has the form
 `<estimator>[_<variant>][_<rescue>][_<integration>]`:

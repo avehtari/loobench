@@ -317,7 +317,8 @@
   reg <- .lb_method_set()
   est <- Filter(function(id) identical(reg[[id]]$kind, "estimator"), names(reg))
   ## An error of the "headline" set is reported in the reason of every
-  ## built-in id, so no id reads as excluded by `methods_supported`.
+  ## built-in id with `headline = TRUE`, so no such id reads as excluded
+  ## by `methods_supported`.
   h <- tryCatch(resolve_methods("headline", spec), error = function(e) e)
   head_err <- if (inherits(h, "error")) conditionMessage(h) else NA_character_
   head <- if (inherits(h, "error")) character(0) else h
@@ -334,6 +335,16 @@
       return(sprintf("mode %s not in integration", e$config$mode %||% "?"))
     if (!.method_mixture_for(id, spec))
       return("needs a mixture program (adapter_opts$mixis_mode)")
+    if (!.method_isc_group_for(id, spec))
+      return("needs isc_group in the ISC shell")
+    ## A built-in method with `headline = FALSE` (the plain Laplace ids)
+    ## runs when a sweep names it, unless the cell's `methods_supported`
+    ## list leaves it out; column `headline` shows that it is not a default.
+    if (!is.null(METHOD_REGISTRY[[id]]) && isFALSE(e$headline)) {
+      sup <- .lb_supported_ids(spec)
+      return(if (length(sup) && !id %in% sup) "excluded by methods_supported"
+             else "")
+    }
     ## The "headline" keyword lists the built-in methods only, so the
     ## `methods_supported` subset of the cell applies to those ids.
     if (!is.null(METHOD_REGISTRY[[id]]) && !id %in% head)
@@ -342,6 +353,7 @@
     ""
   }, character(1))
   data.frame(method = est, available = !nzchar(reason), reason = reason,
+             headline = est %in% head,
              stringsAsFactors = FALSE, row.names = NULL)
 }
 
@@ -412,7 +424,9 @@
 #' @return For one cell, an object of class `lb_cell_check`: a list with
 #'   `cell`, `ok` (no `fail` row), `checks` (a data frame with `step`,
 #'   `check`, `status`, `message`, `fix`) and `methods` (a data frame
-#'   with `method`, `available`, `reason`). For several cells, a named
+#'   with `method`, `available`, `reason`, `headline`; `headline` is
+#'   `TRUE` when the keyword `"headline"` selects the id on this cell).
+#'   For several cells, a named
 #'   list of them with class `lb_cell_checks`. Both print as reports;
 #'   [as.data.frame()] gives one row per check and `summary()` one row
 #'   per cell.
@@ -476,6 +490,8 @@ summary.lb_cell_check <- function(object, ...) {
              n_warn = sum(s == "warn"), n_fail = sum(s == "fail"),
              methods = if (is.null(object$methods)) NA_integer_
                        else sum(object$methods$available),
+             headline = if (is.null(object$methods$headline)) NA_integer_
+                        else sum(object$methods$headline),
              stringsAsFactors = FALSE)
 }
 
@@ -510,8 +526,13 @@ print.lb_cell_check <- function(x, ...) {
   }
   if (!is.null(x$methods)) {
     m <- x$methods
-    cat(sprintf("  methods available (%d): %s\n", sum(m$available),
-                paste(m$method[m$available], collapse = ", ")))
+    hl <- if (is.null(m$headline)) m$available else m$available & m$headline
+    cat(sprintf("  methods in headline (%d): %s\n", sum(hl),
+                paste(m$method[hl], collapse = ", ")))
+    named <- m$available & !hl
+    if (any(named))
+      cat(sprintf("  available when named (%d): %s\n", sum(named),
+                  paste(m$method[named], collapse = ", ")))
     na <- m[!m$available, , drop = FALSE]
     for (i in seq_len(nrow(na)))
       cat(sprintf("    not available: %-22s %s\n", na$method[i], na$reason[i]))

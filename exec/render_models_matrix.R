@@ -4,9 +4,10 @@
 ##
 ## Sources:
 ##   supported  MODEL_REGISTRY x METHOD_REGISTRY. An estimator is
-##              supported on a cell when `resolve_methods("headline", spec)`
-##              returns it (class, fold kind, `programs` and the
-##              cell's `methods_supported` list) or when it is a
+##              supported on a cell when it can run there (the method
+##              table of check_cell(): class, fold kind, `programs`, the
+##              ISC selector and the cell's `methods_supported` list; also
+##              the ids that run only when named) or when it is a
 ##              component of the cell's reference. A composite is
 ##              supported when all its components are supported.
 ##   scored     optional `--audit <audit_table.rds>` (from
@@ -36,7 +37,10 @@ METHOD_S <- 4000L
 
 ## ── Supported methods per cell ────────────────────────────────────────
 supported_ids <- function(spec) {
-  est <- resolve_methods("headline", spec)
+  ## Every estimator that can run on the cell (the method table of
+  ## check_cell()), also the ones that run only when named.
+  mt <- .lb_cc_methods(spec)
+  est <- mt$method[mt$available]
   ref <- tryCatch(resolve_methods("reference", spec), error = function(e) character(0))
   est <- union(est, ref)
   comp <- Filter(function(id) {
@@ -106,6 +110,7 @@ md <- c("# Models × methods matrix", "",
         "- `✓` scored at S = 4000, with a finite cell-total bias.",
         "- `NA` the audit table has a row, but the cell-total bias is not finite.",
         "- `○` supported by the registries, not scored (or no audit table given).",
+        "  Supported means: can run on the cell, also the ids that run only when named (column `headline` of the method table of `check_cell()`).",
         "- `·` not supported on this cell.", "",
         "The *reference* row gives the reference method of the cell and its S",
         "(`spec$reference`).")

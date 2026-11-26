@@ -604,6 +604,9 @@ METHOD_REGISTRY <- .method_registry(
     fold_kinds = c("loo", "logo"),
     config = list(mode = "la"),
     cost = "fast",
+    ## The plain Laplace marginal is a comparison only (it shows the error
+    ## that ISC corrects); the default is `psis_int_la_isc`.
+    headline = FALSE,
     description = "Integrated PSIS (LOO or LOGO), Laplace approximation"),
 
   method_entry(
@@ -688,6 +691,8 @@ METHOD_REGISTRY <- .method_registry(
                   split = TRUE, cov = TRUE, tail_reff = "one",
                   ij_mcse = FALSE),
     cost = "slow",
+    ## A comparison only; the default is `psis_mm_int_la_isc`.
+    headline = FALSE,
     description = "Integrated PSIS plus moment matching, Laplace"),
 
   ## `psis_mm_int_la` on the corrected Laplace marginal of
@@ -716,10 +721,9 @@ METHOD_REGISTRY <- .method_registry(
     config = list(mode = "la", k_threshold = 0.7, max_iters = 30L,
                   split = TRUE, cov = TRUE, tail_reff = "one",
                   ij_mcse = FALSE),
+    ## Each MM step on a fired fold is one ISC pass on S rows of the
+    ## held-out group, so a fold where MM runs is slow.
     cost = "slow",
-    ## Each MM step on a fired fold is one ISC pass on S rows, so the
-    ## method runs only when a sweep names it.
-    headline = FALSE,
     description = "psis_int_la_isc plus moment matching"),
 
 
@@ -792,6 +796,8 @@ METHOD_REGISTRY <- .method_registry(
     needs = "fold_refit", requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "la"), cost = "slow",
+    ## A comparison only; the default is `brute_int_la_isc`.
+    headline = FALSE,
     description = "Integrated brute force (fold refit + Laplace marginal)"),
 
   ## `brute_int_la` with the per-draw split-RQMC correction of the
@@ -870,6 +876,8 @@ METHOD_REGISTRY <- .method_registry(
     needs = "mixture_fit", requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "la"), cost = "fast",
+    ## A comparison only; the default is `mixis_int_la_isc`.
+    headline = FALSE,
     description = "Integrated mixture IS (Laplace marginal)"),
 
   ## `mixis_int_la` with the per-draw split-RQMC correction of the
@@ -921,6 +929,8 @@ METHOD_REGISTRY <- .method_registry(
     needs = "mixture_fit_bal", requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "la"), cost = "fast",
+    ## A comparison only; the default is `mixis_bal_int_la_isc`.
+    headline = FALSE,
     description = "Integrated mixture IS, balanced alpha (Laplace marginal)"),
 
   ## `mixis_bal_int_la` with the per-draw split-RQMC correction, on the
@@ -1196,6 +1206,15 @@ resolve_methods <- function(ids, spec = NULL) {
                      character(1)), collapse = "; "),
                    if (length(spec$programs))
                      paste(names(spec$programs), collapse = ", ") else "none"))
+    ## The held-out-group ISC methods also need the `isc_group` selector
+    ## in the shell; without it every task stops after the full fit.
+    no_sel <- Filter(function(id) !.method_isc_group_for(id, spec), out)
+    if (length(no_sel))
+      stop(sprintf(paste0("resolve_methods(): method(s) %s need the isc_group ",
+                          "selector in the ISC shell of cell %s (%s), which ",
+                          "does not declare it"),
+                   paste(no_sel, collapse = ", "), spec$id %||% "<unnamed>",
+                   basename(isc_stan_file(spec))))
   }
   out
 }
@@ -1239,6 +1258,23 @@ resolve_methods <- function(ids, spec = NULL) {
   !identical(spec$adapter_opts$mixis_mode %||% "none", "none")
 }
 
+## The ISC methods that correct the held-out group only, through the
+## `isc_group` selector of the cell's ISC shell. Their estimators stop on
+## a shell without it ([est_psis_mm_int_la_isc()], [est_brute_int_la_isc()]).
+## The mixture ISC ids correct every group and need no selector.
+.LB_ISC_GROUP_IDS <- c("psis_mm_int_la_isc", "brute_int_la_isc")
+
+## Does the cell's ISC shell declare the `isc_group` selector that the
+## method needs (`.LB_ISC_GROUP_IDS`)? `TRUE` for every other method, and
+## when no `spec` is given or the cell has no ISC shell (then
+## [.method_program_for()] decides). A missing shell file is an error.
+.method_isc_group_for <- function(id, spec) {
+  if (!(id %in% .LB_ISC_GROUP_IDS) || is.null(spec) ||
+        !("isc" %in% names(spec$programs %||% list())))
+    return(TRUE)
+  "isc_group" %in% stan_data_vars(isc_stan_file(spec))
+}
+
 .headline_ids <- function(spec) {
   if (is.null(spec))
     stop("resolve_methods(): keyword \"headline\" needs a `spec`")
@@ -1258,6 +1294,9 @@ resolve_methods <- function(ids, spec = NULL) {
   ## (`adapter_opts$mixis_mode = "none"`): their fit would fail in every
   ## task.
   ids <- Filter(function(id) .method_mixture_for(id, spec), ids)
+  ## The same for the methods of `.LB_ISC_GROUP_IDS` on a cell whose ISC
+  ## shell has no `isc_group` selector: their estimators stop there.
+  ids <- Filter(function(id) .method_isc_group_for(id, spec), ids)
   ## A cell may declare a narrower headline subset; honor it.
   ##
   ## `"all"` is the default of [model_entry()] and means "no
@@ -1266,15 +1305,21 @@ resolve_methods <- function(ids, spec = NULL) {
   ## `resolve_methods("headline", spec)` would return nothing on every
   ## cell that declares `"all"`. A smoke test with an explicit method
   ## list does not show that defect.
-  sup <- setdiff(spec$methods_supported %||% character(0), "all")
-  if (length(sup)) {
-    sup <- unique(unlist(lapply(sup, function(id) {
-      e <- METHOD_REGISTRY[[id]]
-      if (is.null(e)) id else if (identical(e$kind, "composite")) e$components else id
-    }), use.names = FALSE))
-    ids <- intersect(ids, sup)
-  }
+  sup <- .lb_supported_ids(spec)
+  if (length(sup)) ids <- intersect(ids, sup)
   ids
+}
+
+## The `methods_supported` subset of a cell, with `"all"` dropped and
+## each composite replaced by its components. `character(0)` means no
+## restriction. Shared by the keyword "headline" and the method table
+## of [check_cell()].
+.lb_supported_ids <- function(spec) {
+  sup <- setdiff(spec$methods_supported %||% character(0), "all")
+  unique(unlist(lapply(sup, function(id) {
+    e <- METHOD_REGISTRY[[id]]
+    if (is.null(e)) id else if (identical(e$kind, "composite")) e$components else id
+  }), use.names = FALSE))
 }
 
 .reference_ids <- function(spec) {

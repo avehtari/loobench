@@ -172,6 +172,60 @@ test_that("fold-kind restrictions match the estimator semantics", {
     expect_identical(METHOD_REGISTRY[[id]]$fold_kinds, "logo", info = id)
 })
 
+test_that("headline takes the ISC variant of every Laplace method", {
+  plain <- c("psis_int_la", "psis_mm_int_la", "brute_int_la", "mixis_int_la",
+             "mixis_bal_int_la")
+  isc <- c("psis_int_la_isc", "psis_mm_int_la_isc", "brute_int_la_isc",
+           "mixis_int_la_isc", "mixis_bal_int_la_isc")
+  for (cl in c("bangladesh_group", "verbagg_group", "gcse_bb_group")) {
+    h <- resolve_methods("headline", resolve_model(cl))
+    expect_false(any(plain %in% h), info = cl)
+    expect_true(all(isc %in% h), info = cl)
+    ## A named plain Laplace id still runs.
+    expect_identical(resolve_methods(plain, resolve_model(cl)), plain, info = cl)
+  }
+  ## A shell without `isc_group` keeps the held-out-group ISC methods out
+  ## of headline. `methods_supported = "all"`, so only the shell check
+  ## can remove them.
+  s1 <- resolve_model("verbagg_m1_group")
+  s1$methods_supported <- "all"
+  h1 <- resolve_methods("headline", s1)
+  expect_false(any(c("psis_mm_int_la_isc", "brute_int_la_isc") %in% h1))
+  expect_true("psis_int_la_isc" %in% h1)
+  ## The method table gives the reason, and a plain Laplace id is
+  ## available but not in headline.
+  mt <- .lb_cc_methods(s1)
+  expect_identical(mt$reason[mt$method == "brute_int_la_isc"],
+                   "needs isc_group in the ISC shell")
+  mt2 <- .lb_cc_methods(resolve_model("gcse_bb_group"))
+  expect_true(mt2$available[mt2$method == "psis_int_la"])
+  expect_false(mt2$headline[mt2$method == "psis_int_la"])
+  expect_true(mt2$headline[mt2$method == "psis_int_la_isc"])
+  ## Naming such a method on that shell is refused at plan time.
+  expect_error(resolve_methods("brute_int_la_isc", s1), "isc_group")
+  ## A `methods_supported` list that leaves out a plain id excludes it,
+  ## also through a composite whose components it lists.
+  s2 <- resolve_model("verbagg_m1_group")
+  s2$methods_supported <- c("psis", "psis_int_la_isc")
+  mt3 <- .lb_cc_methods(s2)
+  expect_identical(mt3$reason[mt3$method == "psis_int_la"],
+                   "excluded by methods_supported")
+  comp <- Filter(function(id) identical(METHOD_REGISTRY[[id]]$kind, "composite"),
+                 names(METHOD_REGISTRY))[1L]
+  s2$methods_supported <- c(comp, "psis_int_la")
+  expect_true(all(METHOD_REGISTRY[[comp]]$components %in% .lb_supported_ids(s2)))
+  mt4 <- .lb_cc_methods(s2)
+  expect_identical(mt4$reason[mt4$method == "psis_int_la"], "")
+  ## The printed table lists the named-only ids on their own line.
+  cc <- list(cell = "gcse_bb_group", ok = TRUE,
+             checks = data.frame(step = integer(0), check = character(0),
+                                 status = character(0), message = character(0),
+                                 fix = character(0)),
+             methods = mt2)
+  class(cc) <- "lb_cell_check"
+  expect_output(print(cc), "available when named \\([0-9]+\\): .*psis_int_la")
+})
+
 test_that("composite_columns returns only composite columns", {
   expect_identical(composite_columns(c("psis", "cvbridge_mm")),
                    "elpd_cvbridge_mm")
@@ -299,7 +353,7 @@ test_that("the headline keyword is non-empty on every cell", {
     expect_true(all(hl %in% method_ids("estimator")), info = id)
   }
   expect_setequal(resolve_methods("headline", resolve_model("verbagg_m1_group")),
-                  c("psis", "psis_int_la", "psis_int_la_isc"))
+                  c("psis", "psis_int_la_isc"))
 })
 
 test_that("method_entry validates headline", {

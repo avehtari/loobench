@@ -38,7 +38,9 @@ the programs of the cell and check the log-density identities.}
 For one cell, an object of class \code{lb_cell_check}: a list with
 \code{cell}, \code{ok} (no \code{fail} row), \code{checks} (a data frame with \code{step},
 \code{check}, \code{status}, \code{message}, \code{fix}) and \code{methods} (a data frame
-with \code{method}, \code{available}, \code{reason}). For several cells, a named
+with \code{method}, \code{available}, \code{reason}, \code{headline}; \code{headline} is
+\code{TRUE} when the keyword \code{"headline"} selects the id on this cell).
+For several cells, a named
 list of them with class \code{lb_cell_checks}. Both print as reports;
 \code{\link[=as.data.frame]{as.data.frame()}} gives one row per check and \code{summary()} one row
 per cell.

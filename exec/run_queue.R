@@ -116,14 +116,17 @@ LB_QUEUE_SESSION_MAX <- 30L
 ## last line of the log, and a master log of many megabytes is read at
 ## every poll.
 LB_QUEUE_LOG_TAIL_BYTES <- 65536L
-## The ISC method that gets the walltime floor ([queue_row_isc_floor()]).
-## The other ISC methods ([queue_isc_ids()]) get the ISC CmdStan only.
-LB_QUEUE_ISC_METHOD <- "psis_int_la_isc"
+## The ISC methods that get the walltime floor ([queue_row_isc_floor()]):
+## `psis_int_la_isc` and `psis_mm_int_la_isc`, which needs the same
+## full ISC pass. The other ISC methods ([queue_isc_ids()]) get the ISC
+## CmdStan only.
+LB_QUEUE_ISC_METHOD <- c("psis_int_la_isc", "psis_mm_int_la_isc")
 ## The walltime floor of `queue_plan_row()`. It applies to a reference
 ## row at S >= 16000 (the registry time is the S = 4000 figure) and to
-## every row that carries `psis_int_la_isc` (~67 worker-h per rep, so a
-## 12 h daemon is killed inside its first task, and the master replaces
-## daemons without end).
+## every row that carries a method of `LB_QUEUE_ISC_METHOD`
+## (`psis_int_la_isc` is ~67 worker-h per rep, so a 12 h daemon is
+## killed inside its first task, and the master replaces daemons without
+## end).
 LB_QUEUE_MIN_TIME <- "24:00:00"
 
 ## ── Per-task sizing (the 4 h target) ──────────────────────────────────
@@ -681,10 +684,11 @@ queue_row_needs_isc <- function(row, ids = character(0))
 
 #' Does this row get the 24 h walltime floor of the ISC rows?
 #'
-#' Only a row with [LB_QUEUE_ISC_METHOD]: one of its reps is ~67
-#' worker-h, so a 12 h daemon cannot finish one task. The other ISC
-#' methods have no such measurement; their walltime comes from the
-#' per-task sizing.
+#' Only a row with a method of [LB_QUEUE_ISC_METHOD]: one rep of
+#' `psis_int_la_isc` is ~67 worker-h, so a 12 h daemon cannot finish one
+#' task, and `psis_mm_int_la_isc` needs the same full ISC pass. The
+#' other ISC methods have no such measurement; their walltime comes from
+#' the per-task sizing.
 #'
 #' @inheritParams queue_row_needs_isc
 #' @return `TRUE` or `FALSE`.

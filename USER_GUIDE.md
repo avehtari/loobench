@@ -533,8 +533,9 @@ The form of the result depends on the number of cells:
   `r$co2_group$ok` and `r$co2_group$methods`.
 
 `methods` is the method table, a data frame with the columns
-`method`, `available` and `reason`: every estimator id, whether it can
-run on the cell, and the reason when it cannot.  The composite and the
+`method`, `available`, `reason` and `headline`: every estimator id,
+whether it can run on the cell, the reason when it cannot, and whether
+`methods = "headline"` selects it.  The composite and the
 derived audit row are not in it; the audit scores them when their
 components run.  Read the method table when all steps passed.
 
@@ -582,9 +583,13 @@ settings `walltime`, `mem`, `cpus`, `job_name` and `claim_cpu_min`
 (workers times cpus times walltime minutes) apply to the SLURM sites
 only.
 
-`methods = "headline"` selects every method that can run on the cell
-(the method table of `check_cell()`).  You can also give method ids,
-for example `methods = c("psis", "psis_mm", "brute")`.
+`methods = "headline"` selects every default method that can run on the
+cell (column `headline` of the method table of `check_cell()`).  The
+plain Laplace ids (`*_int_la`) are not defaults: Laplace integration
+uses the ISC correction (`*_int_la_isc`), and the plain ids run only
+when you name them.  A cell with `la` integration and no ISC shell
+must name them.  You can also give method ids, for example
+`methods = c("psis", "psis_mm", "brute")`.
 
 A dry run plans the sweep and writes the sweep manifest to a temporary
 directory, but runs no task.  Its status is `"dry run"`:

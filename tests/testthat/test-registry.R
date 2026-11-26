@@ -107,6 +107,9 @@ test_that("each required programs role is declared by the cells that need it", {
       if (ok && identical(role, "int") && !is.null(mode) &&
           length(spec$integration))
         ok <- mode %in% spec$integration
+      ## a held-out-group ISC method also needs `isc_group` in the shell
+      if (ok && m %in% .LB_ISC_GROUP_IDS)
+        ok <- "isc_group" %in% stan_data_vars(isc_stan_file(spec))
       got <- tryCatch({ resolve_methods(m, spec); TRUE },
                       error = function(e) FALSE)
       expect_identical(got, ok, info = sprintf("%s / %s (%s)", id, m, role))

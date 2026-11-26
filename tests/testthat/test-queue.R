@@ -233,7 +233,9 @@ test_that("the 24 h floor covers the big references AND the ISC rows", {
   ## daemons for 100 reps). SLURM kills a 12 h daemon inside its first
   ## task. The pool then only replaces daemons after walltime kills and
   ## finishes no folds.
-  isc <- grepl(Q$LB_QUEUE_ISC_METHOD, s$methods, fixed = TRUE)
+  isc <- vapply(s$methods, function(m)
+    any(Q$.q_split(m) %in% Q$LB_QUEUE_ISC_METHOD), logical(1),
+    USE.NAMES = FALSE)
   expect_gte(sum(isc), 6L)
   expect_true(all(mins[isc] >= floor_min))
   expect_true(all(s$needs_isc[isc]))
@@ -410,12 +412,12 @@ test_that("the mix factor reads every separator of the methods string", {
 test_that("the ISC decision reads every separator of the methods string", {
   row <- function(m) data.frame(methods = m, stringsAsFactors = FALSE)
   for (sep in c(";", ",", "+", " ")) {
-    m <- paste("psis", "psis_int_la", Q$LB_QUEUE_ISC_METHOD, sep = sep)
+    m <- paste("psis", "psis_int_la", "psis_int_la_isc", sep = sep)
     expect_true(Q$queue_row_needs_isc(row(m)))
     expect_equal(Q$queue_row_mix_factor(m), 1)
   }
   ## The resolved method list of the row is the second source.
-  expect_true(Q$queue_row_needs_isc(row("psis"), Q$LB_QUEUE_ISC_METHOD))
+  expect_true(Q$queue_row_needs_isc(row("psis"), "psis_int_la_isc"))
   expect_false(Q$queue_row_needs_isc(row("psis;psis_int_la"), "psis"))
   expect_false(Q$queue_row_needs_isc(row("")))
 })
@@ -432,9 +434,11 @@ test_that("every method with requires_program isc makes an ISC row", {
                 info = id)
     expect_true(Q$queue_row_needs_isc(row("psis"), id), info = id)
   }
-  ## The 24 h floor stays on the rows of psis_int_la_isc.
+  ## The 24 h floor stays on the rows of psis_int_la_isc, and covers
+  ## psis_mm_int_la_isc, which needs the same full ISC pass.
   expect_true(Q$queue_row_isc_floor(row("psis;psis_int_la_isc")))
   expect_true(Q$queue_row_isc_floor(row("psis"), "psis_int_la_isc"))
+  expect_true(Q$queue_row_isc_floor(row("psis;psis_mm_int_la_isc")))
   for (id in setdiff(ids, Q$LB_QUEUE_ISC_METHOD))
     expect_false(Q$queue_row_isc_floor(row(paste("psis", id, sep = ";"))),
                  info = id)
