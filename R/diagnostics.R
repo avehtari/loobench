@@ -233,7 +233,7 @@ reff_correct_mcse <- function(mcse_r1, r_eff, na_on_fail = TRUE) {
 #'   without `split`.
 #' @param keep_infl `TRUE` adds the influence series `L` as the element
 #'   `infl` (`NULL` on a degenerate input).  The cell-total IJ MCSE of
-#'   `psis_mm` sums these series over the folds.
+#'   `psis_mm` and `psis_mm_int_<m>` sums these series over the folds.
 #' @return list with `mcse`, `r_eff` and `c2`; all `NA_real_` on a
 #'   degenerate input (an empty or non-finite `log_g` where the weight is
 #'   positive, a weight sum that is not positive, `p_hat = 0`).

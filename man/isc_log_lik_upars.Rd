@@ -42,9 +42,16 @@ rows carry them, and they follow the moment-matching transformation of
 the non-centered parameters.
 
 When the shell declares \code{isc_group}, a call corrects the held-out
-group only (a LOGO fold is a group), as \code{brute_int_la_isc} does. The
-seed is the seed of the full fit. So the inner randomization is the
-same in every call, and a re-run of the rep gives the same values.
+group only (a LOGO fold is a group), as \code{brute_int_la_isc} does. Every
+call uses the seed of the full fit, and a re-run of the rep gives the
+same values. CmdStan uses one random-number stream for all rows of a
+call, so row \code{s} gets the same inner random numbers in two calls with
+the same rows and the same mask. A mask that removes rows changes the
+random numbers of the rows after them. A call with one group does not
+reproduce the values of the full pass of \code{\link[=isc_log_lik]{isc_log_lik()}}, which
+draws the random numbers of all groups in turn; \code{psis_mm_int_la_isc}
+therefore starts moment matching from this function at the original
+rows.
 
 Rows where \code{mask} is \code{FALSE} are not sent to the generated quantities
 and get the value 0, as in \code{\link[=integrated_log_lik_upars]{integrated_log_lik_upars()}}.

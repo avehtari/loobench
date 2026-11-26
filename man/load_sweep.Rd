@@ -32,8 +32,9 @@ columns, because the per-rep contract is one \code{\link[=schema_for]{schema_for
 
 \section{The IJ sidecars}{
 \verb{<cell>_rep<NNN>_ij.rds} holds the covariance-aware cell-total MCSE
-of the bridge methods, and of \code{psis_mm} when the sweep ran it with
-\code{config$ij_mcse = TRUE} (\code{\link[=ij_sidecar_path]{ij_sidecar_path()}}, \code{R/worker.R}). It is
+of the bridge methods, and of \code{psis_mm} and \verb{psis_mm_int_<m>} when the
+sweep ran them with \code{config$ij_mcse = TRUE} (\code{\link[=ij_sidecar_path]{ij_sidecar_path()}},
+\code{R/worker.R}). It is
 returned as \verb{attr(<result>, "ij")}, a list keyed by rep id as a
 character. The loader does not merge it into the frame as a recycled
 column: a cell-total scalar repeated on every fold row leads to a

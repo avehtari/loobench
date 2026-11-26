@@ -632,7 +632,10 @@ METHOD_REGISTRY <- .method_registry(
   ## The MM config is that of `psis_mm` (k_threshold, tail_reff) plus
   ## loo's defaults (max_iters, split, cov). `cost = "slow"`: MM on one fired
   ## fold can take hours, so the master splits a rep into fold batches
-  ## and one task stays inside the SBATCH walltime.
+  ## and one task stays inside the SBATCH walltime. `ij_mcse = TRUE` adds
+  ## the IJ cell-total MCSE in the IJ sidecar, as for `psis_mm`. It needs
+  ## every fold of the rep in one task, so the fold batching stops and
+  ## one task holds all MM folds of a rep: set the walltime for that.
   method_entry(
     id = "psis_mm_int_an", family = "integrated",
     estimate = est_ref("psis_mm_int_an"),
@@ -646,7 +649,8 @@ METHOD_REGISTRY <- .method_registry(
     requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "an", k_threshold = 0.7, max_iters = 30L,
-                  split = TRUE, cov = TRUE, tail_reff = "one"),
+                  split = TRUE, cov = TRUE, tail_reff = "one",
+                  ij_mcse = FALSE),
     cost = "slow",
     description = "Integrated PSIS plus moment matching, analytic"),
 
@@ -663,7 +667,8 @@ METHOD_REGISTRY <- .method_registry(
     requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "qu", k_threshold = 0.7, max_iters = 30L,
-                  split = TRUE, cov = TRUE, tail_reff = "one"),
+                  split = TRUE, cov = TRUE, tail_reff = "one",
+                  ij_mcse = FALSE),
     cost = "slow",
     description = "Integrated PSIS plus moment matching, quadrature"),
 
@@ -680,7 +685,8 @@ METHOD_REGISTRY <- .method_registry(
     requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "la", k_threshold = 0.7, max_iters = 30L,
-                  split = TRUE, cov = TRUE, tail_reff = "one"),
+                  split = TRUE, cov = TRUE, tail_reff = "one",
+                  ij_mcse = FALSE),
     cost = "slow",
     description = "Integrated PSIS plus moment matching, Laplace"),
 
@@ -708,7 +714,8 @@ METHOD_REGISTRY <- .method_registry(
     requires_program = "isc",
     fold_kinds = "logo",
     config = list(mode = "la", k_threshold = 0.7, max_iters = 30L,
-                  split = TRUE, cov = TRUE, tail_reff = "one"),
+                  split = TRUE, cov = TRUE, tail_reff = "one",
+                  ij_mcse = FALSE),
     cost = "slow",
     ## Each MM step on a fired fold is one ISC pass on S rows, so the
     ## method runs only when a sweep names it.

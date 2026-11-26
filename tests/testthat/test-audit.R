@@ -700,6 +700,32 @@ test_that("a psis_mm sidecar record gives the psis_mm cell total", {
   expect_equal(agg3$mcse_total[[2L]], sqrt(3 * 0.1^2))
 })
 
+test_that("a psis_mm_int_<m> sidecar record gives the cell total of that id", {
+  side <- function(id, mcse)
+    list(cell = "pupil_group", rep_id = 1L, S = 100L, n_folds = 2L,
+         folds = 1:2, n_chains_full = 4L,
+         terms = stats::setNames(list(list(
+           method = id, n_folds = 2L, n_fold_ij = 2L, n_draws = 100L,
+           ij_total_mcse = mcse, complete = TRUE, note = "r_eff corrected")),
+           id))
+  for (id in c("psis_mm_int_an", "psis_mm_int_qu", "psis_mm_int_la",
+               "psis_mm_int_la_isc")) {
+    df <- data.frame(rep_id = 1L, fold = 1:2, x = -1, y = 0.1, z = 0.2,
+                     w = FALSE)
+    names(df)[3:6] <- sprintf(c("elpd_%s", "mcse_%s", "k_%s",
+                                "mm_%s_applied"), id)
+    agg <- aggregate_per_rep(df, id, ij = list(`1` = side(id, 0.45)))
+    expect_identical(agg$mcse_source, "sidecar", info = id)
+    expect_equal(agg$mcse_total, 0.45, info = id)
+    ## A record of another id does not apply; the RSS is the fallback.
+    other <- if (identical(id, "psis_mm_int_an")) "psis_mm_int_qu"
+             else "psis_mm_int_an"
+    agg0 <- aggregate_per_rep(df, id, ij = list(`1` = side(other, 0.45)))
+    expect_identical(agg0$mcse_source, "rss", info = id)
+    expect_equal(agg0$mcse_total, sqrt(2 * 0.1^2), info = id)
+  }
+})
+
 ## The `cvbridge_mm` sidecar total and the guard on its stored
 ## component choice. `audit_method_rep()` sets
 ## `mm_cvbridge_mmall_applied = FALSE` on every fold with a finite

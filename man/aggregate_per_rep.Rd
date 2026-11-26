@@ -49,7 +49,7 @@ contributing a partial sum.
 \section{The MCSE source}{
 \code{mcse_source} records which branch produced \code{mcse_total}:\tabular{ll}{
    value \tab meaning \cr
-   \code{"sidecar"} \tab \code{ij_total_mcse} of the IJ sidecar (the bridge methods, and \code{psis_mm} from a sweep with \code{config$ij_mcse = TRUE}) \cr
+   \code{"sidecar"} \tab \code{ij_total_mcse} of the IJ sidecar (the bridge methods, and \code{psis_mm} and \verb{psis_mm_int_<m>} from a sweep with \code{config$ij_mcse = TRUE}) \cr
    \code{"ij"} \tab the per-rep \verb{mcse_<id>_ij} column (the PSIS family) \cr
    \code{"total"} \tab the per-rep \verb{mcse_<id>_total} column (the MixIS methods), or the column that the \code{mcse_total} field of a user entry names (\code{\link[=method_entry]{method_entry()}}) \cr
    \code{"rss"} \tab \verb{sqrt(sum_folds mcse^2)}, the fallback \cr

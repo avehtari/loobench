@@ -489,6 +489,80 @@ test_that("each integrated MM estimator returns its registry columns", {
   }
 })
 
+test_that("with ij_mcse and no MM fold, the integrated MM IJ total is the psis_int IJ total", {
+  set.seed(7)
+  S <- 800L
+  m <- matrix(stats::rnorm(S * 5L, -2, 0.05), S, 5L)
+  for (cs in list(list(id = "psis_mm_int_an", plain = "psis_int_an",
+                       slot = "integrated_log_lik_an", cell = "pupil_group"),
+                  list(id = "psis_mm_int_qu", plain = "psis_int_qu",
+                       slot = "integrated_log_lik_qu",
+                       cell = "gcse_bb_group"))) {
+    memo <- memo_new()
+    assign(cs$slot, m, envir = memo)
+    spec <- resolve_model(cs$cell)
+    full <- lbmi_bundle(S, cell = cs$cell)
+    est <- get(sprintf("est_%s", cs$id), mode = "function")
+    cfg <- utils::modifyList(METHOD_REGISTRY[[cs$id]]$config,
+                             list(ij_mcse = TRUE))
+    outs <- lapply(1:5, function(f)
+      est(adapter_base(), spec, full, f, cfg, 1L, lbmi_sampling, memo))
+    terms <- lapply(outs, function(o) attr(o, "ij_terms")[[cs$id]])
+    expect_identical(names(attr(outs[[1L]], "ij_terms")), cs$id, info = cs$id)
+    for (t in terms) {
+      expect_length(t$L2, S)
+      expect_lt(abs(sum(t$L2)), 1e-12)
+      expect_false(t$split)
+    }
+    n_ch <- .lb_n_chains(lbmi_sampling, full)
+    rec <- .lb_ij_total_from_terms(terms, 5L, n_ch)
+    expect_true(rec$complete, info = cs$id)
+    plain <- get(sprintf("est_%s", cs$plain), mode = "function")(
+      adapter_base(), spec, full, 1L, METHOD_REGISTRY[[cs$plain]]$config, 1L,
+      lbmi_sampling, memo)
+    expect_equal(rec$ij_total_mcse,
+                 plain[[sprintf("mcse_%s_ij", cs$plain)]], tolerance = 1e-8,
+                 info = cs$id)
+    ## Without ij_mcse the row carries no terms.
+    o0 <- est(adapter_base(), spec, full, 1L, METHOD_REGISTRY[[cs$id]]$config,
+              1L, lbmi_sampling, memo)
+    expect_null(attr(o0, "ij_terms"))
+  }
+})
+
+test_that("a fired integrated MM fold gives split IJ terms equal to its fold MCSE", {
+  mu <- lbmi_draws()
+  m <- lbmi_matrix(mu)
+  rec <- new.env()
+  rec$calls <- list()
+  local_mocked_bindings(integrated_log_lik_upars = lbmi_ll_upars_mock(rec, mu))
+  cfg <- utils::modifyList(LBMI_CFG, list(ij_mcse = TRUE))
+  out <- suppressWarnings(est_psis_mm_int_an(
+    lbmi_adapter(mu), resolve_model("pupil_group"), lbmi_bundle(length(mu)),
+    6L, cfg, 1L, lbmi_sampling, lbmi_memo(m)))
+  expect_true(out$mm_psis_mm_int_an_applied)
+  tm <- attr(out, "ij_terms")$psis_mm_int_an
+  expect_true(tm$split)
+  expect_length(tm$L2, length(mu))
+  expect_lt(abs(sum(tm$L2)), 1e-10)
+  n_ch <- .lb_n_chains(lbmi_sampling, lbmi_bundle(length(mu)))
+  one <- .lb_ij_total_from_terms(list(tm), 1L, n_ch)
+  expect_identical(one$note, "split by halves")
+  expect_equal(one$ij_total_mcse, out$mcse_psis_mm_int_an, tolerance = 1e-12)
+})
+
+test_that("the integrated MM configs accept ij_mcse, and it needs all folds", {
+  for (id in c("psis_mm_int_an", "psis_mm_int_qu", "psis_mm_int_la",
+               "psis_mm_int_la_isc")) {
+    entry <- METHOD_REGISTRY[[id]]
+    expect_false(entry$config$ij_mcse, info = id)
+    expect_false(.lb_needs_all_folds(entry), info = id)
+    cfg <- lb_parse_config(sprintf("%s.ij_mcse=TRUE", id))
+    entry$config <- utils::modifyList(entry$config, cfg[[id]])
+    expect_true(.lb_needs_all_folds(entry), info = id)
+  }
+})
+
 test_that("the integrated MM estimators refuse a draws-only bundle", {
   full <- lbmi_bundle(100L)
   full$fit <- NULL
@@ -680,7 +754,7 @@ test_that("psis_mm_int_la_isc makes no MM step when the start k is low", {
   memo <- memo_new()
   assign("isc_log_lik", m, envir = memo)
   cfg <- utils::modifyList(METHOD_REGISTRY$psis_mm_int_la_isc$config,
-                           list(k_threshold = 0.3))
+                           list(k_threshold = 0.3, ij_mcse = TRUE))
   out <- suppressWarnings(est_psis_mm_int_la_isc(
     lbmi_adapter(mu), resolve_model("gcse_bb_group"),
     lbmi_bundle(length(mu), cell = "gcse_bb_group"), 6L, cfg, 1L,
@@ -691,6 +765,25 @@ test_that("psis_mm_int_la_isc makes no MM step when the start k is low", {
   expect_length(rec$calls, 1L)
   expect_equal(out$elpd_psis_mm_int_la_isc, start$elpd, tolerance = 1e-10)
   expect_equal(out$k_w_psis_mm_int_la_isc, start$k, tolerance = 1e-10)
+  ## The IJ terms come from the start call (the per-group pass at about
+  ## -1000, where exp() underflows without the shift), not from the
+  ## first pass in `m`; one fold alone gives its fold MCSE.
+  tm <- attr(out, "ij_terms")$psis_mm_int_la_isc
+  expect_length(tm$L2, length(mu))
+  expect_lt(abs(sum(tm$L2)), 1e-10)
+  first <- .lb_infl_mcse(m[, 6L], n_chains = 4L,
+                         log_w = .lb_psis_fold_log_weights(
+                           psis_elpd_fold(m[, 6L], n_chains = 4L)),
+                         keep_infl = TRUE)$infl
+  expect_false(isTRUE(all.equal(tm$L2, first)))
+  ## One fold alone: the total is the fold MCSE up to the clip of the
+  ## fold relESS at 1.
+  expect_false(tm$split)
+  r1 <- .lb_ij_reff(tm$L2, 4L)
+  one <- .lb_ij_total_from_terms(list(tm), 1L, 4L)
+  expect_equal(one$ij_total_mcse, sqrt(sum(tm$L2^2) / r1), tolerance = 1e-12)
+  expect_equal(out$mcse_psis_mm_int_la_isc,
+               sqrt(sum(tm$L2^2) / min(r1, 1)), tolerance = 1e-10)
 })
 
 test_that("isc_log_lik_upars corrects the held-out group with the full-fit seed", {

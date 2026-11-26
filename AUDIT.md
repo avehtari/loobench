@@ -1,6 +1,6 @@
 # loobench audit
 
-Last updated: 2026-11-25
+Last updated: 2026-11-26
 
 This document defines how `loobench` scores a cross-validation
 estimator against the reference of a cell.  It covers the inputs and
@@ -18,10 +18,10 @@ correct: update this document.
    over folds of the per-fold reference MEAN OVER REPS.  `bias`, `sd`,
    `se` and `rmse` summarize this error over reps.  → §2
 2. The MCSE of one rep is a cell total.  It comes from the IJ sidecar
-   (bridge methods; `psis_mm` with `ij_mcse`), from a per-rep `_ij`
-   or `_total` column (PSIS and MixIS families, and a user method that
-   names one in `mcse_total`), or from the per-fold root sum of
-   squares.  → §2.4
+   (bridge methods; `psis_mm` and `psis_mm_int_<m>` with `ij_mcse`),
+   from a per-rep `_ij` or `_total` column (PSIS and MixIS families,
+   and a user method that names one in `mcse_total`), or from the
+   per-fold root sum of squares.  → §2.4
 3. `%flag` is the share of (rep, fold) records where the primary
    diagnostic of the method fires.  The threshold is `k > 0.7` for
    most methods.  It is `NA` when the frame has no rule column.
@@ -483,6 +483,7 @@ value in that rep.
 | `mcse_source` | methods | value |
 |---|---|---|
 | `sidecar` | `cvbridge`, `cvbridge_mmall`, `cvbridge_mm`, `psis_mm` | `ij_total_mcse` in the IJ sidecar |
+| `sidecar` | `psis_mm_int_an`, `_la`, `_qu`, `_la_isc` | `ij_total_mcse` in the IJ sidecar |
 | `ij` | `psis` | per-rep column `mcse_psis_ij` |
 | `ij` | `psis_int_an`, `_la`, `_qu`, `_la_isc` | per-rep column `mcse_<id>_ij` |
 | `total` | `mixis`, `mixis_bal` | per-rep column `mcse_<id>_total` |
@@ -497,9 +498,10 @@ value in that rep.
   the `ij` arm, then in the sidecars of the scoring arm.  The order
   applies per rep and per method: when the `ij` sidecar of a rep has
   no record of the method, the record of the scoring arm is used.
-- `psis_mm` has a sidecar record only when the sweep ran it with
-  `config$ij_mcse = TRUE` (METHODS.md §10.7).  Its total keeps the
-  covariance between folds, which the `rss` value leaves out.  A rep
+- `psis_mm` and `psis_mm_int_<m>` have a sidecar record only when the
+  sweep ran them with `config$ij_mcse = TRUE` (METHODS.md §10.7).  The
+  total keeps the covariance between folds, which the `rss` value
+  leaves out.  A rep
   without a complete record takes `rss`.
 - A `cvbridge_mm` sidecar total is used only when the per-fold
   component choice stored in the record (`rescued`, one entry per

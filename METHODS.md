@@ -1,6 +1,6 @@
 # loobench methods
 
-Last updated: 2026-11-25
+Last updated: 2026-11-26
 
 This document defines every estimator of the R package `loobench`.
 For each method it gives the definition, the fit that the method
@@ -1604,9 +1604,14 @@ worker therefore runs every fold of the rep in one task and writes the
 total to the IJ sidecar of the rep.  It refuses a partial total: if a
 fold is missing, the total is `NA`.
 
-**IJ total of PSIS with moment matching** (`psis_mm`, with
-`ij_mcse = TRUE`).  The folds share the full fit as in the PSIS
-family, so the form is that of `mcse_ij` above.  The influence
+**IJ total of PSIS with moment matching** (`psis_mm` and
+`psis_mm_int_{an,la,qu,la_isc}`, with `ij_mcse = TRUE`).  The folds
+share the full fit as in the PSIS family, so the form is that of
+`mcse_ij` above.  The integrated methods use the integrated fold
+log-likelihood in place of `ll`.  For `psis_mm_int_la_isc`, `ll` is
+the ISC-corrected fold log-likelihood.  A fold where MM ran uses the
+per-group ISC pass from which MM starts; the other folds use the full
+ISC pass.  Row `s` stays draw `s` in both passes.  The influence
 `L[i, s]` of a fold where MM did not run is the PSIS influence.  On a
 fold where MM ran, it is the same form with the post-MM weights and
 the fold log-likelihood at the draws behind these weights.  Row `s`
@@ -1626,7 +1631,7 @@ fits it on the same draws.
 
 The worker writes the total to the IJ sidecar of the rep, as for the
 CV bridge.  The audit reads it there (AUDIT.md §2.4).  A rep without
-a complete `psis_mm` record takes the RSS.
+a complete record of the method takes the RSS.
 
 **Joint total of MixIS** (`mcse_<id>_total`): §10.6.
 

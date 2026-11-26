@@ -847,6 +847,11 @@ est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
 ## `psis_mm` (`mcse_<id>`, `mcse_<id>_loopkg`). `config$mode` selects the
 ## integration mode; the default is
 ## the mode in the method id.
+##
+## `config$ij_mcse = TRUE` attaches the per-fold IJ terms of the reported
+## estimate ([.lb_mm_ij_terms()]), keyed by the method id, as in
+## [est_psis_mm()]. The series is on the fold log-likelihood of the
+## source; the shift of the MM steps does not change it.
 #' @noRd
 .lb_est_mm_int <- function(ad, spec, full, fold, config, sampling, memo,
                            mode, id, source = "integrated") {
@@ -872,7 +877,10 @@ est_psis_mm <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
                           "bias_jensen_truncgpd_%s",
                           "bias_jensen_truncgpd_%s_wlik", "mm_%s_applied",
                           "n_lp_inf_%s"), id)
-  .lb_assert_columns(out, id)
+  out <- .lb_assert_columns(out, id)
+  if (isTRUE(cfg$ij_mcse))
+    attr(out, "ij_terms") <- stats::setNames(list(.lb_mm_ij_terms(r)), id)
+  out
 }
 
 #' @noRd
