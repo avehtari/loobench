@@ -205,15 +205,24 @@ LB_PROPOSAL_STREAMS <- c("full", "fold")
 ##   non-finite draw. On NULL, the caller falls back to Stan's random
 ##   inits and records the fallback.
 #' @noRd
-.lb_pathfinder_init <- function(model, standata, seed, chains) {
-  pth <- tryCatch(
-    model$pathfinder(data = standata, seed = as.integer(seed + 77000000L),
-                     init = 0.1, num_paths = 10L, single_path_draws = 40L,
-                     draws = as.integer(chains), history_size = 50L,
-                     max_lbfgs_iters = 100L, psis_resample = FALSE,
-                     refresh = 0, show_messages = FALSE,
-                     show_exceptions = FALSE),
-    error = function(e) NULL)
+.lb_pathfinder_init <- function(model, standata, seed, chains,
+                                sig_figs = NULL) {
+  ## `sig_figs`: the CSV precision of the cell ([sampling_for()]). The
+  ## draws of the Pathfinder CSV become the `$sample()` inits. At 8
+  ## digits, the sum of squares of a `cholesky_factor_corr` row can miss
+  ## 1 by more than the 1e-8 tolerance of `cholesky_corr_free`, and that
+  ## chain does not start. NULL keeps the CmdStan default.
+  args <- list(data = standata, seed = as.integer(seed + 77000000L),
+               init = 0.1, num_paths = 10L, single_path_draws = 40L,
+               draws = as.integer(chains), history_size = 50L,
+               max_lbfgs_iters = 100L, psis_resample = FALSE,
+               refresh = 0, show_messages = FALSE,
+               show_exceptions = FALSE)
+  if (!is.null(sig_figs)) args$sig_figs <- as.integer(sig_figs)
+  pth <- tryCatch(do.call(model$pathfinder, args), error = function(e) {
+    lb_log("Pathfinder failed (%s); the fit uses random inits", conditionMessage(e))
+    NULL
+  })
   if (is.null(pth)) return(NULL)
   d <- tryCatch(unclass(posterior::as_draws_matrix(pth$draws())),
                 error = function(e) NULL)
@@ -298,8 +307,9 @@ LB_RNG_KIND <- c("L'Ecuyer-CMRG", "Inversion", "Rejection")
 #' canonical Pathfinder configuration (`num_paths = 10`,
 #' `single_path_draws = 40`, `history_size = 50`,
 #' `max_lbfgs_iters = 100`, `psis_resample = FALSE`, `init = 0.1`,
-#' `draws = chains`). It falls back to Stan's random inits in four
-#' cases:
+#' `draws = chains`, and the `sig_figs` of `sampling` when it is set, so
+#' that the inits keep the precision that the cell needs). It falls back
+#' to Stan's random inits in four cases:
 #'
 #' * Pathfinder raises an error;
 #' * Pathfinder returns a non-finite draw;
@@ -325,7 +335,8 @@ LB_RNG_KIND <- c("L'Ecuyer-CMRG", "Inversion", "Rejection")
 #' @param sampling Sampler settings, normally [sampling_for()]`(spec, S)`:
 #'   `chains`, `iter_sampling`, `iter_warmup`, `adapt_delta`,
 #'   `max_treedepth`. Three optional entries are also read: `sig_figs`
-#'   (CSV precision; `student_r2d2` needs 18, see its registry entry)
+#'   (CSV precision of the fit and of the Pathfinder run that makes the
+#'   inits; `student_r2d2` needs 18, see its registry entry)
 #'   and `threads` (mapped to `threads_per_chain`, and only usable with
 #'   a model compiled with `stan_threads`). `extra`, a named list of
 #'   other `$sample()` arguments, is passed on as it is. Missing entries
@@ -348,7 +359,8 @@ fit_one_target <- function(model, standata, sampling, seed,
   init_kind <- "random"
   init_arg <- NULL
   if (identical(init, "pathfinder")) {
-    init_arg <- .lb_pathfinder_init(model, standata, seed, sp$chains)
+    init_arg <- .lb_pathfinder_init(model, standata, seed, sp$chains,
+                                    sig_figs = sp$sig_figs)
     if (!is.null(init_arg)) init_kind <- "pathfinder"
   }
   args <- list(data = standata, seed = seed, chains = as.integer(sp$chains),
@@ -399,8 +411,9 @@ fit_one_target <- function(model, standata, sampling, seed,
   }
   ## A chain failed with the Pathfinder inits. Example: an init of a
   ## Cholesky factor of a correlation matrix whose rows CmdStan's
-  ## `cholesky_corr_free` check rejects after the rounding of the init
-  ## file ("not a valid unit vector ... should be 1, but is 1"). The
+  ## `cholesky_corr_free` check rejects after the rounding of the
+  ## Pathfinder CSV at fewer than 18 digits ("not a valid unit vector
+  ## ... should be 1, but is 1"). The
   ## rounding is per init, so one to all chains can fail; the fit would
   ## keep fewer draws than S. The seed is fixed, so a retry fails in the
   ## same way: refit all chains with random inits, as above.

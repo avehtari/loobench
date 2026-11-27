@@ -21,7 +21,8 @@ fit_one_target(
 \item{sampling}{Sampler settings, normally \code{\link[=sampling_for]{sampling_for()}}\verb{(spec, S)}:
 \code{chains}, \code{iter_sampling}, \code{iter_warmup}, \code{adapt_delta},
 \code{max_treedepth}. Three optional entries are also read: \code{sig_figs}
-(CSV precision; \code{student_r2d2} needs 18, see its registry entry)
+(CSV precision of the fit and of the Pathfinder run that makes the
+inits; \code{student_r2d2} needs 18, see its registry entry)
 and \code{threads} (mapped to \code{threads_per_chain}, and only usable with
 a model compiled with \code{stan_threads}). \code{extra}, a named list of
 other \verb{$sample()} arguments, is passed on as it is. Missing entries
@@ -49,8 +50,9 @@ Init policy: with \code{init = "pathfinder"} the function runs the
 canonical Pathfinder configuration (\code{num_paths = 10},
 \code{single_path_draws = 40}, \code{history_size = 50},
 \code{max_lbfgs_iters = 100}, \code{psis_resample = FALSE}, \code{init = 0.1},
-\code{draws = chains}). It falls back to Stan's random inits in four
-cases:
+\code{draws = chains}, and the \code{sig_figs} of \code{sampling} when it is set, so
+that the inits keep the precision that the cell needs). It falls back
+to Stan's random inits in four cases:
 \itemize{
 \item Pathfinder raises an error;
 \item Pathfinder returns a non-finite draw;

@@ -1,6 +1,6 @@
 # loobench user guide
 
-Last updated: 2026-11-26
+Last updated: 2026-11-27
 
 This guide shows how to run loobench on your own model without
 editing loobench.  You put your files in a directory of your own (a
@@ -643,7 +643,8 @@ as.data.frame(res)   # cell, reps done, reps requested, sweep directory
   `cholesky_factor_corr` parameter runs with 18 digits, because Stan
   checks every row of such a parameter for unit length when it reads
   the draws back (section 13).  The generated-quantities passes of the
-  cell take the same precision.  Your `sig_figs` wins; below 18 the
+  cell and the Pathfinder run that makes the inits take the same
+  precision.  Your `sig_figs` wins; below 18 the
   launch logs a warning for such a cell.
 - `tag` adds a suffix to the sweep directory.  Give each method set and
   each sampler setting its own tag.  A resume into a directory with

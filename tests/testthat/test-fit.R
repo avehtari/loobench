@@ -372,6 +372,34 @@ test_that("a chain that fails with Pathfinder inits gives a refit with random in
   expect_identical(calls$init, FALSE)
 })
 
+test_that("Pathfinder writes its draws with the precision of the cell", {
+  ## A cell with a `cholesky_factor_corr` parameter has `sig_figs = 18`;
+  ## its Pathfinder draws are inits and need the same precision.
+  ## The argument reaches `$pathfinder()`, and NULL passes none.
+  seen <- new.env()
+  m <- new.env()
+  m$pathfinder <- function(...) {
+    seen$args <- list(...)
+    stop("stop after the call")
+  }
+  capture.output(expect_null(.lb_pathfinder_init(m, list(), 1L, 4L, sig_figs = 18L)))
+  expect_identical(seen$args$sig_figs, 18L)
+  capture.output(expect_null(.lb_pathfinder_init(m, list(), 1L, 4L)))
+  expect_false("sig_figs" %in% names(seen$args))
+  ## `fit_one_target()` passes the precision of `sampling`.
+  got <- new.env()
+  testthat::local_mocked_bindings(.lb_pathfinder_init = function(model, standata, seed,
+                                                                 chains, sig_figs = NULL) {
+    got$sf <- c(got$sf, if (is.null(sig_figs)) NA_integer_ else sig_figs)
+    NULL
+  })
+  calls <- new.env()
+  for (cl in c("sleep_group", "nabiximols"))
+    capture.output(fit_one_target(rc_model(calls, c(0L, 0L, 0L, 0L)), list(),
+                                  sampling_for(cl, 400L), seed = 1L))
+  expect_identical(got$sf, c(18L, NA_integer_))
+})
+
 test_that("other $sample() errors propagate without a refit", {
   testthat::local_mocked_bindings(.lb_pathfinder_init = function(...) list(pf = TRUE))
   n <- 0L

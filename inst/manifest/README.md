@@ -153,7 +153,9 @@ so the column is not needed for that reason: `sleep`, `sleep_t`,
 `sleep_group`, `sleep_t_group`, `gcse_n_group`, `pupil_group`,
 `pupil_sigma_group`, `verbagg_group` and `bangladesh_group`.  Stan
 checks every row of such a parameter for unit length when it reads
-draws back, and 8 digits are not enough for that check.
+draws back, and 8 digits are not enough for that check.  The value
+also sets the precision of the Pathfinder run whose draws become the
+inits of the fit.
 
 - `exec/run_sweep.R --manifest-row K` sets `--sig-figs` from the
   column; an explicit `--sig-figs` has priority. A manifest without the column
