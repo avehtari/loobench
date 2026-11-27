@@ -883,8 +883,11 @@ METHOD_REGISTRY <- .method_registry(
   ## `mixis_int_la` with the per-draw split-RQMC correction of the
   ## Laplace marginal on the mixture draws. It needs the cell's ISC shell
   ## (`requires_program = "isc"`) and the mixture fit that `mixis`
-  ## already makes. `cost = "slow"`: the ISC pass over every group is the
-  ## largest part of the work, unlike the integrate-loo pass.
+  ## already makes. The ISC pass over every group is the largest part of
+  ## the work, unlike the integrate-loo pass, but it runs once per rep
+  ## and each fold only reads its column. `cost = "fast"`, so the master
+  ## keeps one task per rep: a task with a batch of folds would repeat
+  ## the mixture fit and the pass.
   method_entry(
     id = "mixis_int_la_isc", family = "integrated",
     estimate = est_ref("mixis_int_la_isc"),
@@ -895,7 +898,7 @@ METHOD_REGISTRY <- .method_registry(
     ## brms only, as `brute_int_la_isc`: the shell carries the brms data
     ## block.
     classes = "brms",
-    config = .LB_ISC_METHOD_CONFIG, cost = "slow",
+    config = .LB_ISC_METHOD_CONFIG, cost = "fast",
     description = "Integrated mixture IS (corrected Laplace marginal)"),
 
   method_entry(
@@ -946,7 +949,7 @@ METHOD_REGISTRY <- .method_registry(
     ## brms only, as `brute_int_la_isc`: the shell carries the brms data
     ## block.
     classes = "brms",
-    config = .LB_ISC_METHOD_CONFIG, cost = "slow",
+    config = .LB_ISC_METHOD_CONFIG, cost = "fast",
     description = "Integrated mixture IS, balanced alpha (corrected Laplace marginal)"),
 
   method_entry(
@@ -969,7 +972,10 @@ METHOD_REGISTRY <- .method_registry(
     fold_kinds = "logo",
     ## The shared ISC configuration, `.LB_ISC_METHOD_CONFIG`.
     config = .LB_ISC_METHOD_CONFIG,
-    cost = "slow",
+    ## `cost = "fast"`: the ISC pass runs once per rep on the full-fit
+    ## draws, and each fold only reads its column. A task with a batch of
+    ## folds would repeat the pass, so the master keeps one task per rep.
+    cost = "fast",
     description = "psis_int_la plus per-draw split-RQMC IS correction"),
 
   method_entry(

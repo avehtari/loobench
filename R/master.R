@@ -130,9 +130,10 @@
 ##      the caller asked for (the IJ cell-total is accumulated across
 ##      folds inside one task; a split rep yields a partial total);
 ##   2. an explicit `batch_size` takes precedence next;
-##   3. otherwise: every method fast -> one task per rep (a fast rep is
-##      minutes, and one task per rep amortizes the full fit); any slow
-##      method -> `runtime$batch_size`, else `ceiling(n_folds / 8)`.
+##   3. otherwise: every method fast -> one task per rep (a fast method
+##      has no expensive per-fold work, so one task per rep runs the
+##      per-rep work once: the full fit, a mixture fit, an ISC pass); any
+##      slow method -> `runtime$batch_size`, else `ceiling(n_folds / 8)`.
 ## The entries are read through the worker's `.lb_task_entries()`, so the
 ## master sees the same methods the daemon will: `runtime$config` turns
 ## `cvbridge$ij_mcse` on without a registry edit, and that makes the

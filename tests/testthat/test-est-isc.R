@@ -632,7 +632,11 @@ test_that("the registry carries the three ISC methods beside their siblings", {
     expect_identical(e$family, "integrated", info = id)
     expect_identical(e$requires_program, "isc", info = id)
     expect_identical(e$fold_kinds, "logo", info = id)
-    expect_identical(e$cost, "slow", info = id)
+    ## A fold refit splits the rep; a per-rep ISC pass on the mixture
+    ## draws keeps one task per rep.
+    expect_identical(e$cost,
+                     if (identical(id, "brute_int_la_isc")) "slow" else "fast",
+                     info = id)
     ## The ISC shells carry the brms data block, and every cell that
     ## declares one is a brms cell.
     expect_identical(e$classes, "brms", info = id)

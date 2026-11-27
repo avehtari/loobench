@@ -172,6 +172,35 @@ test_that("fold-kind restrictions match the estimator semantics", {
     expect_identical(METHOD_REGISTRY[[id]]$fold_kinds, "logo", info = id)
 })
 
+test_that("slow means per-fold work; a per-rep pass keeps one task per rep", {
+  ## The per-fold markers: a fold refit, a marginal fold fit, or moment
+  ## matching (`config$k_threshold`). A new slow method with other
+  ## per-fold work adds its marker here.
+  per_fold <- function(e)
+    any(c("fold_refit", "marginal_fit") %in% (e$needs %||% character(0))) ||
+      !is.null((e$config %||% list())$k_threshold)
+  for (id in method_ids("estimator")) {
+    e <- METHOD_REGISTRY[[id]]
+    if (identical(e$cost, "slow"))
+      expect_true(per_fold(e), info = id)
+    else
+      expect_false(any(c("fold_refit", "marginal_fit") %in% e$needs), info = id)
+  }
+  ## The ISC methods whose pass runs once per rep give one task per rep.
+  spec <- resolve_model("bangladesh_group")
+  per_rep <- list("psis_int_la_isc",
+                  c("mixis_int_la_isc", "mixis_bal_int_la_isc"))
+  for (ids in per_rep)
+    expect_identical(.lb_batch_size(spec, ids, 60L, NULL, list()), 60L,
+                     info = paste(ids, collapse = ","))
+  ## A fold refit or moment matching still splits the rep, also when a
+  ## per-rep method is in the same set.
+  bs <- function(ids) .lb_batch_size(spec, ids, 60L, NULL, list())
+  expect_lt(bs("brute_int_la_isc"), 60L)
+  expect_lt(bs(c("psis_int_la_isc", "brute_int_la_isc")), 60L)
+  expect_lt(bs(c("psis_int_la_isc", "psis_mm_int_la_isc")), 60L)
+})
+
 test_that("headline takes the ISC variant of every Laplace method", {
   plain <- c("psis_int_la", "psis_mm_int_la", "brute_int_la", "mixis_int_la",
              "mixis_bal_int_la")

@@ -1,6 +1,6 @@
 # loobench methods
 
-Last updated: 2026-11-26
+Last updated: 2026-11-27
 
 This document defines every estimator of the R package `loobench`.
 For each method it gives the definition, the fit that the method
@@ -226,12 +226,12 @@ audit scores it from columns that an estimator writes, §7.3).  The
 | `mixis_int_an` | integrated | loo, logo | brms, stan | mixture + GQ | int | fast |
 | `mixis_int_qu` | integrated | loo, logo | brms, stan | mixture + GQ | int | fast |
 | `mixis_int_la` | integrated | loo, logo | brms, stan | mixture + GQ | int | fast |
-| `mixis_int_la_isc` | integrated | logo | brms | mixture + GQ | isc | slow |
+| `mixis_int_la_isc` | integrated | logo | brms | mixture + GQ | isc | fast |
 | `mixis_bal_int_an` | integrated | loo, logo | brms, stan | bal. mixture + GQ | int | fast |
 | `mixis_bal_int_qu` | integrated | loo, logo | brms, stan | bal. mixture + GQ | int | fast |
 | `mixis_bal_int_la` | integrated | loo, logo | brms, stan | bal. mixture + GQ | int | fast |
-| `mixis_bal_int_la_isc` | integrated | logo | brms | bal. mixture + GQ | isc | slow |
-| `psis_int_la_isc` | integrated | logo | brms, stan | full + GQ | isc | slow |
+| `mixis_bal_int_la_isc` | integrated | logo | brms | bal. mixture + GQ | isc | fast |
+| `psis_int_la_isc` | integrated | logo | brms, stan | full + GQ | isc | fast |
 | `psis_mm_int_la_isc` | integrated | logo | brms, stan | full + GQ | isc | slow |
 | `psis_marg` | integrated | loo | brms, stan | marginal full | marg | fast |
 | `mlbridge_marg` | integrated | logo | brms | marginal full + refit | marg | slow |
@@ -239,8 +239,17 @@ audit scores it from columns that an estimator writes, §7.3).  The
 | `brute_mmraw` | brute (derived) | loo, logo | brms, stan | none | none | slow |
 | `cvbridge_mm` | bridge (composite) | loo, logo | brms, stan | none | none | fast |
 
-- `cost` sets the default batch size of the sweep master.  A method
-  that needs a fold refit is always `slow`.
+- `cost` sets the default batch size of the sweep master: `fast` gives
+  one task per rep, `slow` splits a rep into fold batches.  A method is
+  `slow` only when its expensive work is per fold: a fold refit, a
+  marginal fold fit, or moment matching on a fold.  A method whose
+  expensive work runs once per rep (a mixture fit, an ISC pass) is
+  `fast`, also when that work takes hours: each fold batch would repeat
+  it.  A method set with one `slow` method is split, so a fast per-rep
+  method in that set still repeats its pass in each batch.  The pass
+  is kept in the memory of the task only: a fold that the walltime
+  guard declines or that is requeued runs the pass again in its new
+  task.
 - Every integrated method also needs a cell-specific Stan program
   (§8.1).  A cell that does not ship the program does not have the
   method.  An integrated method with a fixed mode also needs that mode
