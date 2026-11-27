@@ -304,6 +304,74 @@ test_that("a negative Pathfinder-init weight falls back to random inits", {
   expect_true(validate_bundle(b))
 })
 
+## A fake model whose `$sample()` records the seed and the init of each
+## call and returns a fit with the given return codes: `rc_init` with
+## Pathfinder inits, all zero without.
+rc_model <- function(calls, rc_init) {
+  m <- new.env()
+  m$sample <- function(...) {
+    a <- list(...)
+    calls$seed <- c(calls$seed, a$seed)
+    calls$init <- c(calls$init, !is.null(a$init))
+    rc <- if (!is.null(a$init)) rc_init else rep(0L, length(rc_init))
+    f <- new.env()
+    f$return_codes <- function() rc
+    f$diagnostic_summary <- function(...)
+      list(num_divergent = c(0, 0), num_max_treedepth = c(0, 0), ebfmi = c(1, 1.1))
+    f$draws <- function(...) {
+      if (all(rc != 0L)) stop("No chains finished successfully.")
+      posterior::as_draws_matrix(matrix(as.numeric(1:8), 4, 2,
+                                        dimnames = list(NULL, c("a", "b"))))
+    }
+    f
+  }
+  class(m) <- "CmdStanModel"
+  m
+}
+
+test_that("a chain that fails with Pathfinder inits gives a refit with random inits", {
+  testthat::local_mocked_bindings(.lb_pathfinder_init = function(...) list(pf = TRUE))
+  fit <- function(rc_init, init = "pathfinder") {
+    calls <- new.env()
+    m <- rc_model(calls, rc_init)
+    out <- capture.output(b <- fit_one_target(m, list(), sampling_for("sleep", 400L),
+                                              seed = 7L, init = init, label = "toy"))
+    list(b = b, calls = calls, out = out)
+  }
+  ## Every chain fails at init, and one chain only: one refit with
+  ## random inits and the same seed.
+  for (rc in list(c(1L, 1L, 1L, 1L), c(0L, 1L, 0L, 0L))) {
+    r <- fit(rc)
+    expect_identical(r$calls$init, c(TRUE, FALSE))
+    expect_identical(r$calls$seed, c(7L, 7L))
+    expect_identical(r$b$diag$init_kind, "random")
+    expect_true(any(grepl("refit with random inits", r$out, fixed = TRUE)))
+  }
+  ## All chains finish: one call, the Pathfinder fit is kept.
+  r <- fit(c(0L, 0L, 0L, 0L))
+  expect_identical(r$calls$init, TRUE)
+  expect_identical(r$b$diag$init_kind, "pathfinder")
+  ## A chain killed by a signal is not refit.
+  f <- new.env(); f$return_codes <- function() c(0L, -9L, 0L, 0L)
+  expect_false(.lb_chain_failed(f))
+  expect_false(.lb_chain_failed(new.env()))
+  ## Random inits from the start: no refit, the error of `draws()` stays.
+  calls <- new.env()
+  m <- rc_model(calls, c(1L, 1L, 1L, 1L))
+  m$sample <- function(...) {
+    calls$init <- c(calls$init, !is.null(list(...)$init))
+    f <- new.env()
+    f$return_codes <- function() c(1L, 1L, 1L, 1L)
+    f$diagnostic_summary <- function(...) list()
+    f$draws <- function(...) stop("No chains finished successfully.")
+    f
+  }
+  expect_error(capture.output(fit_one_target(m, list(), sampling_for("sleep", 400L),
+                                             seed = 7L, init = "random")),
+               "No chains finished")
+  expect_identical(calls$init, FALSE)
+})
+
 test_that("other $sample() errors propagate without a refit", {
   testthat::local_mocked_bindings(.lb_pathfinder_init = function(...) list(pf = TRUE))
   n <- 0L

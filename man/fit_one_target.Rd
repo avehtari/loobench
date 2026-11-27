@@ -49,15 +49,24 @@ Init policy: with \code{init = "pathfinder"} the function runs the
 canonical Pathfinder configuration (\code{num_paths = 10},
 \code{single_path_draws = 40}, \code{history_size = 50},
 \code{max_lbfgs_iters = 100}, \code{psis_resample = FALSE}, \code{init = 0.1},
-\code{draws = chains}). It falls back to Stan's random inits when
-Pathfinder raises an error, returns a non-finite draw, or when \verb{$sample()}
-stops because cmdstanr's resampling of the Pathfinder draws got a
-negative Pareto-smoothed weight (posterior's \code{resample_draws()}
-assertion "Assertion on 'weights' failed ... not >= 0"; the fit is
-then run again with random inits and the same seed). The fallback is
-always visible: \code{diag$init_kind} records the init, and the worker
-writes it to the \code{fit_full_init_kind} / \code{fit_mix_init_kind} key
-columns.
+\code{draws = chains}). It falls back to Stan's random inits in four
+cases:
+\itemize{
+\item Pathfinder raises an error;
+\item Pathfinder returns a non-finite draw;
+\item \verb{$sample()} stops because cmdstanr's resampling of the Pathfinder
+draws got a negative Pareto-smoothed weight (posterior's
+\code{resample_draws()} assertion "Assertion on 'weights' failed ...
+not >= 0");
+\item a chain fails with the Pathfinder inits (a positive return code and
+no chain killed by a signal).
+}
+
+In the last two cases the fit runs again with random inits and the
+same seed. \code{diag$init_kind} records the init. The worker writes it to
+the \code{fit_full_init_kind} / \code{fit_mix_init_kind} key columns for the
+full and the mixture fit; a fold fit records it in its bundle and in
+the log only.
 
 Errors from \verb{$sample()} propagate to the caller, and the master's
 task-level \code{tryCatch} reports them. A \code{NULL} return would make every

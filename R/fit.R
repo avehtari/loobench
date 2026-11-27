@@ -276,6 +276,17 @@ LB_RNG_KIND <- c("L'Ecuyer-CMRG", "Inversion", "Rejection")
     grepl("not >= 0", msg, fixed = TRUE)
 }
 
+## TRUE when a chain of a `$sample()` result ended with an error of its
+## own: a positive return code, and no chain killed by a signal (a
+## negative code, for example a memory kill, which a refit does not
+## avoid). A fit object without `return_codes()` gives FALSE.
+#' @noRd
+.lb_chain_failed <- function(fit) {
+  if (!is.function(fit$return_codes)) return(FALSE)
+  rc <- fit$return_codes()
+  length(rc) > 0L && !anyNA(rc) && any(rc > 0L) && !any(rc < 0L)
+}
+
 #' Fit one target with the package sampling protocol
 #'
 #' Every fit in the package goes through this function: the full fit, a
@@ -287,15 +298,23 @@ LB_RNG_KIND <- c("L'Ecuyer-CMRG", "Inversion", "Rejection")
 #' canonical Pathfinder configuration (`num_paths = 10`,
 #' `single_path_draws = 40`, `history_size = 50`,
 #' `max_lbfgs_iters = 100`, `psis_resample = FALSE`, `init = 0.1`,
-#' `draws = chains`). It falls back to Stan's random inits when
-#' Pathfinder raises an error, returns a non-finite draw, or when `$sample()`
-#' stops because cmdstanr's resampling of the Pathfinder draws got a
-#' negative Pareto-smoothed weight (posterior's `resample_draws()`
-#' assertion "Assertion on 'weights' failed ... not >= 0"; the fit is
-#' then run again with random inits and the same seed). The fallback is
-#' always visible: `diag$init_kind` records the init, and the worker
-#' writes it to the `fit_full_init_kind` / `fit_mix_init_kind` key
-#' columns.
+#' `draws = chains`). It falls back to Stan's random inits in four
+#' cases:
+#'
+#' * Pathfinder raises an error;
+#' * Pathfinder returns a non-finite draw;
+#' * `$sample()` stops because cmdstanr's resampling of the Pathfinder
+#'   draws got a negative Pareto-smoothed weight (posterior's
+#'   `resample_draws()` assertion "Assertion on 'weights' failed ...
+#'   not >= 0");
+#' * a chain fails with the Pathfinder inits (a positive return code and
+#'   no chain killed by a signal).
+#'
+#' In the last two cases the fit runs again with random inits and the
+#' same seed. `diag$init_kind` records the init. The worker writes it to
+#' the `fit_full_init_kind` / `fit_mix_init_kind` key columns for the
+#' full and the mixture fit; a fold fit records it in its bundle and in
+#' the log only.
 #'
 #' Errors from `$sample()` propagate to the caller, and the master's
 #' task-level `tryCatch` reports them. A `NULL` return would make every
@@ -374,6 +393,21 @@ fit_one_target <- function(model, standata, sampling, seed,
     if (is.null(args$init) || !.lb_is_init_weight_error(fit)) stop(fit)
     lb_log("fit %s: Pathfinder inits failed in cmdstanr's resampling (%s); refit with random inits",
            label, conditionMessage(fit))
+    args$init <- NULL
+    init_kind <- "random"
+    fit <- .lb_with_seed(seed, do.call(model$sample, args))
+  }
+  ## A chain failed with the Pathfinder inits. Example: an init of a
+  ## Cholesky factor of a correlation matrix whose rows CmdStan's
+  ## `cholesky_corr_free` check rejects after the rounding of the init
+  ## file ("not a valid unit vector ... should be 1, but is 1"). The
+  ## rounding is per init, so one to all chains can fail; the fit would
+  ## keep fewer draws than S. The seed is fixed, so a retry fails in the
+  ## same way: refit all chains with random inits, as above.
+  if (!is.null(args$init) && .lb_chain_failed(fit)) {
+    lb_log(paste0("fit %s: chain(s) failed with the Pathfinder inits (return codes %s); ",
+                  "refit with random inits"),
+           label, paste(fit$return_codes(), collapse = ","))
     args$init <- NULL
     init_kind <- "random"
     fit <- .lb_with_seed(seed, do.call(model$sample, args))
