@@ -124,8 +124,10 @@ LB_QUEUE_ISC_METHOD <- c("psis_int_la_isc", "psis_mm_int_la_isc")
 ## The walltime floor of `queue_plan_row()`. It applies to a reference
 ## row at S >= 16000 (the registry time is the S = 4000 figure) and to
 ## every row that carries a method of `LB_QUEUE_ISC_METHOD`: the ISC
-## pass runs once per task and can take hours, and a walltime kill
-## during the pass loses all of it.
+## pass runs once per task and has no checkpoint, so a walltime kill
+## during the pass loses all of it. Its per-rep wall time is measured
+## on three cells only, so the per-task estimate of another cell can be
+## too low.
 LB_QUEUE_MIN_TIME <- "24:00:00"
 
 ## ── Per-task sizing (the 4 h target) ──────────────────────────────────
@@ -685,9 +687,10 @@ queue_row_needs_isc <- function(row, ids = character(0))
 #'
 #' Only a row with a method of [LB_QUEUE_ISC_METHOD]: the full ISC pass
 #' of `psis_int_la_isc` (also needed by `psis_mm_int_la_isc`) runs once
-#' per task and can take hours, and a walltime kill during the pass
-#' loses all of it. The other ISC methods get their walltime from the
-#' per-task sizing.
+#' per task and has no checkpoint, so a walltime kill during the pass
+#' loses all of it. Its per-rep wall time is measured on three cells
+#' only, so the per-task estimate of another cell can be too low. The
+#' other ISC methods get their walltime from the per-task sizing.
 #'
 #' @inheritParams queue_row_needs_isc
 #' @return `TRUE` or `FALSE`.
@@ -721,8 +724,10 @@ queue_row_isc_floor <- function(row, ids = character(0))
 #'   longer (`fit_timings.csv`), and a walltime kill inside a task
 #'   loses the running folds. A row that carries
 #'   [LB_QUEUE_ISC_METHOD] ([queue_row_isc_floor()]): the ISC pass runs
-#'   once per task and can take hours, and a walltime kill during the
-#'   pass loses all of it. With a too short daemon the master only
+#'   once per task and has no checkpoint, so a walltime kill during the
+#'   pass loses all of it. Its per-rep wall time is measured on three
+#'   cells only, so the per-task estimate of another cell can be too
+#'   low. With a too short daemon the master only
 #'   replaces daemons after walltime kills, and the row makes no
 #'   progress.
 #' * `--workers` is capped at [LB_QUEUE_MAX_WORKERS] here and cut again
@@ -752,8 +757,8 @@ queue_plan_row <- function(row, args, env = queue_sweep_env(),
   ## A row is batched only when its work is per fold. A `fast` row is
   ## one task per rep by `.lb_batch_size()` (a fast method has no
   ## expensive per-fold work, so one task runs the per-rep work once,
-  ## also when that work is an ISC pass of hours). An `all_folds` row must stay one
-  ## task per rep for every wall time. The IJ cell total sums a length-S
+  ## also when that work is an ISC pass). An `all_folds` row must stay
+  ## one task per rep for every wall time. The IJ cell total sums a length-S
   ## influence vector per fold before squaring, so a split rep gives a
   ## plausible number with no sign that it is wrong.
   ij_mcse <- queue_row_ij_mcse(row)

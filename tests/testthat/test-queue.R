@@ -226,9 +226,9 @@ test_that("the 24 h floor covers the big references AND the ISC rows", {
   expect_gt(sum(big_ref), 0L)
   expect_true(all(mins[big_ref] >= floor_min))
 
-  ## An ISC row: the ISC pass runs once per task and can take hours. A
-  ## walltime kill during the pass loses all of it, so the row gets the
-  ## 24 h floor.
+  ## An ISC row: the ISC pass runs once per task and has no checkpoint.
+  ## A walltime kill during the pass loses all of it, so the row gets
+  ## the 24 h floor.
   isc <- vapply(s$methods, function(m)
     any(Q$.q_split(m) %in% Q$LB_QUEUE_ISC_METHOD), logical(1),
     USE.NAMES = FALSE)
