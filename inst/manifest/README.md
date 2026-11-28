@@ -107,8 +107,9 @@ deliberate:
 - `reference` has priority over every rule, so the reference row of a
   cell is `ref` for any method list.
 - `isc` has priority over `fast`. The three `verbagg_m*` rows (the fast set plus
-  `psis_int_la_isc`) are `isc`, because that method is more than 99 % of
-  the cost of such a row and the tag names the cost class.
+  `psis_int_la_isc`) are `isc`, because that method is the larger part
+  of the cost of such a row (0.66 of 0.84 worker-h per rep) and the tag
+  names the cost class.
 
 The `cwam` row shares its (cell, S) with the `psis_marg` reference
 row of `roaches`. Its tag is fixed, so its sweep directory does not
@@ -199,9 +200,19 @@ are three cost classes, chosen from the method ids of the row:
   sleep_t 4332 s, roaches 30 s.
 - `sS` is the draw scaling: 1 at S = 4000, 3.5 at S = 16000. It is more
   than linear because warmup does not become shorter.
-- A row with `psis_int_la_isc` uses a measured sweep instead of the
-  three classes: 270 h on 25 daemons for 100 reps, that is 67.5
-  worker-h per rep.
+- A row with `psis_int_la_isc` uses measured sweeps instead of the
+  three classes. The measured worker-h per rep at S = 4000 are:
+  bangladesh_group 0.13, gcse_bb_group 0.37, verbagg_group 0.66. The
+  three `verbagg_m*` rows use the `verbagg_group` value. The
+  gcse_bb_group sweep also ran `mixis_int_la_isc` and
+  `mixis_bal_int_la_isc`, so its value is high for `psis_int_la_isc`
+  alone. A row that also carries another `psis_int_<m>` method adds
+  `fit_int` per rep, as in the fast class.
+- `brute_int_la_isc` has no row. On gcse_bb_group it costs about 2.4
+  worker-h per rep at S = 4000. The rep refits each of the 73 folds and
+  corrects the held-out group of each refit. With the default batch
+  rule the rep runs as 8 fold batches, and each batch repeats the
+  full-data fit.
 
 When a (cell, fit kind) pair has no measured wall time, the estimate
 uses, in this order: the cell; its LOO twin (a LOGO cell has the same
@@ -210,10 +221,11 @@ cells; then a fit of the same size (`fit_loo`, `fit_full`, `fit_mix`,
 `fit_int`). When two measurements exist for one pair, the larger median
 is used, so the estimate is high rather than low.
 
-Totals of the file: 87,906 worker-h over the 185 rows, 30.5 days of
+Totals of the file: 47,835 worker-h over the 190 rows, 16.6 days of
 ideal wall time at 120 daemons. The largest rows are the
-`verbagg_group` reference (17,109 worker-h) and the six ISC rows
-(6,750 worker-h each).
+`verbagg_group` reference (17,109 worker-h), the `lsat_data-lsat_model`
+reference (5,649 worker-h) and the `verbagg_group` `slow` and `ij` rows
+(4,888 worker-h each).
 
 ## `method_id_map.csv` / `column_map.csv` — the id map
 

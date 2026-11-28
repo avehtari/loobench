@@ -187,13 +187,10 @@ test_that("cost-desc starts the long rows first", {
   expect_false(is.unsorted(rev(s$est_worker_h)))     # non-increasing
   head10 <- s[seq_len(10L), ]
   ## The critical path of the queue is the rows with the longest wall
-  ## time: the verbagg reference, the ISC rows and the lsat reference.
+  ## time: the verbagg and lsat references.
   expect_equal(head10$cell[1L], "verbagg_group")
   expect_equal(head10$tag[1L], "ref")
-  expect_true("lsat_data-lsat_model" %in% head10$cell)
-  expect_gte(sum(head10$tag == "isc"), 4L)
-  expect_true(all(c("verbagg_group", "gcse_bb_group", "bangladesh_group") %in%
-                    head10$cell))
+  expect_true("lsat_data-lsat_model" %in% head10$cell[head10$tag == "ref"])
   ## ... and `--order manifest` does not reorder anything.
   man <- utils::read.csv(MANIFEST, stringsAsFactors = FALSE)
   man$row_k <- seq_len(nrow(man))
@@ -1268,8 +1265,18 @@ test_that("est_worker_h is finite and positive on every row", {
   expect_true("est_worker_h" %in% names(man))
   expect_true(all(is.finite(man$est_worker_h)))
   expect_true(all(man$est_worker_h > 0))
-  ## The known shape of the cost: the ISC rows and the verbagg reference
-  ## dominate, and the whole queue is thousands of worker-hours.
+  ## The known shape of the cost: the verbagg reference dominates, and
+  ## the whole queue is thousands of worker-hours.
   expect_gt(sum(man$est_worker_h), 5000)
   expect_equal(man$cell[which.max(man$est_worker_h)], "verbagg_group")
+  ## The ISC rows use the measured per-rep cost of the Stan engine: less
+  ## than 1 worker-h per rep, so 5 is a wide bound. A `verbagg_m*` row
+  ## carries more methods than the `verbagg_group` ISC row, so it costs
+  ## at least as much.
+  isc <- man[man$tag == "isc", ]
+  expect_gte(nrow(isc), 6L)
+  expect_true(all(isc$est_worker_h / isc$reps < 5))
+  vb <- isc$est_worker_h[isc$cell == "verbagg_group"]
+  expect_length(vb, 1L)
+  expect_true(all(isc$est_worker_h[grepl("^verbagg_m", isc$cell)] >= vb))
 })
