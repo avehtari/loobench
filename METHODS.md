@@ -1349,6 +1349,15 @@ grows in proportion to the spread of the group log-likelihood over the
 draws, and it can be far above 1.  Read such a value as "above 1", not
 as a number.
 
+`k_brute` is fitted on `exp(ll − max ll)` minus its value at the tail
+threshold, computed from the log values with `expm1`.  The GPD fit uses
+only the exceedances, so the shift does not change k̂.  A held-out
+likelihood near its bound 1 (log-likelihood above about −1e−16, for
+example a Bernoulli observation with a linear predictor above 37 in
+absolute value) is 1 in double precision.  The plain values then have
+ties in the tail, and the fit gives `NA` or a wrong k̂.  The shifted
+values keep the differences.
+
 ### 10.2 Truncated-GPD MCSE and Jensen bias of brute force
 
 The estimand `log mean_s exp(ll_s)` has a downward Jensen bias at
@@ -1361,7 +1370,10 @@ generalized Pareto distribution (GPD), truncated at a finite point
 **Algorithm** (`truncgpd_mcse()`; fewer than 50 finite draws give
 `NA`):
 
-1. Stabilize: `x = exp(ll − max ll)`.
+1. Stabilize: `x = exp(ll − max ll)`.  Every difference from the
+   threshold `u` (the exceedances, `T` and the bulk deviations of step
+   4) comes from the log values with `expm1` (§10.1, `k_brute`), so
+   that ties of `x` at 1 do not remove it.
 2. Tail size `M = max(5, min(⌊0.2 S⌋, ⌊3 √S⌋))`.  Threshold `u` = the
    `(S − M)`-th order statistic.  Fit a GPD (`loo::gpdfit()`, with its
    weakly informative prior) to the `M` exceedances: shape `k̂`, scale

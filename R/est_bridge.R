@@ -789,7 +789,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 .lb_bf_vector_stats <- function(ll, n_chains = 1L, p_max = Inf,
                                 p_max_full = NA_real_) {
   ll <- as.numeric(ll)
-  k_bf <- if (all(is.finite(ll))) pareto_k(exp(ll - max(ll))) else NA_real_
+  k_bf <- .lb_pareto_k_lik(ll)
   tg <- .lb_bf_truncgpd(ll, p_max = p_max,
                         p_max_alt = .lb_hybrid_bound(p_max, p_max_full),
                         r_eff = .lb_truncgpd_rel_ess(ll, n_chains))

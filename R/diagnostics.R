@@ -86,6 +86,60 @@ pareto_k <- function(x, r_eff = 1, tail = "right", are_log_weights = FALSE) {
   if (is.list(kh)) as.numeric(kh$khat) else as.numeric(kh)
 }
 
+## The tail length `M` of the GPD fits: `min(floor(0.2 S), floor(3
+## sqrt(S)))`, at least 5. It is the tail length of
+## `posterior::pareto_khat` at `r_eff = 1`.
+#' @noRd
+.lb_tail_length <- function(s) {
+  max(as.integer(min(floor(0.2 * s), floor(3 * sqrt(s)))), 5L)
+}
+
+## `exp(l - l_max) - exp(l_u - l_max)` from log values, with a relative
+## error of a few ulp. The plain difference loses all digits when
+## `exp(l)` and `exp(l_u)` round to the same double: a held-out
+## likelihood near its bound 1 (log-likelihood above about -1e-16) gives
+## ties at 1 in `exp(ll - max(ll))`. `expm1` gives the difference for
+## `l - l_u < 1`. For `l - l_u >= 1`, the plain difference loses less
+## than one bit. A non-finite `l`, and `exp(l_u - l_max) = 0`, give the plain
+## difference.
+#' @noRd
+.lb_exceed_log <- function(l, l_u, l_max) {
+  a <- exp(l_u - l_max)
+  d <- l - l_u
+  out <- exp(l - l_max) - a
+  near <- is.finite(d) & d < 1 & a > 0
+  out[near] <- a * expm1(d[near])
+  out
+}
+
+## The distance `p / exp(l_max) - exp(l_u - l_max)` from the threshold to
+## a bound `p` of `exp(log_lik)`, from log values where `p > 0`
+## ([.lb_exceed_log()]). `p = Inf` gives `Inf`. Near 1, a bound that
+## comes from `exp()` of a log value (the full-data bound) is rounded to
+## 1 in double precision; the distance is then the distance to 1.
+#' @noRd
+.lb_bound_dist <- function(p, l_u, l_max) {
+  if (is.finite(p) && p > 0) .lb_exceed_log(log(p), l_u, l_max)
+  else p / exp(l_max) - exp(l_u - l_max)
+}
+
+## The Pareto-k of the right tail of `exp(ll)`. The fit runs on
+## `exp(ll - max(ll))` minus its value at the tail threshold, computed
+## from the log values ([.lb_exceed_log()]). The GPD fit uses only the
+## exceedances over the threshold, so the shift does not change k. Near
+## the bound 1, the shifted values stay distinct where `exp(ll -
+## max(ll))` has ties.
+#' @noRd
+.lb_pareto_k_lik <- function(ll) {
+  ll <- as.numeric(ll)
+  s <- length(ll)
+  if (!s || any(!is.finite(ll))) return(NA_real_)
+  m <- .lb_tail_length(s)
+  if (s <= m) return(pareto_k(exp(ll - max(ll))))
+  l_u <- sort(ll, partial = s - m)[s - m]
+  pareto_k(.lb_exceed_log(ll, l_u, max(ll)))
+}
+
 # ── The shared chain-aware ESS block ─────────────────────────────────
 
 #' `posterior::ess_mean()` of one vector, with the MCMC autocorrelation
@@ -1002,16 +1056,21 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
   for (r in caps) na_row <- c(na_row, cap_fields(r, na_m, na_mv, na_m, na_mv))
   log_lik <- as.numeric(log_lik)
   if (length(log_lik) < 50L || any(!is.finite(log_lik))) return(na_row)
-  x <- exp(log_lik - max(log_lik))              # numerical stability
-  scale <- exp(max(log_lik))
-  s_draws <- length(x)
+  l_max <- max(log_lik)
+  scale <- exp(l_max)
+  s_draws <- length(log_lik)
   ## Fit the GPD to the top-M exceedances with loo's wip prior, for
   ## consistency with the internals of `posterior::pareto_khat`.
-  m <- as.integer(min(floor(0.2 * s_draws), floor(3 * sqrt(s_draws))))
-  m <- max(m, 5L)
-  x_sorted <- sort(x)
+  m <- .lb_tail_length(s_draws)
+  l_sorted <- sort(log_lik)
+  x_sorted <- exp(l_sorted - l_max)             # numerical stability
   u_thr <- x_sorted[s_draws - m]
-  exc <- x_sorted[(s_draws - m + 1):s_draws] - u_thr
+  l_u <- l_sorted[s_draws - m]
+  ## Every difference from the threshold comes from the log values
+  ## ([.lb_exceed_log()]): the tail exceedances, the distances to the
+  ## bounds and the deviations of the bulk. Near the bound 1, `x` has
+  ## ties, and `x - u_thr` is 0 where the log values differ.
+  exc <- .lb_exceed_log(l_sorted[(s_draws - m + 1):s_draws], l_u, l_max)
   exc <- exc[exc > 0]
   if (length(exc) < 5L) return(na_row)
   fit <- tryCatch(loo::gpdfit(exc, wip = TRUE), error = function(e) NULL)
@@ -1020,11 +1079,16 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
   ## Both bounds share the GPD fit; only `t_physical` differs.  The cap
   ## `tau_M = n_main^k` is applied per bound inside `trunc_gpd_mean_var()`.
   n_main <- exp(truncgpd_cap_log_n(LB_TRUNCGPD_DEFAULT_CAP, s_draws, m))
-  p_max_norm <- p_max / scale
-  t_physical <- p_max_norm - u_thr
+  t_physical <- .lb_bound_dist(p_max, l_u, l_max)
   x_bulk <- x_sorted[1:(s_draws - m)]
+  ## `y_bulk = x_bulk - u_thr` from the log values: its variance and its
+  ## mean give `v_bulk` and the between-part term without the ties of
+  ## `x_bulk`. The raw moments of the higher-order Jensen terms keep the
+  ## precision of `x`.
+  y_bulk <- .lb_exceed_log(l_sorted[1:(s_draws - m)], l_u, l_max)
   mu_bulk <- mean(x_bulk)
-  v_bulk <- stats::var(x_bulk)
+  ybar_bulk <- mean(y_bulk)
+  v_bulk <- stats::var(y_bulk)
   p_tail <- m / s_draws
   m1_bulk <- mu_bulk
   m2_bulk <- mean(x_bulk^2)
@@ -1045,7 +1109,9 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
     mu_bulk_s <- mu_bulk * f
     v_bulk_s <- v_bulk * f^2
     mu_total <- (1 - p_tail) * mu_bulk_s + p_tail * mu_tail_x
-    between <- (1 - p_tail) * p_tail * (mu_bulk_s - mu_tail_x)^2
+    ## `mu_bulk_s - mu_tail_x`, with both parts measured from the
+    ## threshold.
+    between <- (1 - p_tail) * p_tail * (ybar_bulk * f - mv$mu)^2
     v_total <- (1 - p_tail) * v_bulk_s + p_tail * v_tail_x + between
     if (!is.finite(v_total) || v_total <= 0 || mu_total <= 0)
       return(list(mcse_log = NA_real_, bias_pred = NA_real_, ok = FALSE))
@@ -1089,7 +1155,7 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
   ## ---- Hybrid bound branch (optional, shares the GPD fit) ----
   use_alt <- !is.null(p_max_alt) && is.finite(p_max_alt) && p_max_alt > 0
   if (use_alt) {
-    t_alt <- p_max_alt / scale - u_thr
+    t_alt <- .lb_bound_dist(p_max_alt, l_u, l_max)
     mv_alt <- trunc_gpd_mean_var(fit$k, fit$sigma, t_alt, n_main)
     m_alt <- combine_to_mcse(mv_alt)
     mv_alt_raw <- trunc_gpd_raw_moments(fit$k, fit$sigma, t_alt, n_main)

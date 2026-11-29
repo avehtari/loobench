@@ -52,6 +52,70 @@ test_that("pareto_k degrades to NA instead of raising", {
   expect_true(is.na(pareto_k(rep(0, 100))))
 })
 
+test_that("the likelihood tail fits survive ties of exp(ll) at the bound 1", {
+  ## A held-out Bernoulli observation with a large linear predictor:
+  ## ll = -log1p(exp(-eta)) is above -1e-16 in about a fifth of the
+  ## draws, so the whole right tail of exp(ll - max(ll)) is 1 in double
+  ## precision.
+  set.seed(20261129)
+  eta <- stats::rnorm(4000L, 30, 8)
+  ll <- -log1p(exp(-eta))
+  lik <- exp(ll - max(ll))
+  expect_gt(sum(lik == 1), 300L)
+  expect_true(is.na(pareto_k(lik)))
+  ## Near 0, exp(ll) - exp(l_u) equals ll - l_u to about 1e-16
+  ## relative, so the fit on ll is the high-accuracy value of the fit
+  ## on the likelihood.
+  k <- .lb_pareto_k_lik(ll)
+  expect_true(is.finite(k) && k < 0)
+  expect_equal(k, pareto_k(ll), tolerance = 1e-8)
+  ## A second bound from `exp()` of a log value in the tail is 1 in double
+  ## precision here (`.lb_bound_dist()`), so the hybrid fields equal the
+  ## physical ones.
+  tg <- truncgpd_mcse(ll, p_max = 1, p_max_alt = exp(max(ll)))
+  expect_equal(tg$k_truncgpd, k, tolerance = 1e-8)
+  expect_true(is.finite(tg$mcse_truncgpd) && tg$mcse_truncgpd > 0)
+  expect_identical(tg$mcse_truncgpd_hybrid, tg$mcse_truncgpd)
+  ## The MCSE is near the plain MCSE of a light tail.
+  expect_equal(tg$mcse_truncgpd, .lb_mcse_log_mean_exp(ll, 1L), tolerance = 0.05)
+  ## Every draw tied: the MCSE of log mean exp(ll) is sd(ll) / sqrt(S),
+  ## because exp(ll) = 1 + ll to about 1e-16 relative.
+  eta_all <- stats::rnorm(4000L, 60, 3)
+  ll_all <- -log1p(exp(-eta_all))
+  expect_true(all(exp(ll_all - max(ll_all)) == 1))
+  tg_all <- truncgpd_mcse(ll_all, p_max = 1)
+  expect_equal(tg_all$mcse_truncgpd, stats::sd(ll_all) / sqrt(4000),
+               tolerance = 0.1)
+  ## Without ties, the fit is the fit on exp(ll - max(ll)).
+  for (i in seq_len(fixtures$n_fold)) {
+    x <- fixtures$ll[, i]
+    expect_equal(.lb_pareto_k_lik(x), pareto_k(exp(x - max(x))),
+                 tolerance = 1e-12, info = sprintf("fold %d", i))
+  }
+})
+
+test_that(".lb_exceed_log gives exp(l - l_max) - exp(l_u - l_max) in each regime", {
+  ## Near 0: the high-accuracy value of exp(-1e-18) - exp(-1e-17) is
+  ## 9e-18 (the second-order terms are below 1e-34).
+  expect_equal(.lb_exceed_log(-1e-18, -1e-17, 0), 9e-18, tolerance = 1e-14)
+  ## Below the threshold the value is negative.
+  expect_equal(.lb_exceed_log(-2e-17, -1e-17, 0), -1e-17, tolerance = 1e-14)
+  ## Both sides of the switch at l - l_u = 1 agree with the plain value.
+  for (d in c(1 - 1e-9, 1, 1 + 1e-9, 5)) {
+    expect_equal(.lb_exceed_log(-3 + d, -3, 0), exp(-3 + d) - exp(-3),
+                 tolerance = 1e-14, info = sprintf("d = %g", d))
+  }
+  expect_identical(.lb_exceed_log(Inf, -1, 0), Inf)
+  expect_equal(.lb_exceed_log(-Inf, -1, 0), -exp(-1))
+  ## exp(l_u - l_max) underflows to 0: the plain value.
+  expect_equal(.lb_exceed_log(-700, -800, 0), exp(-700))
+  ## The bound distance: Inf for p = Inf, the plain value for p <= 0.
+  expect_identical(.lb_bound_dist(Inf, -1, 0), Inf)
+  expect_equal(.lb_bound_dist(0, -1, 0), -exp(-1))
+  ## exp(-l_max) (1 - exp(l_u)) = 1e-17 to about 1e-17 relative.
+  expect_equal(.lb_bound_dist(1, -1e-17, -1e-20), 1e-17, tolerance = 1e-12)
+})
+
 # ── .lb_es_ess_chains ────────────────────────────────────────────────
 
 test_that(".lb_es_ess_chains reshapes by chain and returns NA on a failure", {
