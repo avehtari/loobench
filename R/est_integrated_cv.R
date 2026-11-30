@@ -1,12 +1,12 @@
-## est_integrated_cv.R --- integrated brute force and integrated mixture
-## importance sampling.
+## est_integrated_cv.R --- integrated brute force, integrated mixture
+## importance sampling and the integrated CV bridge.
 ##
 ## "Integrated" means the held-out score of a group integrates the
 ## group's own random effects out: `log M_g(theta) = log int p(y_g |
 ## theta, b_g) p(b_g | theta) db_g`. The cell's integrate-loo program
 ## (`spec$programs$int`, mode `an` / `qu` / `la`) evaluates `log M_g` as
-## generated quantities on any set of posterior draws. The two families
-## here differ only in which draws they pass:
+## generated quantities on any set of posterior draws. The methods here
+## differ in which draws they pass:
 ##
 ##   brute_int_<mode>  the draws of the fold refit (the ordinary
 ##                           conditional model without group g):
@@ -18,6 +18,9 @@
 ##   mixis_bal_int_<mode>    (`mixis_bal`) already makes, with the MixIS
 ##                           closed form applied to the S x G matrix of
 ##                           `log M_g`. No extra MCMC run.
+##   cvbridge_int_<mode>     the draws of the fold refit AND of the full
+##                           fit: the CV bridge between the two marginal
+##                           posteriors, on `log M_g` at both draw sets.
 ##
 ## Brute force uses no importance sampling, so it has the usual downward
 ## Jensen bias at finite S; its diagnostics are those of `brute`
@@ -260,6 +263,76 @@ est_brute_marg <- function(ad, spec, full, fold, config, rep_id,
   .lb_memo_draws_record(memo, "brute_marg", f, ll, n_ch)
   .lb_bf_int_columns(.lb_bf_vector_stats(ll, n_ch), "brute_marg")
 }
+
+# ── Integrated CV bridge: `cvbridge_int_<m>` ───────────────────────────
+
+## The CV bridge between the full-data and the leave-fold-out posteriors
+## of the marginal model, from the draws of the conditional fits. The
+## theta-marginal of the conditional posterior is the posterior of the
+## marginal model, so the two marginal posteriors differ by the factor
+## `M_g(theta)`: `p(theta | y_-g) / p(theta | y) ∝ 1 / M_g(theta)`. The
+## bridge (`.lb_bb_core()`, `R/est_bridge.R`) with target = fold and
+## proposal = full takes
+##
+##   l1 = -log M_g(theta) at the fold-refit draws
+##   l2 = -log M_g(theta) at the full-fit draws
+##
+## and gives `elpd_g = -log r`, as `cvbridge`. No marginal model is
+## fitted, and no log density is evaluated at the draws of the other
+## fit. The two GQ matrices are those of `brute_int_<m>` (the fold
+## refit, memo key `int_gq_fold<f>`) and `psis_int_<m>` (the full fit,
+## memo key `integrated_log_lik_<m>`), so a task that runs these methods
+## too makes no extra GQ pass. There is no MM rescue: the draws of both
+## sides are draws of the two marginal posteriors.
+#' @noRd
+.lb_est_cvbridge_int <- function(ad, spec, full, fold, config, rep_id,
+                                 sampling, memo, mode, id) {
+  spec <- resolve_model(spec)
+  cfg <- .lb_bridge_config(config)
+  mode <- cfg$mode %||% mode
+  who <- sprintf("est_%s", id)
+  f <- as.integer(fold)
+  .lb_int_require_fit(full, spec, id,
+                      "the integrate-loo generated-quantities pass on the full fit")
+  refit <- .lb_fold_refit(ad, spec, fold, rep_id, sampling, memo)
+  .lb_require_fit(refit, sprintf("fold-%s refit", format(fold)), who, spec$id)
+  m_fold <- .lb_int_gq_bundle(ad, spec, refit, mode, memo,
+                              sprintf("int_gq_fold%d", f), fold = fold)
+  m_full <- .lb_int_full_matrix(ad, spec, full, mode, memo)
+  ## A draw with a non-finite marginal (a failed quadrature or Laplace
+  ## evaluation, or `M_g = 0`) is left out of its side, as in the
+  ## integrated bridge of the legacy audit. `n_lp_inf_<id>` counts the
+  ## draws left out on both sides, so that a fold with left-out draws is
+  ## visible.
+  l1 <- -as.numeric(m_fold[, f])
+  l2 <- -as.numeric(m_full[, f])
+  n_drop <- sum(!is.finite(l1)) + sum(!is.finite(l2))
+  bb <- .lb_bb_core(l1[is.finite(l1)], l2[is.finite(l2)], cfg)
+  out <- list(as.numeric(bb$elpd), as.numeric(bb$mcse),
+              as.numeric(bb$mcse_lognormal %||% NA_real_), as.numeric(bb$gap),
+              as.numeric(n_drop))
+  names(out) <- sprintf(c("elpd_%s", "mcse_%s", "mcse_%s_lognormal", "gap_%s",
+                          "n_lp_inf_%s"), id)
+  .lb_assert_columns(out, id)
+}
+
+#' @noRd
+est_cvbridge_int_an <- function(ad, spec, full, fold, config, rep_id,
+                                sampling, memo)
+  .lb_est_cvbridge_int(ad, spec, full, fold, config, rep_id, sampling,
+                       memo, "an", "cvbridge_int_an")
+
+#' @noRd
+est_cvbridge_int_qu <- function(ad, spec, full, fold, config, rep_id,
+                                sampling, memo)
+  .lb_est_cvbridge_int(ad, spec, full, fold, config, rep_id, sampling,
+                       memo, "qu", "cvbridge_int_qu")
+
+#' @noRd
+est_cvbridge_int_la <- function(ad, spec, full, fold, config, rep_id,
+                                sampling, memo)
+  .lb_est_cvbridge_int(ad, spec, full, fold, config, rep_id, sampling,
+                       memo, "la", "cvbridge_int_la")
 
 # ── Integrated MixIS ───────────────────────────────────────────────────
 

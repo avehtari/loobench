@@ -1,6 +1,6 @@
 # loobench audit
 
-Last updated: 2026-11-26
+Last updated: 2026-11-30
 
 This document defines how `loobench` scores a cross-validation
 estimator against the reference of a cell.  It covers the inputs and
@@ -726,8 +726,8 @@ the same `%flag` rules (§3) as the audit table.  Columns:
   audit table.
 - `base`: the method of the cell that is expected to be most accurate,
   the first match in this order: `cvbridge_mm`, `cvbridge_marg`,
-  `mlbridge_marg`, `cvbridge_mmall`, `cvbridge`, `brute_mm`,
-  `brute_marg`, `brute_int_<m>`, `brute`, `mixis_bal_int_<m>`,
+  `mlbridge_marg`, `cvbridge_mmall`, `cvbridge`, `cvbridge_int_<m>`,
+  `brute_mm`, `brute_marg`, `brute_int_<m>`, `brute`, `mixis_bal_int_<m>`,
   `mixis_bal`, `psis_mm_int_<m>`, `psis_int_<m>`, `psis_mm`,
   `mixis_int_<m>`, `mixis`, `psis` (several matches: registry order).
   `diff = elpd - elpd(base)`.  When both methods come from the same
@@ -785,6 +785,7 @@ the two methods is biased.  It does not show which.
 | `cvbridge_mm` | the composite took the rescue component | every record |
 | `mlbridge_marg` | elpd not finite, or `mcse_mlbridge_marg >= 0.3` | every record |
 | `cvbridge_marg` | bridge trust rule fails, on `*_cvbridge_marg` | every record |
+| `cvbridge_int_<m>` | bridge trust rule fails, on `*_<id>` | every record |
 | `brute_int_<m>` | `k_truncgpd_<id> > 0.7` and `abs(b_hyb_<id>) > 1` | both finite |
 | `brute_marg` | `k_truncgpd_<id> > 0.7` and `abs(b_phys_<id>) > 1` | both finite |
 | `mixis_int_*`, `mixis_bal_int_*` | as `mixis`, on `k_<id>`, `k_<id>_common` | as `mixis` |

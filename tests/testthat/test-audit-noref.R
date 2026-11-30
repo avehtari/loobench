@@ -51,6 +51,10 @@ test_that("the base order: bridges, brute force, balanced MixIS, PSIS family, ps
   expect_identical(.lb_noref_base(c("psis", "mixis", "cvbridge", "brute")), "cvbridge")
   expect_identical(.lb_noref_base(c("psis", "mixis_bal", "brute_int_an", "brute")),
                    "brute_int_an")
+  ## The integrated CV bridge comes after `cvbridge` and before brute force.
+  expect_identical(.lb_noref_base(c("psis", "brute_int_qu", "cvbridge_int_qu")),
+                   "cvbridge_int_qu")
+  expect_identical(.lb_noref_base(c("cvbridge_int_qu", "cvbridge")), "cvbridge")
   expect_identical(.lb_noref_base(c("psis", "psis_mm", "mixis")), "psis_mm")
   expect_identical(.lb_noref_base(c("mixis", "psis")), "mixis")
   expect_identical(.lb_noref_base("psis"), "psis")

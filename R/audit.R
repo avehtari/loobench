@@ -986,6 +986,20 @@ compose_hybrids <- function(df, spec = NULL) {
                          "gap_cvbridge_marg", cfg_b$mcse_gate, cfg_b$gap_wide)
     else .lb_au_flag_bridge2(df, "elpd_cvbridge_marg", "mcse_cvbridge_marg",
                              cfg_b$mcse_gate),
+    ## The integrated CV bridge: the `cvbridge` trust rule on its own
+    ## columns.
+    cvbridge_int_an = .lb_au_flag_bridge(df, "elpd_cvbridge_int_an",
+                                         "mcse_cvbridge_int_an",
+                                         "gap_cvbridge_int_an",
+                                         cfg_b$mcse_gate, cfg_b$gap_wide),
+    cvbridge_int_qu = .lb_au_flag_bridge(df, "elpd_cvbridge_int_qu",
+                                         "mcse_cvbridge_int_qu",
+                                         "gap_cvbridge_int_qu",
+                                         cfg_b$mcse_gate, cfg_b$gap_wide),
+    cvbridge_int_la = .lb_au_flag_bridge(df, "elpd_cvbridge_int_la",
+                                         "mcse_cvbridge_int_la",
+                                         "gap_cvbridge_int_la",
+                                         cfg_b$mcse_gate, cfg_b$gap_wide),
     brute_int_an    = .lb_au_flag_bf_int_b(df, "brute_int_an"),
     brute_int_la    = .lb_au_flag_bf_int_b(df, "brute_int_la"),
     brute_int_qu    = .lb_au_flag_bf_int_b(df, "brute_int_qu"),
@@ -2379,7 +2393,8 @@ audit_table <- function(root = lb_config()$refs_root,
 ## force, balanced MixIS, the PSIS family; plain `psis` last.
 .LB_NOREF_BASE_ORDER <- c(
   "^cvbridge_mm$", "^cvbridge_marg$", "^mlbridge_marg$", "^cvbridge_mmall$",
-  "^cvbridge$", "^brute_mm$", "^brute_marg$", "^brute_int_", "^brute$",
+  "^cvbridge$", "^cvbridge_int_", "^brute_mm$", "^brute_marg$", "^brute_int_",
+  "^brute$",
   "^mixis_bal_int_", "^mixis_bal$", "^psis_mm_int_", "^psis_int_", "^psis_mm$",
   "^mixis_int_", "^mixis$", "^psis$")
 

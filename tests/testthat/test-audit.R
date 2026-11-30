@@ -1241,6 +1241,22 @@ test_that("cvbridge_marg uses the bridge trust rule on its own columns", {
   expect_equal(.lb_flag_rate(ib, "mlbridge_marg")$pct, 50)
 })
 
+test_that("cvbridge_int_<mode> uses the bridge trust rule on its own columns", {
+  for (id in c("cvbridge_int_an", "cvbridge_int_qu", "cvbridge_int_la")) {
+    df <- data.frame(c(NA_real_, -2, -3, -4), c(0.1, 0.4, 0.1, 0.1),
+                     c(1, 1, 60, 1))
+    names(df) <- sprintf(c("elpd_%s", "mcse_%s", "gap_%s"), id)
+    f <- .lb_flag_rate(df, id)
+    expect_equal(f$pct, 75, info = id)
+    expect_identical(f$rule, sprintf("!is.finite(elpd_%s) | mcse_%s >= 0.3 | gap_%s > 50",
+                                     id, id, id), info = id)
+    df[1L, 1L] <- -1
+    df[2L, 2L] <- 0.1
+    df[3L, 3L] <- 1
+    expect_equal(.lb_flag_rate(df, id)$pct, 0, info = id)
+  }
+})
+
 test_that("psis_int_la_isc sums its own PSIS truncGPD predictor", {
   df <- data.frame(rep_id = 1L, fold = 1:2,
                    elpd_psis_int_la_isc = c(-1, -2), mcse_psis_int_la_isc = 0.1,

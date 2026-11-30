@@ -1,6 +1,6 @@
 # loobench glossary
 
-Last updated: 2026-11-27
+Last updated: 2026-11-30
 
 This document defines the terms of the `loobench` package and every
 column of its per-fold result frames and of its audit table.  The
@@ -48,7 +48,7 @@ Conventions:
 | term | meaning | defined in |
 |---|---|---|
 | **balanced mixture IS** (`mixis_bal`) | Mixture IS with component weights `alpha_j = exp(e_j - max e)`, where `e_j` is the PSIS elpd of fold `j` on the full fit. It is a second mixture fit; it does not reweight the first fit. | `R/est_mixis.R` |
-| **bridge sampling (CV bridge)** | Meng–Wong bridge sampling (Meng and Wong 1996; Gronau et al. 2017) between the draws of the full-data posterior and the draws of the fold posterior. `elpd = -(log r + lstar)`. Methods `cvbridge`, `cvbridge_mmall`, and `cvbridge_marg` on the marginal model. | `R/est_bridge.R` |
+| **bridge sampling (CV bridge)** | Meng–Wong bridge sampling (Meng and Wong 1996; Gronau et al. 2017) between the draws of the full-data posterior and the draws of the fold posterior. `elpd = -(log r + lstar)`. Methods `cvbridge`, `cvbridge_mmall`, `cvbridge_marg` on the marginal model, and `cvbridge_int_<m>` on the integrated log-likelihood at the draws of the conditional fits. | `R/est_bridge.R`, `R/est_integrated_cv.R` |
 | **bridge trust rule** (suspect fold) | A CV-bridge fold is suspect when the plain estimate is not finite, `mcse_cvbridge >= 0.3`, or `gap_cvbridge > 50`. A suspect fold takes the rescue component (`cvbridge_mmall`) in `cvbridge_mm`. | `R/est_bridge.R`, `R/audit.R` |
 | **cell** | One model × data combination, the unit of a sweep. 27 built-in cells: 8 `brms`/`loo`, 12 `brms`/`logo`, 7 `stan`/`loo`. Each is one entry of `MODEL_REGISTRY`. A user adds cells with a cells file. | `R/registry_models.R` |
 | **cells file** | An R file outside the package that assigns a list of `model_entry()` results to `cells`. `read_cells()` reads it (in the scripts: `--cells-file`). The caller passes its entries as the cell argument of `run_sweep()`, `plan_sweep()`, `build_audit()` or `check_cell()`. Inside that call `resolve_model()` finds them after the built-in cells, and a sweep sends them to its daemons in the task runtime. An id that is also a built-in id is an error. File paths in its entries are absolute or relative to the directory of the cells file. | `R/registry_user.R` |
@@ -146,7 +146,8 @@ have fixed roles: `elpd_` point estimate, `mcse_` Monte Carlo SE, `k_`
 Pareto k̂, `k_w_` / `k_F_` post-MM weight / functional k̂, `gap_`
 cross-density gap, `bias_` Jensen bias predictor, `mm_` moment-matching
 flag, `la_isc_` ISC provenance, `n_lp_inf_` count of draws with a
-`-Inf` log density after MM.  Rows are alphabetical in each table.
+non-finite log value (after MM; for `cvbridge_int_<m>`, the draws that
+the bridge leaves out).  Rows are alphabetical in each table.
 
 ### 3.1 Key columns
 
@@ -385,6 +386,20 @@ pupil cells).
 | `mcse_mlbridge_marg_lognormal` | Log-normal variant of the MCSE. | `mlbridge_marg` |
 | `mm_cvbridge_marg_applied` | MM-mean rescue flag; always `FALSE`, because both rescue thresholds are `Inf`. | `cvbridge_marg` |
 
+`cvbridge_int_<m>` (`<m>` = `an`, `qu`, `la`) is the same bridge
+between the two marginal posteriors, but from the draws of the
+conditional fits: it uses the integrated held-out log-likelihood of the
+cell's `int` program at the fold-refit draws and at the full-fit draws,
+and no `marg` program.  LOO and LOGO cells.
+
+| column | meaning | method(s) |
+|---|---|---|
+| `elpd_<id>` | Meng–Wong bridge between the full and the leave-fold-out marginal posteriors. | `cvbridge_int_<m>` |
+| `gap_<id>` | Cross-density gap of the bridge, nats. Audit flag input. | `cvbridge_int_<m>` |
+| `mcse_<id>` | Bridge MCSE. | `cvbridge_int_<m>` |
+| `mcse_<id>_lognormal` | Log-normal variant of the bridge MCSE. | `cvbridge_int_<m>` |
+| `n_lp_inf_<id>` | Count of draws with a non-finite integrated log-likelihood, on both sides, that the bridge leaves out. | `cvbridge_int_<m>` |
+
 ### 3.11 Composite columns (added at assembly)
 
 `compose_hybrids()` adds these columns when the frame has both component
@@ -478,7 +493,7 @@ for every k̂.
 | `brute_marg` | `k_truncgpd_brute_marg > 0.7` and `abs(bias_jensen_truncgpd_brute_marg) > 1` |
 | `brute_mm` | moment-matching trigger: `abs(bias_jensen_truncgpd_brute_hybrid) > 1` or `k_brute > 1` |
 | `brute_mmraw` | `k_brute_mmraw > 0.7` |
-| `cvbridge`, `cvbridge_mmall` | bridge trust rule on its own `elpd_`, `mcse_`, `gap_` columns |
+| `cvbridge`, `cvbridge_mmall`, `cvbridge_int_<m>` | bridge trust rule on its own `elpd_`, `mcse_`, `gap_` columns |
 | `cvbridge_marg` | bridge trust rule on its own `elpd_`, `mcse_`, `gap_` columns, with the `cvbridge` constants; without `gap_cvbridge_marg`, the two-term rule of `mlbridge_marg` |
 | `cvbridge_mm` | the fold took the rescue component |
 | `mixis`, `mixis_bal`, `mixis_int_<m>`, `mixis_bal_int_<m>`, `mixis_int_la_isc`, `mixis_bal_int_la_isc` | `max(k_<id>, k_<id>_common) > 0.7`, or both NA |

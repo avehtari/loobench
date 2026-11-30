@@ -1,5 +1,6 @@
-## test-est-integrated-cv.R --- integrated brute force and integrated
-## MixIS (R/est_integrated_cv.R). No CmdStan: the memo is the documented
+## test-est-integrated-cv.R --- integrated brute force, integrated MixIS
+## and the integrated CV bridge (R/est_integrated_cv.R). No CmdStan: the
+## memo is the documented
 ## injection point, so the tests put the fold refit, the mixture fit and
 ## the integrated matrices there and no fit or generated-quantities pass
 ## runs.
@@ -33,6 +34,83 @@ test_that("brute_int_<mode> is log mean exp of the fold's integrated column", {
   ## The truncGPD shape: the k of the audit flag rule (`AUDIT.md` §3.2).
   expect_equal(out$k_truncgpd_brute_int_an, st$k_truncgpd)
   expect_true(is.finite(out$k_truncgpd_brute_int_an))
+})
+
+test_that("cvbridge_int_<mode> bridges the fold and full integrated columns", {
+  spec <- resolve_model("sleep_group")
+  m_fold <- int_matrix(200L, 18L, 11)
+  m_full <- int_matrix(200L, 18L, 12)
+  memo <- memo_new()
+  inject(memo, "fold_refit_3", list(fit = "live", meta = list(rep_id = 1L)))
+  inject(memo, "int_gq_fold3_an", m_fold)
+  inject(memo, "integrated_log_lik_an", m_full)
+  ## The memo holds both matrices, so no generated-quantities pass runs.
+  local_mocked_bindings(.lb_integrated_gq = function(...)
+    stop("unexpected generated-quantities pass"))
+  out <- est_cvbridge_int_an(adapter_for("brms"), spec, list(fit = "live"), 3L,
+                             list(), 1L, SAMP_INT, memo)
+  expect_identical(names(out), method_columns("cvbridge_int_an"))
+  bb <- .lb_bb_core(-m_fold[, 3], -m_full[, 3], .lb_bridge_config(list()))
+  expect_equal(out$elpd_cvbridge_int_an, bb$elpd)
+  expect_equal(out$mcse_cvbridge_int_an, bb$mcse)
+  expect_equal(out$gap_cvbridge_int_an, bb$gap)
+})
+
+test_that("cvbridge_int_<mode> gives the elpd of a Gaussian marginal pair", {
+  ## Fold posterior N(0, 1) and log M(theta) = c0 - (theta - mu)^2 / 2:
+  ## the full posterior is N(mu / 2, 1 / 2), and
+  ## elpd = log int N(theta; 0, 1) M(theta) dtheta
+  ##      = c0 + log(sqrt(2 pi)) + log N(mu; 0, sqrt(2)).
+  set.seed(20261129)
+  S <- 4000L
+  c0 <- -2
+  mu <- 1
+  log_m <- function(th) c0 - (th - mu)^2 / 2
+  th_fold <- stats::rnorm(S, 0, 1)
+  th_full <- stats::rnorm(S, mu / 2, sqrt(1 / 2))
+  want <- c0 + 0.5 * log(2 * pi) + stats::dnorm(mu, 0, sqrt(2), log = TRUE)
+  memo <- memo_new()
+  inject(memo, "fold_refit_1", list(fit = "live", meta = list(rep_id = 1L)))
+  inject(memo, "int_gq_fold1_an", matrix(log_m(th_fold), S, 1L))
+  inject(memo, "integrated_log_lik_an", matrix(log_m(th_full), S, 1L))
+  out <- est_cvbridge_int_an(adapter_for("brms"), resolve_model("sleep_group"),
+                             list(fit = "live"), 1L, list(), 1L,
+                             list(chains = 4L, iter_sampling = 1000L), memo)
+  expect_lt(abs(out$elpd_cvbridge_int_an - want), 5 * out$mcse_cvbridge_int_an)
+  expect_lt(out$mcse_cvbridge_int_an, 0.05)
+})
+
+test_that("the integrated bridge leaves out and counts non-finite draws", {
+  m_fold <- int_matrix(200L, 18L, 13)
+  m_full <- int_matrix(200L, 18L, 14)
+  m_fold[1L, 2L] <- NA_real_
+  m_full[5L, 2L] <- -Inf
+  run <- function(mf) {
+    memo <- memo_new()
+    inject(memo, "fold_refit_2", list(fit = "live", meta = list(rep_id = 1L)))
+    inject(memo, "int_gq_fold2_an", mf)
+    inject(memo, "integrated_log_lik_an", m_full)
+    est_cvbridge_int_an(adapter_for("brms"), resolve_model("sleep_group"),
+                        list(fit = "live"), 2L, list(), 1L, SAMP_INT, memo)
+  }
+  out <- run(m_fold)
+  bb <- .lb_bb_core(-m_fold[-1L, 2L], -m_full[-5L, 2L], .lb_bridge_config(list()))
+  expect_equal(out$elpd_cvbridge_int_an, bb$elpd)
+  expect_identical(out$n_lp_inf_cvbridge_int_an, 2)
+  ## A side with no finite draw gives NA columns and no error.
+  m_fold[, 2L] <- NaN
+  out <- run(m_fold)
+  expect_true(is.na(out$elpd_cvbridge_int_an))
+  expect_true(is.na(out$mcse_cvbridge_int_an))
+  ## 200 fold draws and the full-fit draw 5.
+  expect_identical(out$n_lp_inf_cvbridge_int_an, 201)
+})
+
+test_that("cvbridge_int_<mode> runs when named, with the mode of the cell", {
+  ro <- resolve_model("roaches")
+  expect_identical(resolve_methods("cvbridge_int_qu", ro), "cvbridge_int_qu")
+  expect_false("cvbridge_int_qu" %in% resolve_methods("headline", ro))
+  expect_error(resolve_methods("cvbridge_int_an", ro))
 })
 
 test_that("brute_int refuses a mode the cell does not support", {

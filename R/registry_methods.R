@@ -845,6 +845,45 @@ METHOD_REGISTRY <- .method_registry(
     classes = "brms", cost = "slow",
     description = "Brute force on the fold refit of the marginal model"),
 
+  ## The CV bridge between the full-data and the leave-fold-out marginal
+  ## posteriors, from the integrate-loo GQ matrices of the fold refit and
+  ## of the full fit (the matrices of `brute_int_<m>` and `psis_int_<m>`).
+  ## The columns are those of `cvbridge`, plus `n_lp_inf_<id>`, the number
+  ## of draws with a non-finite marginal that the bridge leaves out. The
+  ## audit scores it with the `cvbridge` trust rule. Not a headline method.
+  method_entry(
+    id = "cvbridge_int_an", family = "integrated",
+    estimate = est_ref("cvbridge_int_an"),
+    columns = c("elpd_cvbridge_int_an", "mcse_cvbridge_int_an",
+                "mcse_cvbridge_int_an_lognormal", "gap_cvbridge_int_an",
+                "n_lp_inf_cvbridge_int_an"),
+    needs = c("fold_refit", "integrated_log_lik"), requires_program = "int",
+    fold_kinds = c("loo", "logo"),
+    config = list(mode = "an"), cost = "slow", headline = FALSE,
+    description = "CV bridge between the marginal posteriors (analytic marginal)"),
+
+  method_entry(
+    id = "cvbridge_int_qu", family = "integrated",
+    estimate = est_ref("cvbridge_int_qu"),
+    columns = c("elpd_cvbridge_int_qu", "mcse_cvbridge_int_qu",
+                "mcse_cvbridge_int_qu_lognormal", "gap_cvbridge_int_qu",
+                "n_lp_inf_cvbridge_int_qu"),
+    needs = c("fold_refit", "integrated_log_lik"), requires_program = "int",
+    fold_kinds = c("loo", "logo"),
+    config = list(mode = "qu"), cost = "slow", headline = FALSE,
+    description = "CV bridge between the marginal posteriors (quadrature marginal)"),
+
+  method_entry(
+    id = "cvbridge_int_la", family = "integrated",
+    estimate = est_ref("cvbridge_int_la"),
+    columns = c("elpd_cvbridge_int_la", "mcse_cvbridge_int_la",
+                "mcse_cvbridge_int_la_lognormal", "gap_cvbridge_int_la",
+                "n_lp_inf_cvbridge_int_la"),
+    needs = c("fold_refit", "integrated_log_lik"), requires_program = "int",
+    fold_kinds = c("loo", "logo"),
+    config = list(mode = "la"), cost = "slow", headline = FALSE,
+    description = "CV bridge between the marginal posteriors (Laplace marginal)"),
+
   method_entry(
     id = "mixis_int_an", family = "integrated",
     estimate = est_ref("mixis_int_an"),

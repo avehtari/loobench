@@ -164,7 +164,8 @@ test_that("fold-kind restrictions match the estimator semantics", {
   for (id in c("psis_int_an", "psis_int_la", "psis_int_qu",
                "psis_mm_int_an", "psis_mm_int_la", "psis_mm_int_qu",
                "mixis_int_an", "mixis_int_qu", "mixis_int_la",
-               "mixis_bal_int_an", "mixis_bal_int_qu", "mixis_bal_int_la"))
+               "mixis_bal_int_an", "mixis_bal_int_qu", "mixis_bal_int_la",
+               "cvbridge_int_an", "cvbridge_int_qu", "cvbridge_int_la"))
     expect_identical(METHOD_REGISTRY[[id]]$fold_kinds, c("loo", "logo"),
                      info = id)
   for (id in c("psis_int_la_isc", "psis_mm_int_la_isc", "mlbridge_marg",
@@ -286,6 +287,9 @@ test_that("requires_program is declared on exactly the integrated family", {
             ## integrated brute force and MixIS
             brute_int_an = "int", brute_int_qu = "int",
             brute_int_la = "int", brute_marg = "marg",
+            ## the integrated CV bridge
+            cvbridge_int_an = "int", cvbridge_int_qu = "int",
+            cvbridge_int_la = "int",
             mixis_int_an = "int", mixis_int_qu = "int",
             mixis_int_la = "int", mixis_bal_int_an = "int",
             mixis_bal_int_qu = "int", mixis_bal_int_la = "int",

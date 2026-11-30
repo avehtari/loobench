@@ -1,6 +1,6 @@
 # loobench methods
 
-Last updated: 2026-11-27
+Last updated: 2026-11-30
 
 This document defines every estimator of the R package `loobench`.
 For each method it gives the definition, the fit that the method
@@ -236,6 +236,9 @@ audit scores it from columns that an estimator writes, §7.3).  The
 | `psis_marg` | integrated | loo | brms, stan | marginal full | marg | fast |
 | `mlbridge_marg` | integrated | logo | brms | marginal full + refit | marg | slow |
 | `cvbridge_marg` | integrated | logo | brms | marginal full + refit | marg | slow |
+| `cvbridge_int_an` | integrated | loo, logo | brms, stan | full + refit + GQ | int | slow |
+| `cvbridge_int_qu` | integrated | loo, logo | brms, stan | full + refit + GQ | int | slow |
+| `cvbridge_int_la` | integrated | loo, logo | brms, stan | full + refit + GQ | int | slow |
 | `brute_mmraw` | brute (derived) | loo, logo | brms, stan | none | none | slow |
 | `cvbridge_mm` | bridge (composite) | loo, logo | brms, stan | none | none | fast |
 
@@ -254,7 +257,7 @@ audit scores it from columns that an estimator writes, §7.3).  The
   (§8.1).  A cell that does not ship the program does not have the
   method.  An integrated method with a fixed mode also needs that mode
   in the `integration` field of the cell.
-- `method_ids("estimator")` lists the 31 estimators.  `run_sweep()`
+- `method_ids("estimator")` lists the 35 estimators.  `run_sweep()`
   refuses `brute_mmraw` as a derived audit row, and the keyword
   `headline` does not include it.
 - Laplace integration uses the ISC correction by default (§8.6).  The
@@ -1270,6 +1273,45 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
   fields only; the ISC configuration is the registry configuration of
   `psis_int_la_isc`.  LOGO cells whose ISC shell declares `isc_group`
   only.
+
+### 8.14 Integrated CV bridge: `cvbridge_int_<m>`
+
+- Computes: the CV bridge of §6 between the full and the leave-fold-out
+  posteriors of the marginal model, from the draws of the conditional
+  fits.  The θ-marginal of the conditional posterior is the posterior
+  of the marginal model, so the two marginal posteriors differ by the
+  factor `M_g(θ)`: `p(θ | y_{−g}) / p(θ | y) ∝ 1 / M_g(θ)`.  The bridge
+  with target = fold and proposal = full takes `l1 = −log M_g(θ)` at
+  the fold-refit draws and `l2 = −log M_g(θ)` at the full-fit draws,
+  and gives `elpd_g = −log r`.  On a LOO cell `M_g` is the integrated
+  score `p(y_n | y_{g∖n}, θ)` of §8.2.  No marginal model is fitted, and
+  no log density is evaluated at the draws of the other fit.
+- Fit: the fold refit and the full fit, with a GQ pass of the
+  integrate-loo program on each.  The two GQ matrices are those of
+  `brute_int_<m>` (§8.8) and `psis_int_<m>` (§8.2); a task that runs
+  these methods too makes no extra pass.  Valid on LOO and LOGO cells
+  with the mode in `integration`.
+- Non-finite draws: a draw whose marginal is not finite (a failed
+  quadrature or Laplace evaluation, or `M_g = 0`) is left out of its
+  side before the bridge.  `n_lp_inf_<id>` counts these draws on both
+  sides.  A side with no finite draw gives `NA`.
+- MCSE: the bridge MCSE of §6.  Cell total: RSS.  The RSS ignores the
+  covariance between folds that comes from the shared full-fit draws;
+  the method has no IJ total (`ij_mcse`).  No rescue: the draws of both
+  sides are draws of the two marginal posteriors.
+- Laplace: `cvbridge_int_la` has the error of the Laplace marginal
+  (§8.6).  There is no `_la_isc` variant.
+- Diagnostics: `gap_<id>`, the cross-density gap (§10.5).  Flag: the
+  bridge trust rule of `cvbridge` on the columns of the method: the
+  value is not finite, OR `mcse_<id> ≥ 0.3`, OR `gap_<id> > 50`.  No
+  bias predictor.
+- Draws sidecar: the full-fit matrix is kept with `--keep-draws` (as for
+  `psis_int_<m>`); the fold-refit column is kept only when
+  `brute_int_<m>` runs in the same arm.
+- Config: `mode` (the mode of the id).  Not in `headline`: a sweep runs
+  it only when it names it.
+- Columns: `elpd_<id>`, `mcse_<id>`, `mcse_<id>_lognormal`, `gap_<id>`,
+  `n_lp_inf_<id>`.
 
 ## 9. Composites
 
