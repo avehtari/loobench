@@ -3,6 +3,12 @@
 Benchmark of cross-validation estimators for Bayesian leave-one-out
 (LOO) and leave-one-group-out (LOGO) cross-validation.
 
+This R package includes the code for the benchmarks in the paper 
+ - Aki Vehtari and Florence Bockting (2026). When can we trust Bayesian
+   cross-validation computation? Diagnostics and new methods.
+
+See also [the online appendix notebook](https://users.aalto.fi/~ave/casestudies/cv_diagnostics/cv_diagnostics.html)
+
 ## What loobench is
 
 `loobench` is an R package that compares estimators of the expected
