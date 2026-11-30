@@ -1465,7 +1465,8 @@ largest double (`k̂` above about 86.4 at `S = 4000`).  `truncation_source`
 names the bound that sets `τ_eff`: `physical (p_max informative)`,
 `tau_M (p_max too loose)`, `tau_M (no physical bound)`,
 `tau_M (tau_phys not usable)`, `exponential_limit` or
-`none (bounded tail)`.
+`none (bounded tail)`.  A bound below the largest draw changes the
+source; see "A bound below the largest fold draw" below.
 
 **Other cap rules.**  The argument `caps` of `truncgpd_mcse()` adds
 the outputs for other finite-sample caps, from the same GPD fit and
@@ -1507,6 +1508,31 @@ down.
   at `y_i` than the fold posterior on high-leverage folds.  The hybrid
   bound is therefore tighter and still an upper bound in that regime.
   The audit and the moment-matching trigger use the hybrid pair.
+
+**A bound below the largest fold draw.**  The rules below apply when
+the log gap between the largest draw `l_max` and the bound is above
+`1e-12 max(1, |l_max|)`; a smaller gap is the bound itself in double
+precision.  `truncgpd_mcse()` uses these rules:
+
+| bound | the branch uses | reason in `truncation_source` |
+|---|---|---|
+| hard physical | the largest draw | `hard bound below draw` |
+| soft physical | no bound: the cap `τ_M` | `soft bound below draw` |
+| hybrid | the bound of the physical branch | `hybrid bound below draw` |
+
+- Hard bounds are the family table and the cell's own `p_max`.  Near
+  the bound, rounding of the log-likelihood can put a draw above a hard
+  bound.  `LB_HARD_BOUND_TOL_LOG` (1e-8 nat) separates the two reasons:
+  up to it, `hard bound below draw`; above it, `hard bound violated`.
+  A violated bound points to a wrong bound or a wrong log-likelihood;
+  `.lb_bf_vector_stats()` writes a log line for it.
+- Soft bounds are the gaussian and student bounds, which the adapter
+  marks (`p_max_soft`).  A soft bound below the draw is also left out
+  of the hybrid bound, which is then the full-data bound alone.
+- The reason replaces `p_max informative` (`largest draw (<reason>)`)
+  or `no physical bound` (`tau_M (<reason>)`), and is appended after
+  `; ` to the other sources.  The cap `τ_M` applies in every case, so
+  `τ_eff` can be below the largest draw.
 
 **What the predictor is good for.**  The hybrid bias predictor has the
 correct sign and ranks the folds correctly.  Its magnitude is too

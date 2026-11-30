@@ -31,6 +31,12 @@
 ##     p_max, p_max_full         the physical bound and the full-data
 ##                               bound of `truncgpd_mcse()`; the hybrid
 ##                               bound is `.lb_hybrid_bound(p_max, p_max_full)`
+##     p_max_soft                TRUE where `p_max` is an estimated
+##                               (gaussian, student) bound; NA where the
+##                               fold record does not have the field
+##                               (a checkpoint of an older launch). A
+##                               reader then takes the flag from the
+##                               family.
 ##   int                         NULL, or a list named by integration
 ##                               mode: S x n_folds, the integrated
 ##                               held-out log-likelihood at the full-fit
@@ -85,7 +91,8 @@
          list(log_lik = as.numeric(bf$log_lik),
               n_chains = as.integer(bf$n_chains %||% NA_integer_),
               p_max = as.numeric(bf$p_max %||% NA_real_),
-              p_max_full = as.numeric(bf$p_max_full %||% NA_real_)),
+              p_max_full = as.numeric(bf$p_max_full %||% NA_real_),
+              p_max_soft = as.logical(bf$p_max_soft %||% NA)),
        int = if (length(int)) int,
        brute_int = if (length(brute_int)) brute_int)
 }
@@ -99,11 +106,13 @@
 ## keeps one S-vector per fold.
 #' @noRd
 .lb_memo_draws_record <- function(memo, id, fold, log_lik, n_chains,
-                                  p_max = Inf, p_max_full = NA_real_) {
+                                  p_max = Inf, p_max_full = NA_real_,
+                                  p_max_soft = FALSE) {
   if (!is.environment(memo)) return(invisible(NULL))
   assign(sprintf("draws_%s_fold%d", id, as.integer(fold)),
          list(log_lik = as.numeric(log_lik), n_chains = as.integer(n_chains),
-              p_max = as.numeric(p_max), p_max_full = as.numeric(p_max_full)),
+              p_max = as.numeric(p_max), p_max_full = as.numeric(p_max_full),
+              p_max_soft = isTRUE(p_max_soft)),
          envir = memo)
   invisible(NULL)
 }
@@ -148,7 +157,9 @@
          n_draws = n,
          n_chains = vapply(parts, function(b) as.integer(b$n_chains), integer(1)),
          p_max = vapply(parts, function(b) as.numeric(b$p_max), numeric(1)),
-         p_max_full = vapply(parts, function(b) as.numeric(b$p_max_full), numeric(1)))
+         p_max_full = vapply(parts, function(b) as.numeric(b$p_max_full), numeric(1)),
+         p_max_soft = vapply(parts, function(b) as.logical(b$p_max_soft %||% NA)[1L],
+                             logical(1)))
   }
   has_bf <- vapply(recs, function(r) !is.null(r$brute), logical(1))
   brute <- NULL

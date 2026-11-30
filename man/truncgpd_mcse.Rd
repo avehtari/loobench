@@ -4,17 +4,32 @@
 \alias{truncgpd_mcse}
 \title{Pareto-corrected (truncGPD) MCSE and Jensen bias of \code{log(mean(exp(x)))}}
 \usage{
-truncgpd_mcse(log_lik, p_max = Inf, p_max_alt = NULL, caps = NULL, r_eff = 1)
+truncgpd_mcse(
+  log_lik,
+  p_max = Inf,
+  p_max_alt = NULL,
+  caps = NULL,
+  r_eff = 1,
+  p_max_soft = FALSE
+)
 }
 \arguments{
 \item{log_lik}{numeric S-vector of raw per-draw log-likelihood values.
 Fewer than 50 finite values give an all-NA result.}
 
 \item{p_max}{physical upper bound on \code{exp(log_lik)}; \code{Inf} for
-unbounded support.}
+unbounded support.  A finite positive \code{p_max} below the largest draw
+by more than rounding is replaced by the largest draw, or, with
+\code{p_max_soft = TRUE}, dropped.  \code{truncation_source} then gives the
+reason: \code{"hard bound below draw"}, \code{"hard bound violated"} (a log
+gap above \code{LB_HARD_BOUND_TOL_LOG}) or \code{"soft bound below draw"}, for
+example \code{"largest draw (hard bound below draw)"}.}
 
-\item{p_max_alt}{optional second bound (the hybrid); \code{NULL} or
-non-finite leaves every \verb{_hybrid} field \code{NA}.}
+\item{p_max_alt}{optional second bound (the hybrid); \code{NULL}, a
+non-finite or a non-positive value leaves every \verb{_hybrid} field \code{NA}.
+A value below the largest draw is replaced by the bound of the
+physical branch, and \code{"; hybrid bound below draw"} is added to
+\code{truncation_source_hybrid}.}
 
 \item{caps}{optional character vector of additional finite-sample cap
 rules: \code{"q<digits>"} or \code{"s_pow_k"}.  \code{"q95"} caps the standardized
@@ -32,6 +47,10 @@ field is \code{1 / sqrt(r_eff)} and every leading-order bias field
 \code{1 / r_eff} times its value at \code{r_eff = 1}.  The tail length \code{M}, the
 cap \code{tau_M} and the higher-order Jensen fields do not change.  The
 default 1 gives the plain-\code{S} value.}
+
+\item{p_max_soft}{\code{TRUE} when \code{p_max} is an estimate (the gaussian and
+student bound from a quantile of the residual SD), \code{FALSE} (the
+default) when it is exact (a family bound or the cell's own bound).}
 }
 \value{
 list of 17 fields, plus eight fields per rule of \code{caps}.  The

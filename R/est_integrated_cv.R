@@ -141,9 +141,11 @@ LB_MIXIS_INT_ISC <- "la_isc"
   obs <- .lb_fold_obs(ad, spec, fold, memo)
   bd <- .lb_bf_bounds(ad, spec, refit, obs, full, fold, memo, who)
   n_ch <- .lb_n_chains(sampling, refit)
-  .lb_memo_draws_record(memo, id, fold, ll, n_ch, bd$p_max, bd$p_max_full)
+  .lb_memo_draws_record(memo, id, fold, ll, n_ch, bd$p_max, bd$p_max_full,
+                        bd$p_max_soft)
   .lb_bf_int_columns(.lb_bf_vector_stats(ll, n_ch, p_max = bd$p_max,
-                                         p_max_full = bd$p_max_full), id)
+                                         p_max_full = bd$p_max_full,
+                                         p_max_soft = bd$p_max_soft), id)
 }
 
 #' @noRd
@@ -222,9 +224,11 @@ est_brute_int_la <- function(ad, spec, full, fold, config, rep_id,
   obs <- .lb_fold_obs(ad, spec, fold, memo)
   bd <- .lb_bf_bounds(ad, spec, refit, obs, full, fold, memo, who)
   n_ch <- .lb_n_chains(sampling, refit)
-  .lb_memo_draws_record(memo, id, f, ll, n_ch, bd$p_max, bd$p_max_full)
+  .lb_memo_draws_record(memo, id, f, ll, n_ch, bd$p_max, bd$p_max_full,
+                        bd$p_max_soft)
   .lb_bf_int_columns(.lb_bf_vector_stats(ll, n_ch, p_max = bd$p_max,
-                                         p_max_full = bd$p_max_full), id)
+                                         p_max_full = bd$p_max_full,
+                                         p_max_soft = bd$p_max_soft), id)
 }
 
 #' @noRd

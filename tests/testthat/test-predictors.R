@@ -33,8 +33,10 @@ test_that("adapter_stan()$p_bound is the per-cell likelihood upper bound", {
   ## phase3, gaussian: the soft bound from the fold refit's `sigma`.
   b <- lb_pred_bundle("phase3", list(y = c(0.3, -1)),
                       draws = posterior::as_draws_matrix(cbind(sigma = sig)))
-  expect_equal(pb(b, 2L),
+  ## The soft bound carries the mark `p_max_soft`.
+  expect_equal(as.numeric(pb(b, 2L)),
                1 / (unname(stats::quantile(sig, 0.05)) * sqrt(2 * pi)))
+  expect_true(isTRUE(attr(pb(b, 2L), "p_max_soft")))
   ## The binomial / bernoulli posteriordb cells: 1 (the family rule).
   for (id in c("Mh_data-Mh_model", "Mtbh_data-Mtbh_model",
                "Mth_data-Mth_model", "lsat_data-lsat_model"))
@@ -54,9 +56,11 @@ test_that("adapter_brms()$p_bound is per observation, multiplied over a group", 
   b <- lb_pred_bundle("sleep", list(Y = c(1, 2, 3)),
                       draws = posterior::as_draws_matrix(cbind(sigma = sig)),
                       family = "gaussian")
-  expect_equal(pb(b, 2L), 1 / (smin * sqrt(2 * pi)))
+  expect_equal(as.numeric(pb(b, 2L)), 1 / (smin * sqrt(2 * pi)))
+  expect_true(isTRUE(attr(pb(b, 2L), "p_max_soft")))
   ## LOGO: the product of the per-observation bounds (n_g = 1 each).
-  expect_equal(pb(b, 1:3), (1 / (smin * sqrt(2 * pi)))^3)
+  expect_equal(as.numeric(pb(b, 1:3)), (1 / (smin * sqrt(2 * pi)))^3)
+  expect_true(isTRUE(attr(pb(b, 1:3), "p_max_soft")))
   ## Count family: no sigma needed.
   b <- lb_pred_bundle("roaches", list(Y = c(0, 4, 2)), family = "poisson")
   expect_equal(pb(b, c(2L, 3L)), stats::dpois(4, 4) * stats::dpois(2, 2))

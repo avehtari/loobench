@@ -189,11 +189,14 @@ test_that("truncgpd_mcse keeps its values at a moderate k", {
   ## representable the result is the same number.
   set.seed(777L)
   ll <- as.numeric(stats::rnorm(2000L, -1.5, 1.0))
+  ## The largest value of `ll` is 2.06, so the hard bound 1 is below the
+  ## largest draw, and the largest draw replaces it.
   phys <- truncgpd_mcse(ll, p_max = 1)
   hyb <- truncgpd_mcse(ll, p_max = Inf, p_max_alt = 0.25, caps = "s_pow_k")
+  expect_identical(phys$truncation_source, "largest draw (hard bound violated)")
   expect_equal(phys$k_truncgpd, 0.46038313660700997, tolerance = 1e-10)
-  expect_equal(phys$mcse_truncgpd, 0.018767940506896369, tolerance = 1e-10)
-  expect_equal(phys$bias_jensen_higher_truncgpd, -0.00017609862350774898,
+  expect_equal(phys$mcse_truncgpd, 0.029248235626671729, tolerance = 1e-10)
+  expect_equal(phys$bias_jensen_higher_truncgpd, -0.00042725631654161799,
                tolerance = 1e-10)
   ## The cap sets the hybrid value: `tau_M` for the main field, `S^k` for
   ## the `s_pow_k` rule.
@@ -290,6 +293,124 @@ test_that("a cap rule uses the same bounds as the main fields", {
   ## Rules that do not name one level in (0, 1) stop.
   for (bad in c("q5", "q00", "q900", "q", "q95x", paste0("q", strrep("9", 20L))))
     expect_error(truncgpd_mcse(ll, caps = bad), "unknown cap rule", info = bad)
+})
+
+test_that("a bound below the largest draw follows the hard, soft and hybrid rules", {
+  set.seed(2L)
+  ll <- -0.6 * log(stats::runif(4000L))
+  p_draw <- exp(max(ll))
+  at_max <- truncgpd_mcse(ll, p_max = p_draw, caps = "q90")
+  expect_identical(at_max$truncation_source, "physical (p_max informative)")
+  no_bound <- truncgpd_mcse(ll, caps = "q90")
+  ## The bound at the largest draw truncates below the cap.
+  expect_lt(at_max$mcse_truncgpd, no_bound$mcse_truncgpd)
+  ## Below the largest draw: above the GPD threshold (0.05, 0.5, 1 nat
+  ## below the largest draw) and below it (4 nat).
+  for (off in c(0.05, 0.5, 1, 4)) {
+    p <- exp(max(ll) - off)
+    info <- sprintf("off = %g", off)
+    ## Hard: the largest draw replaces the bound. These gaps are above
+    ## the rounding tolerance, so the source says "violated".
+    h <- truncgpd_mcse(ll, p_max = p, caps = "q90")
+    expect_equal(h$mcse_truncgpd, at_max$mcse_truncgpd, tolerance = 1e-12,
+                 info = info)
+    expect_equal(h$tau_eff, at_max$tau_eff, tolerance = 1e-12, info = info)
+    expect_identical(h$truncation_source, "largest draw (hard bound violated)",
+                     info = info)
+    expect_equal(h$mcse_truncgpd_q90, at_max$mcse_truncgpd_q90,
+                 tolerance = 1e-12, info = info)
+    src90 <- at_max$truncation_source_q90
+    want90 <- if (identical(src90, "physical (p_max informative)"))
+      "largest draw (hard bound violated)"
+    else paste0(src90, "; hard bound violated")
+    expect_identical(h$truncation_source_q90, want90, info = info)
+    ## Soft: the bound is dropped, and the cap applies.
+    s <- truncgpd_mcse(ll, p_max = p, p_max_soft = TRUE, caps = "q90")
+    expect_equal(s$mcse_truncgpd, no_bound$mcse_truncgpd, tolerance = 1e-12,
+                 info = info)
+    expect_identical(s$truncation_source, "tau_M (soft bound below draw)",
+                     info = info)
+    expect_identical(s$truncation_source_q90, "q90 (soft bound below draw)",
+                     info = info)
+    ## Hybrid below the draw, physical bound above it: the hybrid branch
+    ## uses the physical bound.
+    a <- truncgpd_mcse(ll, p_max = 2 * p_draw, p_max_alt = p)
+    ref <- truncgpd_mcse(ll, p_max = 2 * p_draw)
+    expect_equal(a$mcse_truncgpd_hybrid, ref$mcse_truncgpd, tolerance = 1e-12,
+                 info = info)
+    expect_identical(a$truncation_source_hybrid,
+                     paste0(ref$truncation_source, "; hybrid bound below draw"),
+                     info = info)
+    ## Both below the draw: the hybrid branch follows the physical rule.
+    b <- truncgpd_mcse(ll, p_max = p, p_max_alt = p, p_max_soft = TRUE)
+    expect_equal(b$mcse_truncgpd_hybrid, no_bound$mcse_truncgpd,
+                 tolerance = 1e-12, info = info)
+    expect_identical(b$truncation_source_hybrid,
+                     "tau_M (soft bound below draw); hybrid bound below draw",
+                     info = info)
+  }
+  ## A soft bound at the largest draw truncates the tail.
+  expect_equal(truncgpd_mcse(ll, p_max = p_draw, p_max_soft = TRUE)$mcse_truncgpd,
+               at_max$mcse_truncgpd, tolerance = 1e-12)
+  ## A hard bound 1e-10 nat below the draw: rounding, not violated.
+  r <- truncgpd_mcse(ll, p_max = exp(max(ll) - 1e-10))
+  expect_identical(r$truncation_source, "largest draw (hard bound below draw)")
+  expect_equal(r$mcse_truncgpd, at_max$mcse_truncgpd, tolerance = 1e-12)
+  ## An outlying largest draw: the cap is below it and sets `tau_eff`,
+  ## and the reason is appended to the cap source.
+  ll_out <- c(ll[-1], max(ll) + 8)
+  o <- truncgpd_mcse(ll_out, p_max = exp(max(ll)))
+  expect_identical(truncgpd_mcse(ll_out, p_max = exp(max(ll_out)))$truncation_source,
+                   "tau_M (p_max too loose)")
+  expect_identical(o$truncation_source,
+                   "tau_M (p_max too loose); hard bound violated")
+  ## `.lb_bf_vector_stats()`: a soft bound below the draw is left out of
+  ## the hybrid bound, so the full-data bound above the draw is used.
+  st <- .lb_bf_vector_stats(ll, 1L, p_max = exp(max(ll) - 1),
+                            p_max_full = 1.2 * p_draw, p_max_soft = TRUE)
+  want <- truncgpd_mcse(ll, p_max_alt = 1.2 * p_draw)$mcse_truncgpd_hybrid
+  ## The full-data bound sets `tau_eff`: the value is below the capped one.
+  expect_lt(want, no_bound$mcse_truncgpd)
+  expect_equal(st$mcse_truncgpd_hybrid_sdiv, want, tolerance = 1e-12)
+  st_h <- .lb_bf_vector_stats(ll, 1L, p_max = exp(max(ll) - 1),
+                              p_max_full = 2 * p_draw)
+  expect_equal(st_h$mcse_truncgpd_hybrid_sdiv, at_max$mcse_truncgpd,
+               tolerance = 1e-12)
+  ## A bound that is not finite and positive is not replaced.
+  for (p in c(0, -1, NA_real_, -Inf)) {
+    d <- truncgpd_mcse(ll, p_max = p, p_max_alt = p)
+    expect_false(grepl("below", d$truncation_source),
+                 info = sprintf("p_max = %s", format(p)))
+    expect_true(is.na(d$mcse_truncgpd_hybrid), info = sprintf("p = %s", format(p)))
+  }
+  expect_error(truncgpd_mcse(ll, p_max_soft = NA), "p_max_soft")
+})
+
+test_that("the gaussian bound of an adapter is marked soft", {
+  p_g <- .lb_dup_fold_p_bound("gaussian", 1:2, y_at = function(i) 0,
+                              sigma_min_at = function(i) 0.5)
+  expect_true(isTRUE(attr(p_g, "p_max_soft")))
+  p_b <- .lb_dup_fold_p_bound("bernoulli", 1:2, y_at = function(i) 1,
+                              sigma_min_at = function(i) NULL)
+  expect_null(attr(p_b, "p_max_soft"))
+  ## No residual SD: no bound, and no mark.
+  p_n <- .lb_dup_fold_p_bound("gaussian", 1L, y_at = function(i) 0,
+                              sigma_min_at = function(i) NULL)
+  expect_identical(p_n, Inf)
+  ## `.lb_bf_bounds()` carries the mark as `p_max_soft`.
+  ad <- list(p_bound = function(bundle, obs) p_g)
+  bd <- .lb_bf_bounds(ad, NULL, NULL, 1:2, NULL, 1L, NULL, "test")
+  expect_identical(bd$p_max_soft, TRUE)
+  expect_equal(bd$p_max, as.numeric(p_g))
+  ad$p_bound <- function(bundle, obs) p_b
+  expect_identical(.lb_bf_bounds(ad, NULL, NULL, 1:2, NULL, 1L, NULL,
+                                 "test")$p_max_soft, FALSE)
+  ## The memo record of an integrated brute-force method keeps the mark.
+  memo <- new.env()
+  .lb_memo_draws_record(memo, "brute_int_an", 1L, stats::rnorm(5), 4L,
+                        bd$p_max, 2, bd$p_max_soft)
+  expect_identical(get("draws_brute_int_an_fold1", envir = memo)$p_max_soft,
+                   TRUE)
 })
 
 test_that("psis_truncgpd_bias with cap rules keeps the default value", {

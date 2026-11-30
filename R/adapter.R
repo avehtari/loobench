@@ -228,11 +228,18 @@ mixture_target <- function(spec, alpha = NULL) {
 ## residual-SD quantile of the gaussian and student bound
 ## (`sigma_min_at`, `NULL` for no bound). A caller applies the cell's
 ## own bound ([.lb_cell_p_max()]) before it calls this function.
+##
+## The gaussian and student bound is an estimate from the residual-SD
+## draws. A finite bound of these families has the attribute
+## `p_max_soft = TRUE`; [.lb_bf_bounds()] reads it.
 #' @noRd
 .lb_dup_fold_p_bound <- function(fam, obs, y_at, sigma_min_at) {
-  prod(vapply(obs, function(i)
+  p <- prod(vapply(obs, function(i)
     brute_p_max(fam, y_at(i), sigma_min = sigma_min_at(i), n_g = 1L),
     numeric(1)))
+  if (is.finite(p) && isTRUE(fam %in% c("gaussian", "student")))
+    attr(p, "p_max_soft") <- TRUE
+  p
 }
 
 ## ── Base adapter ──────────────────────────────────────────────────────

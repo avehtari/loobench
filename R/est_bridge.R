@@ -663,13 +663,14 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## trigger of `brute_mm` read.
 #' @noRd
 .lb_bf_truncgpd <- function(log_lik, p_max = Inf, p_max_alt = NULL,
-                            r_eff = 1) {
+                            r_eff = 1, p_max_soft = FALSE) {
   na <- list(mcse = NA_real_, bias = NA_real_, k = NA_real_,
              mcse_hybrid = NA_real_, bias_hybrid = NA_real_,
              mcse_sdiv = NA_real_, bias_sdiv = NA_real_,
              mcse_hybrid_sdiv = NA_real_, bias_hybrid_sdiv = NA_real_,
              r_eff = as.numeric(r_eff))
-  d <- tryCatch(truncgpd_mcse(log_lik, p_max = p_max, p_max_alt = p_max_alt),
+  d <- tryCatch(truncgpd_mcse(log_lik, p_max = p_max, p_max_alt = p_max_alt,
+                              p_max_soft = isTRUE(p_max_soft)),
                 error = function(e) NULL)
   if (is.null(d)) return(na)
   ## One fit at `r_eff = 1` gives the `_sdiv` fields (divisor `S`). The
@@ -694,20 +695,26 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## `max_s exp(ll_full_s)`, the held-out likelihood at the full-data
 ## draws (LOGO: the group sum), through the memoized full-fit
 ## log-likelihood of `.lb_fold_log_lik()` (`R/est_psis.R`). Either
-## failure is not an error: the fallbacks are `Inf` and NA.
+## failure is not an error: the fallbacks are `Inf` and NA. `p_max_soft`
+## is TRUE for a finite estimated bound (attribute of the adapter's
+## bound, [.lb_dup_fold_p_bound()]).
 #' @noRd
 .lb_bf_bounds <- function(ad, spec, bundle, obs, full, fold, memo, who) {
-  p_max <- if (is.function(ad$p_bound))
-    tryCatch(suppressWarnings(as.numeric(ad$p_bound(bundle, obs))),
+  raw <- if (is.function(ad$p_bound))
+    tryCatch(suppressWarnings(ad$p_bound(bundle, obs)),
              error = function(e) Inf)
   else Inf
+  p_max_soft <- isTRUE(attr(raw, "p_max_soft"))
+  p_max <- tryCatch(suppressWarnings(as.numeric(raw)),
+                    error = function(e) Inf)
   if (length(p_max) != 1L || is.na(p_max) || p_max <= 0) p_max <- Inf
+  if (!is.finite(p_max)) p_max_soft <- FALSE
   p_max_full <- if (is.null(full)) NA_real_
   else tryCatch({
     f <- .lb_fold_log_lik(ad, spec, full, fold, memo, who = who)
     exp(max(as.numeric(f$log_lik)))
   }, error = function(e) NA_real_)
-  list(p_max = p_max, p_max_full = p_max_full)
+  list(p_max = p_max, p_max_full = p_max_full, p_max_soft = p_max_soft)
 }
 
 ## One fold's brute-force quantities, memoized: `est_brute` and
@@ -760,12 +767,14 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   ll_fold <- as.numeric(ad$log_lik_fold(fold_b, obs))
   n_chains <- .lb_n_chains(sampling, fold_b)
   bd <- .lb_bf_bounds(ad, spec, fold_b, obs, full, fold, memo, who)
-  ## `p_max` and `p_max_full` stay in the memoized result, so that the
-  ## draws sidecar (`R/draws.R`) can store the bounds with the draws.
+  ## The bounds stay in the memoized result, so that the draws sidecar
+  ## (`R/draws.R`) can store them with the draws.
   c(list(obs = obs, bundle = fold_b, log_lik = ll_fold, n_chains = n_chains,
-         p_max = bd$p_max, p_max_full = bd$p_max_full),
+         p_max = bd$p_max, p_max_full = bd$p_max_full,
+         p_max_soft = bd$p_max_soft),
     .lb_bf_vector_stats(ll_fold, n_chains, p_max = bd$p_max,
-                        p_max_full = bd$p_max_full))
+                        p_max_full = bd$p_max_full,
+                        p_max_soft = bd$p_max_soft))
 }
 
 ## The brute-force estimate and its diagnostics from one held-out
@@ -784,15 +793,29 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ##
 ## `p_max` and `p_max_full` are the two bounds of [.lb_bf_bounds()]; the
 ## defaults (`Inf`, NA) give the finite-sample `tau_M` cap and an NA
-## `_hybrid` pair.
+## `_hybrid` pair. `p_max_soft` marks an estimated `p_max`
+## ([truncgpd_mcse()]).
 #' @noRd
 .lb_bf_vector_stats <- function(ll, n_chains = 1L, p_max = Inf,
-                                p_max_full = NA_real_) {
+                                p_max_full = NA_real_, p_max_soft = FALSE) {
   ll <- as.numeric(ll)
   k_bf <- .lb_pareto_k_lik(ll)
+  ## A soft bound below the largest draw does not hold in this fold, so
+  ## the hybrid bound is the full-data bound alone.
+  l_max <- if (length(ll) && all(is.finite(ll))) max(ll) else NA_real_
+  p_hyb <- if (isTRUE(p_max_soft) && .lb_bound_below_draw(p_max, l_max)) Inf
+           else p_max
+  ## A hard bound below the largest draw by more than rounding points to
+  ## a wrong bound or a wrong log-likelihood; the log line names it.
+  if (!isTRUE(p_max_soft) && .lb_bound_below_draw(p_max, l_max) &&
+        l_max - log(p_max) > LB_HARD_BOUND_TOL_LOG)
+    lb_log(paste0("[truncgpd] the hard bound %.6g is %.3g nat below the largest ",
+                  "draw: check the bound or the log-likelihood"),
+           p_max, l_max - log(p_max))
   tg <- .lb_bf_truncgpd(ll, p_max = p_max,
-                        p_max_alt = .lb_hybrid_bound(p_max, p_max_full),
-                        r_eff = .lb_truncgpd_rel_ess(ll, n_chains))
+                        p_max_alt = .lb_hybrid_bound(p_hyb, p_max_full),
+                        r_eff = .lb_truncgpd_rel_ess(ll, n_chains),
+                        p_max_soft = p_max_soft)
   list(elpd = matrixStats::logSumExp(ll) - log(length(ll)),
        mcse = .lb_mcse_log_mean_exp(ll, n_chains),
        mcse_lognormal = .lb_mcse_log_mean_exp(ll, n_chains, form = "lognormal"),

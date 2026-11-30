@@ -1093,6 +1093,8 @@ test_that("keep_draws writes a draws sidecar and keeps the per-rep file", {
   expect_equal(side$brute$log_lik, DRAWS_LL - 0.5)
   expect_equal(side$brute$p_max, c(1, 1, 1))
   expect_equal(side$brute$p_max_full, c(1.5, 2.5, 3.5))
+  ## The stub record has no `p_max_soft`: the flag is unknown.
+  expect_identical(side$brute$p_max_soft, rep(NA, 3L))
   expect_identical(side$brute$n_chains, rep(4L, 3L))
   ## The checkpoints are pruned after the sidecar is on disk.
   expect_false(dir.exists(ckpt_dir(d1)))

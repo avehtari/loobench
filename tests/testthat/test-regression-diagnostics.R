@@ -37,11 +37,13 @@ test_that("truncgpd_mcse gives the stored truncGPD block", {
     list(p_max = 1, p_max_alt = NULL),
     list(p_max = 1, p_max_alt = 0.05),
     list(p_max = Inf, p_max_alt = 0.5),
-    list(p_max = 1e-3, p_max_alt = NULL))
+    list(p_max = 1e-3, p_max_alt = NULL),
+    list(p_max = 0.5, p_max_alt = 0.05, soft = TRUE))
   for (i in seq_len(ncol(ll))) {
     for (j in seq_along(cases)) {
       cs <- cases[[j]]
-      out <- truncgpd_mcse(ll[, i], p_max = cs$p_max, p_max_alt = cs$p_max_alt)
+      out <- truncgpd_mcse(ll[, i], p_max = cs$p_max, p_max_alt = cs$p_max_alt,
+                           p_max_soft = isTRUE(cs$soft))
       expect_regression(out, REG_MODULE,
                         sprintf("truncgpd_fold%d_case%d", i, j))
     }

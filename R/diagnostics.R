@@ -123,6 +123,16 @@ pareto_k <- function(x, r_eff = 1, tail = "right", are_log_weights = FALSE) {
   else p / exp(l_max) - exp(l_u - l_max)
 }
 
+## TRUE when a finite positive bound `p` of `exp(log_lik)` is below the
+## largest draw `exp(l_max)` by more than rounding: the log gap is above
+## `1e-12 max(1, |l_max|)`.
+#' @noRd
+.lb_bound_below_draw <- function(p, l_max) {
+  p <- suppressWarnings(as.numeric(p))
+  length(p) == 1L && is.finite(p) && p > 0 && length(l_max) == 1L &&
+    is.finite(l_max) && log(p) < l_max - 1e-12 * max(1, abs(l_max))
+}
+
 ## The Pareto-k of the right tail of `exp(ll)`. The fit runs on
 ## `exp(ll - max(ll))` minus its value at the tail threshold, computed
 ## from the log values ([.lb_exceed_log()]). The GPD fit uses only the
@@ -700,6 +710,11 @@ trunc_gpd_tau_eff <- function(k, sigma, t_physical, n_cap, cap_label = "tau_M") 
 LB_TRUNCGPD_CAPS <- c("s_pow_k", "q90", "q95", "q99")
 LB_TRUNCGPD_DEFAULT_CAP <- "q95"
 
+## The largest log gap between the largest draw and a hard bound of
+## [truncgpd_mcse()] that rounding can give. A larger gap names the hard
+## bound "violated" in `truncation_source`.
+LB_HARD_BOUND_TOL_LOG <- 1e-8
+
 ## The level `q` of a rule `q<digits>`, or an error. The digits must give
 ## `0 < q < 1`. There are at least two digits, and a digit after the
 ## second is not a trailing 0, so that one level has one name (`q90`,
@@ -983,9 +998,17 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #' @param log_lik numeric S-vector of raw per-draw log-likelihood values.
 #'   Fewer than 50 finite values give an all-NA result.
 #' @param p_max physical upper bound on `exp(log_lik)`; `Inf` for
-#'   unbounded support.
-#' @param p_max_alt optional second bound (the hybrid); `NULL` or
-#'   non-finite leaves every `_hybrid` field `NA`.
+#'   unbounded support.  A finite positive `p_max` below the largest draw
+#'   by more than rounding is replaced by the largest draw, or, with
+#'   `p_max_soft = TRUE`, dropped.  `truncation_source` then gives the
+#'   reason: `"hard bound below draw"`, `"hard bound violated"` (a log
+#'   gap above `LB_HARD_BOUND_TOL_LOG`) or `"soft bound below draw"`, for
+#'   example `"largest draw (hard bound below draw)"`.
+#' @param p_max_alt optional second bound (the hybrid); `NULL`, a
+#'   non-finite or a non-positive value leaves every `_hybrid` field `NA`.
+#'   A value below the largest draw is replaced by the bound of the
+#'   physical branch, and `"; hybrid bound below draw"` is added to
+#'   `truncation_source_hybrid`.
 #' @param caps optional character vector of additional finite-sample cap
 #'   rules: `"q<digits>"` or `"s_pow_k"`.  `"q95"` caps the standardized
 #'   tail variable at the 0.95 quantile of the largest of the `M` tail
@@ -1001,6 +1024,9 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #'   `1 / r_eff` times its value at `r_eff = 1`.  The tail length `M`, the
 #'   cap `tau_M` and the higher-order Jensen fields do not change.  The
 #'   default 1 gives the plain-`S` value.
+#' @param p_max_soft `TRUE` when `p_max` is an estimate (the gaussian and
+#'   student bound from a quantile of the residual SD), `FALSE` (the
+#'   default) when it is exact (a family bound or the cell's own bound).
 #' @return list of 17 fields, plus eight fields per rule of `caps`.  The
 #'   estimator module adds its own `_<id>` suffix to each name
 #'   (`mcse_truncgpd_brute` and so on).  Fields: `mcse_truncgpd`,
@@ -1017,8 +1043,10 @@ higher_order_jensen <- function(m1, m2, m3, m4, S) {
 #' truncgpd_mcse(rnorm(4000, -2, 1), caps = "q95")$mcse_truncgpd_q95
 #' @export
 truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
-                          caps = NULL, r_eff = 1) {
+                          caps = NULL, r_eff = 1, p_max_soft = FALSE) {
   caps <- .lb_check_caps(caps)
+  if (!(isTRUE(p_max_soft) || isFALSE(p_max_soft)))
+    stop("truncgpd_mcse(): p_max_soft must be TRUE or FALSE")
   r_eff <- suppressWarnings(as.numeric(r_eff))
   if (length(r_eff) != 1L || !is.finite(r_eff) || r_eff <= 0)
     stop(sprintf("truncgpd_mcse(): r_eff must be one positive number, not %s",
@@ -1079,7 +1107,48 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
   ## Both bounds share the GPD fit; only `t_physical` differs.  The cap
   ## `tau_M = n_main^k` is applied per bound inside `trunc_gpd_mean_var()`.
   n_main <- exp(truncgpd_cap_log_n(LB_TRUNCGPD_DEFAULT_CAP, s_draws, m))
+  ## A finite positive bound below the largest draw
+  ## ([.lb_bound_below_draw()]; a bound at the draw within rounding is
+  ## kept):
+  ## * a hard physical bound: the largest draw replaces it. A gap above
+  ##   `LB_HARD_BOUND_TOL_LOG` is not rounding; its source says
+  ##   "violated";
+  ## * a soft physical bound (`p_max_soft`) does not hold in this fold:
+  ##   the physical branch drops it, and the cap `tau_M` applies;
+  ## * the hybrid bound: the hybrid branch uses the bound of the
+  ##   physical branch.
+  ## `name_phys()` and `name_alt()` name these cases in
+  ## `truncation_source`.
+  below_draw <- function(p) .lb_bound_below_draw(p, l_max)
   t_physical <- .lb_bound_dist(p_max, l_u, l_max)
+  phys_below <- below_draw(p_max)
+  phys_why <- if (!phys_below) NA_character_
+              else if (p_max_soft) "soft bound below draw"
+              else if (l_max - log(p_max) > LB_HARD_BOUND_TOL_LOG)
+                "hard bound violated"
+              else "hard bound below draw"
+  if (phys_below)
+    t_physical <- if (p_max_soft) Inf else .lb_exceed_log(l_max, l_u, l_max)
+  name_phys <- function(mv) {
+    src <- mv$truncation_source
+    if (!phys_below || is.na(src)) return(mv)
+    no_phys <- grepl("(no physical bound)", src, fixed = TRUE)
+    mv$truncation_source <-
+      if (identical(src, "physical (p_max informative)"))
+        sprintf("largest draw (%s)", phys_why)
+      else if (no_phys) sub("(no physical bound)", sprintf("(%s)", phys_why),
+                            src, fixed = TRUE)
+      else paste0(src, "; ", phys_why)
+    mv
+  }
+  alt_below <- FALSE
+  name_alt <- function(mv) {
+    if (!alt_below || is.na(mv$truncation_source)) return(mv)
+    mv <- name_phys(mv)
+    mv$truncation_source <- paste0(mv$truncation_source,
+                                   "; hybrid bound below draw")
+    mv
+  }
   x_bulk <- x_sorted[1:(s_draws - m)]
   ## `y_bulk = x_bulk - u_thr` from the log values: its variance and its
   ## mean give `v_bulk` and the between-part term without the ties of
@@ -1148,7 +1217,7 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
     higher_order_jensen(m1_x, m2_x, m3_x, m4_x, s_draws)
   }
   ## ---- Physical bound branch ----
-  mv_phys <- trunc_gpd_mean_var(fit$k, fit$sigma, t_physical, n_main)
+  mv_phys <- name_phys(trunc_gpd_mean_var(fit$k, fit$sigma, t_physical, n_main))
   m_phys <- combine_to_mcse(mv_phys)
   mv_phys_raw <- trunc_gpd_raw_moments(fit$k, fit$sigma, t_physical, n_main)
   h_phys <- combine_to_higher_jensen(mv_phys_raw)
@@ -1156,7 +1225,9 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
   use_alt <- !is.null(p_max_alt) && is.finite(p_max_alt) && p_max_alt > 0
   if (use_alt) {
     t_alt <- .lb_bound_dist(p_max_alt, l_u, l_max)
-    mv_alt <- trunc_gpd_mean_var(fit$k, fit$sigma, t_alt, n_main)
+    alt_below <- below_draw(p_max_alt)
+    if (alt_below) t_alt <- t_physical
+    mv_alt <- name_alt(trunc_gpd_mean_var(fit$k, fit$sigma, t_alt, n_main))
     m_alt <- combine_to_mcse(mv_alt)
     mv_alt_raw <- trunc_gpd_raw_moments(fit$k, fit$sigma, t_alt, n_main)
     h_alt <- combine_to_higher_jensen(mv_alt_raw)
@@ -1173,9 +1244,9 @@ truncgpd_mcse <- function(log_lik, p_max = Inf, p_max_alt = NULL,
     n_cap <- if (identical(r, "s_pow_k")) s_draws
              else exp(truncgpd_cap_log_n(r, s_draws, m))
     lab <- if (identical(r, "s_pow_k")) "S^k" else r
-    mv_p <- trunc_gpd_mean_var(fit$k, fit$sigma, t_physical, n_cap, lab)
+    mv_p <- name_phys(trunc_gpd_mean_var(fit$k, fit$sigma, t_physical, n_cap, lab))
     if (use_alt) {
-      mv_a <- trunc_gpd_mean_var(fit$k, fit$sigma, t_alt, n_cap, lab)
+      mv_a <- name_alt(trunc_gpd_mean_var(fit$k, fit$sigma, t_alt, n_cap, lab))
       m_a <- combine_to_mcse(mv_a)
     } else {
       mv_a <- na_mv
