@@ -1,6 +1,6 @@
 # loobench glossary
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 This document defines the terms of the `loobench` package and every
 column of its per-fold result frames and of its audit table.  The
@@ -256,6 +256,7 @@ same arm (the truncGPD MCSE and the bias predictor of `brute_mm` and
 | `mcse_cvbridge` | Bridge MCSE (ESS of both draw sets, delta form, sample derivative `d_check`). | `cvbridge` |
 | `dcheck_ratio_cvbridge` | Sample derivative over expected derivative of the bridge fixed point; `mcse_cvbridge` is the expected-derivative MCSE divided by it. NA or not positive: NA fold MCSE, flagged. Also `dcheck_ratio_cvbridge_mmall`, `dcheck_ratio_cvbridge_marg`. | `cvbridge` |
 | `mcse_cvbridge_lognormal` | Log-normal form of the same relative variance. A variant. | `cvbridge` |
+| `mcse_cvbridge_ijfold` | Fold MCSE from the IJ influences with the `r_eff` of each side by chains: the IJ total of a cell with this fold only. Its RSS over folds is not the IJ cell total (no cross-fold covariance). A variant. Also `mcse_cvbridge_mmall_ijfold`. | `cvbridge` |
 | `mcse_cvbridge_mmall` | Bridge MCSE of the mean-MM bridge. | `cvbridge_mmall` |
 | `mcse_cvbridge_mmall_lognormal` | Log-normal variant of `mcse_cvbridge_mmall`. | `cvbridge_mmall` |
 | `mm_cvbridge_mmall_applied` | `TRUE` when the plain bridge is suspect (bridge trust rule). | `cvbridge_mmall` |

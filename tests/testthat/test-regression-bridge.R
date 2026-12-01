@@ -302,3 +302,28 @@ test_that("est_brute_mm gives the stored row", {
                (out$mcse_truncgpd_brute_mmraw_sdiv / out$mcse_truncgpd_brute_mmraw)^2,
                tolerance = 1e-12)
 })
+
+test_that("the estimators write the fold IJ MCSE of their component", {
+  ## `mcse_<id>_ijfold` equals the one-fold IJ total of the IJ terms that
+  ## `ij_mcse = TRUE` attaches, and it does not depend on `ij_mcse`.
+  p <- rg_pair(S = 2000L)
+  full <- rg_norm_bundle(p$full)
+  fold <- rg_norm_bundle(p$fold, target = 1L)
+  ad <- rg_pair_adapter(fold)
+  spec <- resolve_model("sleep")
+  n_full <- .lb_n_chains(rg_sampling4, full)
+  bb1 <- est_cvbridge(ad, spec, full, 1L, list(ij_mcse = TRUE), 1L,
+                      rg_sampling4, memo_new())
+  bb0 <- est_cvbridge(ad, spec, full, 1L, list(), 1L, rg_sampling4, memo_new())
+  terms <- attr(bb1, "ij_terms")
+  for (id in c("cvbridge", "cvbridge_mmall")) {
+    tot <- .lb_ij_total_from_terms(list(terms[[id]]), 1L, n_full)
+    col <- sprintf("mcse_%s_ijfold", id)
+    got <- if (id == "cvbridge") bb1[[col]] else
+      est_cvbridge_mmall(ad, spec, full, 1L, list(ij_mcse = TRUE), 1L,
+                         rg_sampling4, memo_new())[[col]]
+    expect_equal(got, tot$ij_total_mcse, tolerance = 1e-12, info = id)
+  }
+  expect_equal(bb0$mcse_cvbridge_ijfold, bb1$mcse_cvbridge_ijfold,
+               tolerance = 1e-12)
+})

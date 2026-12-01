@@ -961,3 +961,37 @@ test_that("the audit rules flag a finite value with a non-finite MCSE", {
   expect_true(.lb_bridge_suspect(list(elpd = -2, mcse = NA_real_, gap = 3),
                                  LB_BRIDGE_DEFAULTS))
 })
+
+test_that("the fold IJ MCSE is the one-fold IJ cell total", {
+  ## `.lb_ij_fold_mcse()` must equal the IJ total of a cell with one fold
+  ## (`.lb_ij_total_from_terms()`). Different chain counts and lengths of
+  ## the two sides, and autocorrelated draws, so that a swap of the chain
+  ## counts changes the value.
+  set.seed(56L)
+  ar1 <- function(n, phi) as.numeric(stats::filter(stats::rnorm(n), phi,
+                                                   method = "recursive"))
+  l1 <- 1 + 0.3 * ar1(3000, 0.8)
+  l2 <- -1 + 0.4 * ar1(4000, 0.8)
+  r <- .lb_bb_core(l1, l2, return_influence = TRUE)
+  m <- .lb_ij_fold_mcse(r, n_chains_loo = 2L, n_chains_full = 4L)
+  tot <- .lb_ij_total_from_terms(list(.lb_ij_fold_terms(r, 2L)), 1L,
+                                 n_chains_full = 4L)
+  expect_true(tot$complete)
+  expect_equal(m, tot$ij_total_mcse, tolerance = 1e-12)
+  sw <- .lb_ij_fold_mcse(r, n_chains_loo = 4L, n_chains_full = 2L)
+  expect_false(isTRUE(all.equal(m, sw, tolerance = 1e-8)))
+  expect_true(is.na(.lb_ij_fold_mcse(.lb_bridge_err("x"), 4L, 4L)))
+})
+
+test_that("the fold IJ MCSE has the d_check form", {
+  ## Independent draws and a ratio far from 1: the fold IJ MCSE follows
+  ## the d_check MCSE, not the expected-derivative one.
+  set.seed(57L)
+  l1 <- stats::rnorm(3000, 1.2, 0.8)
+  l2 <- stats::rnorm(2500, -0.4, 1.1)
+  r <- .lb_bb_core(l1, l2, return_influence = TRUE)
+  expect_gt(abs(r$dcheck_ratio - 1), 0.05)
+  m <- .lb_ij_fold_mcse(r, n_chains_loo = 1L, n_chains_full = 1L)
+  expect_lt(abs(m / r$mcse - 1), 0.03)
+  expect_gt(abs(m / r$mcse_meand - 1), 0.05)
+})

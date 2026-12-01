@@ -1,6 +1,6 @@
 # loobench audit
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 This document defines how `loobench` scores a cross-validation
 estimator against the reference of a cell.  It covers the inputs and
@@ -167,9 +167,11 @@ writes `elpd_<composite>` and the logical `mm_<composite>_applied`.
   is not finite, or `mcse_cvbridge >= 0.3`, or `gap_cvbridge > 50`, or
   `dcheck_ratio_cvbridge` is NA or not positive (a fold without a
   `d_check` MCSE; per-rep files without the column skip this term).  A sweep
-  directory whose per-rep files lack `dcheck_ratio_<id>` cannot take
-  more reps from code that writes it: `load_sweep()` stops on the
-  different column sets.  Run such reps into a new arm.
+  directory whose per-rep files lack `dcheck_ratio_<id>` or
+  `mcse_<id>_ijfold` cannot take more reps from code that writes them:
+  `load_sweep()` stops on the different column sets.  Run such reps
+  into a new arm.  A fold checkpoint without these columns fails the
+  schema check on a resume and is computed again.
   `gap_cvbridge` is
   the cross-density gap of the bridge estimate, in nats.
 - `cvbridge_mm` is the only composite.  `brute_mm` applies its rule

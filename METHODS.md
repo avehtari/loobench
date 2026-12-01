@@ -1,6 +1,6 @@
 # loobench methods
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 This document defines every estimator of the R package `loobench`.
 For each method it gives the definition, the fit that the method
@@ -584,8 +584,14 @@ or an approximate marginal (`cvbridge_int_la`).  `s2 r deni ≤ 1` on
 every draw, so `ρ > 0` in exact arithmetic.  A `ρ` that is not finite
 or not positive (a numerical failure) gives an NA MCSE; the bridge
 trust rule flags such a fold (§10.5).  The RSS cell total leaves out
-such a fold and counts it in `n_mcse_dropped_reps` (AUDIT.md §2.4).  The relative
-variance of each side is divided by its own draw count.
+such a fold and counts it in `n_mcse_dropped_reps` (AUDIT.md §2.4).
+The relative variance of each side is divided by its own draw count.
+
+The ESS of each side is `ess_mean()` of the vector as one chain.  The
+variant `mcse_<id>_ijfold` (`cvbridge`, `cvbridge_mmall`) is the same
+fold variance from the IJ influences with the `r_eff` of each side by
+chains (`ess_basic()`): the IJ total of a cell with this fold only
+(§10.7).
 
 The variant `mcse_<id>_lognormal` is the log-normal map of the same
 relative variance, `sqrt(log(1 + mcse²))`.  So
@@ -620,7 +626,7 @@ not 8.
   `iter_drop_t_max = 3`.  `ij_mcse = TRUE` makes the master run every
   fold of a rep in one task.
 - Columns: `elpd_cvbridge`, `mcse_cvbridge`, `mcse_cvbridge_lognormal`,
-  `gap_cvbridge`, `dcheck_ratio_cvbridge`.
+  `gap_cvbridge`, `dcheck_ratio_cvbridge`, `mcse_cvbridge_ijfold`.
 
 ### 6.2 `cvbridge_mmall`
 
@@ -645,7 +651,8 @@ not 8.
 - Config: `mcse_gate = 0.3`, `gap_wide = 50`.
 - Columns: `elpd_cvbridge_mmall`, `mcse_cvbridge_mmall`,
   `mcse_cvbridge_mmall_lognormal`, `gap_cvbridge_mmall`,
-  `dcheck_ratio_cvbridge_mmall`, `mm_cvbridge_mmall_applied`.
+  `dcheck_ratio_cvbridge_mmall`, `mcse_cvbridge_mmall_ijfold`,
+  `mm_cvbridge_mmall_applied`.
 
 ## 7. Brute force
 
@@ -1736,6 +1743,16 @@ covariance.  A fold contributes a length-S vector, not a scalar.  The
 worker therefore runs every fold of the rep in one task and writes the
 total to the IJ sidecar of the rep.  It refuses a partial total: if a
 fold is missing, the total is `NA`.
+
+The variant column `mcse_<id>_ijfold` is the IJ total of a cell with
+fold `i` only:
+
+    mcse_ijfold_i = sqrt(Σ_s L2[i, s]² / r_eff(L2_i) + Σ_s L1[i, s]² / r_eff_i)
+
+It is computed on every fold, also with `ij_mcse = FALSE`.  It is `NA`
+when the influence is not available (a side underflows on the linear
+scale).  The RSS of this column over folds is not `mcse_ij`: it leaves
+out the cross-fold covariance of the shared side.
 
 **IJ total of PSIS with moment matching** (`psis_mm` and
 `psis_mm_int_{an,la,qu,la_isc}`, with `ij_mcse = TRUE`).  The folds

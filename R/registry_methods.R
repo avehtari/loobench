@@ -404,9 +404,12 @@ METHOD_REGISTRY <- .method_registry(
     ## same relative variance (a variant). `dcheck_ratio_cvbridge` is
     ## `d_check / mean(d)`; the `mean(d)` MCSE is `mcse_cvbridge *
     ## dcheck_ratio_cvbridge`. A ratio that is NA or not positive gives an
-    ## NA MCSE ([.lb_bb_core()]).
+    ## NA MCSE ([.lb_bb_core()]). `mcse_cvbridge_ijfold` is the same fold
+    ## MCSE with the `r_eff` of each side by chains: the IJ total of a
+    ## cell with this fold only (a variant).
     columns = c("elpd_cvbridge", "mcse_cvbridge", "mcse_cvbridge_lognormal",
-                "gap_cvbridge", "dcheck_ratio_cvbridge"),
+                "gap_cvbridge", "dcheck_ratio_cvbridge",
+                "mcse_cvbridge_ijfold"),
     ## The bridge evaluates log_prob of the fold refit at both draw sets;
     ## it never reads log_lik. Hence fold_refit / slow.
     needs = "fold_refit",
@@ -428,7 +431,7 @@ METHOD_REGISTRY <- .method_registry(
     columns = c("elpd_cvbridge_mmall", "mcse_cvbridge_mmall",
                 "mcse_cvbridge_mmall_lognormal",
                 "gap_cvbridge_mmall", "dcheck_ratio_cvbridge_mmall",
-                "mm_cvbridge_mmall_applied"),
+                "mcse_cvbridge_mmall_ijfold", "mm_cvbridge_mmall_applied"),
     needs = "fold_refit",
     config = list(mcse_gate = 0.3, gap_wide = 50),
     cost = "slow",

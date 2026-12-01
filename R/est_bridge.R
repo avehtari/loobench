@@ -507,6 +507,23 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   list(L2 = inf$L2, l1ss = sum(inf$L1^2) / r1)
 }
 
+## The fold IJ MCSE of one bridge component (`mcse_<id>_ijfold`): the IJ
+## total of a cell with this fold only, with the `r_eff` of each side by
+## chains (`.lb_ij_reff()`), as the cell total uses it. `mcse_<id>`
+## takes the ESS of each side as one chain (`.lb_bb_core()`); the two
+## differ by the ESS only. The RSS of this column over folds is not the
+## IJ cell total: it leaves out the cross-fold covariance of the shared
+## side. NA without influences.
+#' @noRd
+.lb_ij_fold_mcse <- function(bridge, n_chains_loo, n_chains_full) {
+  ft <- .lb_ij_fold_terms(bridge, n_chains_loo)
+  if (is.null(ft)) return(NA_real_)
+  r2 <- .lb_ij_reff(ft$L2, n_chains_full)
+  if (!is.finite(r2) || r2 <= 0) r2 <- 1
+  v <- ft$l1ss + sum(ft$L2^2) / r2
+  if (is.finite(v) && v >= 0) sqrt(v) else NA_real_
+}
+
 # ── The mean moment-matching transform (pure) ──────────────────────────
 
 ## The "MM rescue" proposal: a pure translation of the full-data
@@ -627,10 +644,13 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   spec <- resolve_model(spec)
   fold_b <- .lb_fold_refit(ad, spec, fold, rep_id, sampling, memo)
   qs <- .lb_bridge_qs(ad, full, fold_b, who, spec$id)
-  want_inf <- isTRUE(cfg$ij_mcse)
-  list(bb = .lb_bridge_arm_plain(qs, cfg, want_inf),
-       mm = .lb_bridge_arm_mm(qs, cfg, want_inf),
-       n_chains_loo = .lb_n_chains(sampling, fold_b))
+  ## The influences are always computed: the fold IJ MCSE
+  ## (`mcse_<id>_ijfold`) needs them, and the IJ cell total of
+  ## `ij_mcse = TRUE` uses the same terms.
+  list(bb = .lb_bridge_arm_plain(qs, cfg, TRUE),
+       mm = .lb_bridge_arm_mm(qs, cfg, TRUE),
+       n_chains_loo = .lb_n_chains(sampling, fold_b),
+       n_chains_full = .lb_n_chains(sampling, full))
 }
 
 # ── The interface for `cvbridge_marg` (R/est_integrated.R) ────────────────
@@ -1175,7 +1195,9 @@ est_cvbridge <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
     mcse_cvbridge = as.numeric(r$bb$mcse),
     mcse_cvbridge_lognormal = as.numeric(r$bb$mcse_lognormal %||% NA_real_),
     gap_cvbridge = as.numeric(r$bb$gap),
-    dcheck_ratio_cvbridge = as.numeric(r$bb$dcheck_ratio %||% NA_real_)),
+    dcheck_ratio_cvbridge = as.numeric(r$bb$dcheck_ratio %||% NA_real_),
+    mcse_cvbridge_ijfold = .lb_ij_fold_mcse(r$bb, r$n_chains_loo,
+                                            r$n_chains_full)),
     "cvbridge")
   if (isTRUE(cfg$ij_mcse)) {
     t_bb <- .lb_ij_fold_terms(r$bb, r$n_chains_loo)
@@ -1219,6 +1241,8 @@ est_cvbridge_mmall <- function(ad, spec, full, fold, config, rep_id, sampling,
       as.numeric(r$mm$mcse_lognormal %||% NA_real_),
     gap_cvbridge_mmall = as.numeric(r$mm$gap),
     dcheck_ratio_cvbridge_mmall = as.numeric(r$mm$dcheck_ratio %||% NA_real_),
+    mcse_cvbridge_mmall_ijfold = .lb_ij_fold_mcse(r$mm, r$n_chains_loo,
+                                                  r$n_chains_full),
     mm_cvbridge_mmall_applied = .lb_bridge_suspect(r$bb, cfg)), "cvbridge_mmall")
 }
 
