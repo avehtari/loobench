@@ -192,8 +192,10 @@
   q21[bad21] <- -Inf
   q12 <- prop$log_density(u_it)
   q22 <- prop$log_density(prop$draws)
+  ## The log marginal likelihood keeps the `mean(d)` MCSE form; the
+  ## `d_check` form applies to the CV bridge (`.lb_bb_core()` header).
   bb <- .lb_bb_core(q11 - q12, q21 - q22, cfg, n_chains1 = n_iter_ch,
-                    iid2 = TRUE)
+                    iid2 = TRUE, mcse_form = "mean_d")
   list(logml = as.numeric(bb$log_r), mcse_logml = as.numeric(bb$mcse),
        mcse_logml_lognormal = as.numeric(bb$mcse_lognormal),
        n_iter = as.integer(bb$n_iter), converged = isTRUE(bb$converged),

@@ -245,8 +245,29 @@
   bw  <- .lb_num_col(df, "elpd_cvbridge")
   mse <- .lb_num_col(df, "mcse_cvbridge")
   gap <- .lb_num_col(df, "gap_cvbridge")
-  !is.finite(bw) | (is.finite(mse) & mse >= gate) |
-    (is.finite(gap) & gap > gap_wide)
+  !is.finite(bw) | .lb_mcse_missing(df, "mcse_cvbridge", bw) |
+    (is.finite(mse) & mse >= gate) |
+    (is.finite(gap) & gap > gap_wide) |
+    .lb_dcheck_missing(df, "dcheck_ratio_cvbridge")
+}
+
+## A finite bridge value without a finite MCSE (the worker rule
+## `.lb_bridge_suspect()` flags it too). A frame without the MCSE column
+## gives FALSE on every row.
+#' @noRd
+.lb_mcse_missing <- function(df, mcse, elpd_values) {
+  if (!(mcse %in% names(df))) return(rep(FALSE, nrow(df)))
+  is.finite(elpd_values) & !is.finite(.lb_num_col(df, mcse))
+}
+
+## A bridge fold without a `d_check` MCSE ([.lb_bb_core()]): the ratio
+## column exists and its value is NA or not positive; the fold MCSE is
+## then NA. A frame without the column gives FALSE on every row.
+#' @noRd
+.lb_dcheck_missing <- function(df, ratio) {
+  if (!(ratio %in% names(df))) return(rep(FALSE, nrow(df)))
+  r <- .lb_num_col(df, ratio)
+  !(is.finite(r) & r > 0)
 }
 
 ## Which folds of a frame take the rescue component of one composite, and
@@ -276,8 +297,12 @@
     rule <- sprintf("%s (NA = suspect)", gate)
   } else {
     ap <- .lb_cvbridge_mm_suspect(df, cfg$mcse_gate, cfg$gap_wide)
-    rule <- sprintf(paste0("!is.finite(elpd_cvbridge) | mcse_cvbridge >= %g | ",
-                           "gap_cvbridge > %g"), cfg$mcse_gate, cfg$gap_wide)
+    rule <- sprintf(paste0("!is.finite(elpd_cvbridge) | !is.finite(mcse_cvbridge) | ",
+                           "mcse_cvbridge >= %g | gap_cvbridge > %g"),
+                    cfg$mcse_gate, cfg$gap_wide)
+    if ("dcheck_ratio_cvbridge" %in% names(df))
+      rule <- paste(rule, "| !(is.finite(dcheck_ratio_cvbridge) &",
+                    "dcheck_ratio_cvbridge > 0)")
   }
   ## A non-finite plain value always takes the rescue. The predicate
   ## already does it; the stored flag does not.
@@ -482,6 +507,18 @@
                   "MCSE form; do not pool them with delta-form sweeps in an ",
                   "MCSE calibration"),
            dir, paste(old, collapse = ", "))
+  ## A bridge method whose frame lacks `dcheck_ratio_<id>` has the
+  ## expected-derivative fold MCSE in `mcse_<id>` ([.lb_bb_core()]).
+  rat <- unlist(lapply(ids, function(id)
+    grep("^dcheck_ratio_", method_columns(id), value = TRUE)), use.names = FALSE)
+  mc <- sub("^dcheck_ratio_", "mcse_", rat)
+  meand <- unique(mc[mc %in% nm & !(rat %in% nm)])
+  if (length(meand))
+    lb_log(paste0("load_sweep(%s): the per-rep files have %s without ",
+                  "dcheck_ratio_<id>, so these columns hold the ",
+                  "expected-derivative bridge MCSE; do not pool them with ",
+                  "d_check sweeps in an MCSE calibration"),
+           dir, paste(meand, collapse = ", "))
   invisible(old)
 }
 
@@ -783,16 +820,21 @@ compose_hybrids <- function(df, spec = NULL) {
 ## reference.
 ## Every record can be judged, so the denominator is every record.
 #' @noRd
-.lb_au_flag_bridge <- function(df, elpd, mcse, gap, gate, wide) {
+.lb_au_flag_bridge <- function(df, elpd, mcse, gap, gate, wide,
+                               ratio = NULL) {
   if (!(elpd %in% names(df))) return(.lb_au_flag_none(df))
   e <- .lb_num_col(df, elpd)
   m <- .lb_num_col(df, mcse)
   g <- .lb_num_col(df, gap)
-  list(fired = !is.finite(e) | (is.finite(m) & m >= gate) |
-         (is.finite(g) & g > wide),
-       keep = rep(TRUE, nrow(df)),
-       rule = sprintf("!is.finite(%s) | %s >= %g | %s > %g", elpd, mcse,
-                      gate, gap, wide))
+  fired <- !is.finite(e) | .lb_mcse_missing(df, mcse, e) |
+    (is.finite(m) & m >= gate) | (is.finite(g) & g > wide)
+  rule <- sprintf("!is.finite(%s) | !is.finite(%s) | %s >= %g | %s > %g",
+                  elpd, mcse, mcse, gate, gap, wide)
+  if (!is.null(ratio) && ratio %in% names(df)) {
+    fired <- fired | .lb_dcheck_missing(df, ratio)
+    rule <- sprintf("%s | !(is.finite(%s) & %s > 0)", rule, ratio, ratio)
+  }
+  list(fired = fired, keep = rep(TRUE, nrow(df)), rule = rule)
 }
 
 ## The two-term bridge trust rule, for a method without a gap column.
@@ -801,9 +843,11 @@ compose_hybrids <- function(df, spec = NULL) {
   if (!(elpd %in% names(df))) return(.lb_au_flag_none(df))
   e <- .lb_num_col(df, elpd)
   m <- .lb_num_col(df, mcse)
-  list(fired = !is.finite(e) | (is.finite(m) & m >= gate),
+  list(fired = !is.finite(e) | .lb_mcse_missing(df, mcse, e) |
+         (is.finite(m) & m >= gate),
        keep = rep(TRUE, nrow(df)),
-       rule = sprintf("!is.finite(%s) | %s >= %g", elpd, mcse, gate))
+       rule = sprintf("!is.finite(%s) | !is.finite(%s) | %s >= %g", elpd,
+                      mcse, mcse, gate))
 }
 
 ## Integrated brute force: the `brute` dangerous-fold rule on
@@ -965,11 +1009,13 @@ compose_hybrids <- function(df, spec = NULL) {
     mixis_bal_int_la_isc = .lb_au_flag_mixis_int(df, "mixis_bal_int_la_isc"),
     cvbridge        = .lb_au_flag_bridge(df, "elpd_cvbridge", "mcse_cvbridge",
                                          "gap_cvbridge", cfg_b$mcse_gate,
-                                         cfg_b$gap_wide),
+                                         cfg_b$gap_wide,
+                                         "dcheck_ratio_cvbridge"),
     cvbridge_mmall  = .lb_au_flag_bridge(df, "elpd_cvbridge_mmall",
                                          "mcse_cvbridge_mmall",
                                          "gap_cvbridge_mmall",
-                                         cfg_b$mcse_gate, cfg_b$gap_wide),
+                                         cfg_b$mcse_gate, cfg_b$gap_wide,
+                                         "dcheck_ratio_cvbridge_mmall"),
     ## The entry declares `elpd_` and `mcse_` only, so the predicate has
     ## two terms and no gap term. `mlbridge_marg` is a reference on its
     ## only cell, so it normally carries no method row.
@@ -983,7 +1029,8 @@ compose_hybrids <- function(df, spec = NULL) {
     ## the two-term rule of `mlbridge_marg`.
     cvbridge_marg   = if ("gap_cvbridge_marg" %in% names(df))
       .lb_au_flag_bridge(df, "elpd_cvbridge_marg", "mcse_cvbridge_marg",
-                         "gap_cvbridge_marg", cfg_b$mcse_gate, cfg_b$gap_wide)
+                         "gap_cvbridge_marg", cfg_b$mcse_gate, cfg_b$gap_wide,
+                         "dcheck_ratio_cvbridge_marg")
     else .lb_au_flag_bridge2(df, "elpd_cvbridge_marg", "mcse_cvbridge_marg",
                              cfg_b$mcse_gate),
     ## The integrated CV bridge: the `cvbridge` trust rule on its own
@@ -991,15 +1038,18 @@ compose_hybrids <- function(df, spec = NULL) {
     cvbridge_int_an = .lb_au_flag_bridge(df, "elpd_cvbridge_int_an",
                                          "mcse_cvbridge_int_an",
                                          "gap_cvbridge_int_an",
-                                         cfg_b$mcse_gate, cfg_b$gap_wide),
+                                         cfg_b$mcse_gate, cfg_b$gap_wide,
+                                         "dcheck_ratio_cvbridge_int_an"),
     cvbridge_int_qu = .lb_au_flag_bridge(df, "elpd_cvbridge_int_qu",
                                          "mcse_cvbridge_int_qu",
                                          "gap_cvbridge_int_qu",
-                                         cfg_b$mcse_gate, cfg_b$gap_wide),
+                                         cfg_b$mcse_gate, cfg_b$gap_wide,
+                                         "dcheck_ratio_cvbridge_int_qu"),
     cvbridge_int_la = .lb_au_flag_bridge(df, "elpd_cvbridge_int_la",
                                          "mcse_cvbridge_int_la",
                                          "gap_cvbridge_int_la",
-                                         cfg_b$mcse_gate, cfg_b$gap_wide),
+                                         cfg_b$mcse_gate, cfg_b$gap_wide,
+                                         "dcheck_ratio_cvbridge_int_la"),
     brute_int_an    = .lb_au_flag_bf_int_b(df, "brute_int_an"),
     brute_int_la    = .lb_au_flag_bf_int_b(df, "brute_int_la"),
     brute_int_qu    = .lb_au_flag_bf_int_b(df, "brute_int_qu"),

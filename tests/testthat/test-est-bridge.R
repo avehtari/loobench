@@ -143,9 +143,9 @@ lb_bb_core_linear <- function(l1, l2, tol = 1e-7, maxiter = 1000L,
   ed <- ess(deni)
   mn <- mean(numi)
   md <- mean(deni)
+  ## Each side's relative variance divided by its own draw count.
   var_r <- (mn^2 / md^2) *
-    (stats::var(numi) * length(numi) / en / mn^2 +
-       stats::var(deni) * length(deni) / ed / md^2) / length(numi)
+    (stats::var(numi) / en / mn^2 + stats::var(deni) / ed / md^2)
   list(elpd = -(log(r) + lstar), mcse = sqrt(log(1 + var_r / r^2)),
        n_iter = n_iter)
 }
@@ -169,9 +169,10 @@ test_that("the log-scale core equals the linear-scale core on finite cases", {
       ## A common shift c of both log-ratios moves elpd by -c, in both cores.
       expect_equal(new$elpd, old$elpd, tolerance = 1e-12)
       ## The copy of the linear-scale core has the log-normal MCSE
-      ## form. It differs from
-      ## `mcse_lognormal` by the rounding of log(1 + x) against log1p(x).
-      expect_equal(new$mcse_lognormal, old$mcse, tolerance = 1e-9)
+      ## form with the expected derivative (`mean(d)`). It differs from
+      ## the log-normal form of `mcse_meand` by the rounding of
+      ## log(1 + x) against log1p(x).
+      expect_equal(sqrt(log1p(new$mcse_meand^2)), old$mcse, tolerance = 1e-9)
       ## The default MCSE is the delta form of the same relative
       ## variance: mcse^2 = expm1(mcse_lognormal^2).
       expect_equal(new$mcse, sqrt(expm1(new$mcse_lognormal^2)),
@@ -301,10 +302,12 @@ test_that("the rescue gate is the {mcse, gap} pair of REFERENCES.md §2.3", {
 test_that("the bridge trust rule reads the delta MCSE, not the log-normal one", {
   ## A fold whose delta MCSE is at or above 0.3 and whose log-normal MCSE
   ## is below 0.3: the estimator rule and the audit rule both flag it.
+  ## The `mean(d)` form gives the needed MCSE size on these draws; the
+  ## test concerns the column that the rule reads, not the form.
   set.seed(4L)
   l1 <- stats::rnorm(70, 4, 2)
   l2 <- stats::rnorm(70, -4, 2)
-  bb <- suppressWarnings(.lb_bb_core(l1, l2))
+  bb <- suppressWarnings(.lb_bb_core(l1, l2, mcse_form = "mean_d"))
   expect_gte(bb$mcse, 0.3)
   expect_lt(bb$mcse_lognormal, 0.3)
   expect_lte(bb$gap, 50)
@@ -807,4 +810,154 @@ test_that("the brute_mm gate is trigger AND post-MM safety", {
   expect_equal(.lb_bf_mm_reported_k(fired(0.9, NA_real_)), 0.9)
   expect_equal(.lb_bf_mm_reported_k(list(status = "not_fired",
                                          base = list(k = 0.2))), 0.2)
+})
+
+# ── The d_check fold MCSE ───────────────────────────────────────────────
+
+test_that("the d_check MCSE is the IJ fold variance of the bridge", {
+  ## With the ESS correction of each side, `mcse^2` equals the IJ
+  ## variance from the influences of `.lb_bridge_influence()`; the
+  ## factor (S - 1) / S comes from `var()` against a plain sum of squares.
+  set.seed(51L)
+  cases <- list(
+    list(l1 = stats::rnorm(3000, 1.2, 0.8), l2 = stats::rnorm(2500, -0.4, 1.1)),
+    list(l1 = stats::rnorm(2000, 3, 2), l2 = stats::rnorm(2000, -3, 2.5)))
+  for (cs in cases) {
+    r <- .lb_bb_core(cs$l1, cs$l2, return_influence = TRUE)
+    inf <- r$influence
+    n2 <- length(inf$L2)
+    n1 <- length(inf$L1)
+    ij <- sum(inf$L1^2) * n1 / (n1 - 1) * n1 / r$ess_deni +
+      sum(inf$L2^2) * n2 / (n2 - 1) * n2 / r$ess_numi
+    expect_equal(r$mcse^2, ij, tolerance = 1e-6)
+    expect_equal(r$mcse, r$mcse_meand / r$dcheck_ratio, tolerance = 1e-12)
+    expect_true(is.finite(r$mcse))
+    expect_equal(r$mcse, sqrt(expm1(r$mcse_lognormal^2)), tolerance = 1e-12)
+  }
+})
+
+test_that("the d_check ratio is near 1 for exact densities and positive", {
+  set.seed(52L)
+  lt <- function(x) stats::dnorm(x, 0.3, 1.1, log = TRUE)
+  lp <- function(x) stats::dnorm(x, 0, 1, log = TRUE)
+  xf <- stats::rnorm(4000, 0.3, 1.1)
+  xp <- stats::rnorm(4000)
+  r <- .lb_bb_core(lt(xf) - lp(xf), lt(xp) - lp(xp))
+  expect_equal(r$dcheck_ratio, 1, tolerance = 0.02)
+  ## The ratio is above `s2 mean(numi^2 / e2) / mean(deni)` > 0, because
+  ## `s2 r deni <= 1` on every draw: an NA MCSE needs a numerical failure.
+  ratios <- vapply(1:20, function(k) {
+    r <- suppressWarnings(.lb_bb_core(stats::rnorm(50, 3, 3),
+                                      stats::rnorm(50, -3, 3)))
+    if (is.finite(r$elpd)) r$dcheck_ratio else NA_real_
+  }, numeric(1))
+  expect_true(any(is.finite(ratios)))
+  expect_true(all(ratios[is.finite(ratios)] > 0))
+})
+
+test_that("an l2 = -Inf draw keeps the d_check form", {
+  ## The moment-matched direction maps a boundary draw to `l2 = -Inf`;
+  ## the draw adds 0 to the numerator and to the first ratio term.
+  set.seed(54L)
+  l1 <- stats::rnorm(2000, 1, 1)
+  l2 <- stats::rnorm(2000, -1, 1.2)
+  l2[1:5] <- -Inf
+  r <- .lb_bb_core(l1, l2, return_influence = TRUE)
+  expect_true(is.finite(r$elpd))
+  expect_true(is.finite(r$dcheck_ratio))
+  expect_gt(r$dcheck_ratio, 0)
+  expect_true(is.finite(r$mcse))
+  expect_equal(r$mcse, r$mcse_meand / r$dcheck_ratio, tolerance = 1e-12)
+})
+
+test_that("each side's variance is divided by its own draw count", {
+  ## A hand computation with unequal draw counts: the ESS of each side
+  ## is read back from the result, so the check is the formula
+  ## var(numi) / (ESS(numi) mean(numi)^2) + var(deni) / (ESS(deni) mean(deni)^2).
+  set.seed(55L)
+  l1 <- stats::rnorm(3000, 1.2, 0.8)
+  l2 <- stats::rnorm(1200, -0.4, 1.1)
+  r <- .lb_bb_core(l1, l2)
+  lstar <- stats::median(l1)
+  ## Recompute numi and deni at the fixed point on the linear scale.
+  e1 <- .lb_bb_ess(l1)
+  e2 <- .lb_bb_ess(l2)
+  w1 <- e1 / (e1 + e2)
+  w2 <- e2 / (e1 + e2)
+  rr <- exp(-r$elpd - lstar)
+  numi <- exp(l2 - lstar) / (w1 * exp(l2 - lstar) + w2 * rr)
+  deni <- 1 / (w1 * exp(l1 - lstar) + w2 * rr)
+  v <- stats::var(numi) / (r$ess_numi * mean(numi)^2) +
+    stats::var(deni) / (r$ess_deni * mean(deni)^2)
+  expect_equal(r$mcse_meand, sqrt(v), tolerance = 1e-5)
+})
+
+test_that("mcse_form = mean_d keeps the expected-derivative MCSE", {
+  set.seed(53L)
+  l1 <- stats::rnorm(1500, 1, 1)
+  l2 <- stats::rnorm(1500, -1, 1.3)
+  a <- .lb_bb_core(l1, l2)
+  b <- .lb_bb_core(l1, l2, mcse_form = "mean_d")
+  expect_equal(b$mcse, a$mcse_meand, tolerance = 1e-12)
+  expect_equal(b$elpd, a$elpd, tolerance = 1e-14)
+  expect_error(.lb_bb_core(l1, l2, mcse_form = "other"))
+})
+
+test_that("a fold without a d_check MCSE is flagged by the trust rules", {
+  cfg <- LB_BRIDGE_DEFAULTS
+  ok <- list(elpd = -2, mcse = 0.05, gap = 3, dcheck_ratio = 1.01)
+  expect_false(.lb_bridge_suspect(ok, cfg))
+  ## No `d_check` MCSE: the core returns NA, which the rule flags.
+  expect_true(.lb_bridge_suspect(utils::modifyList(ok, list(mcse = NA_real_,
+                                                            dcheck_ratio = NA_real_)),
+                                 cfg))
+  df <- data.frame(elpd_cvbridge = c(-2, -2, -2, -2),
+                   mcse_cvbridge = 0.05, gap_cvbridge = 3,
+                   dcheck_ratio_cvbridge = c(1.01, NA, -0.2, 0))
+  expect_identical(.lb_cvbridge_mm_suspect(df, gate = 0.3, gap_wide = 50),
+                   c(FALSE, TRUE, TRUE, TRUE))
+  fl <- .lb_au_flag_bridge(df, "elpd_cvbridge", "mcse_cvbridge",
+                           "gap_cvbridge", 0.3, 50, "dcheck_ratio_cvbridge")
+  expect_identical(fl$fired, c(FALSE, TRUE, TRUE, TRUE))
+  expect_match(fl$rule, "dcheck_ratio_cvbridge > 0", fixed = TRUE)
+  ## The gate reads the default (d_check) MCSE: a fold whose
+  ## expected-derivative MCSE is below the gate and whose d_check MCSE is
+  ## above it is suspect.
+  bb <- list(elpd = -2, mcse = 0.31, mcse_meand = 0.29, gap = 3,
+             dcheck_ratio = 0.29 / 0.31)
+  expect_true(.lb_bridge_suspect(bb, cfg))
+  ## A frame without the ratio column: this term does not apply.
+  old <- df[, c("elpd_cvbridge", "mcse_cvbridge", "gap_cvbridge")]
+  expect_identical(.lb_cvbridge_mm_suspect(old, gate = 0.3, gap_wide = 50),
+                   rep(FALSE, 4L))
+  fl_old <- .lb_au_flag_bridge(old, "elpd_cvbridge", "mcse_cvbridge",
+                               "gap_cvbridge", 0.3, 50, "dcheck_ratio_cvbridge")
+  expect_identical(fl_old$fired, rep(FALSE, 4L))
+})
+
+test_that("the fold variance is NA without a valid d_check ratio", {
+  ## `.lb_bb_var_logml()` is the one place that chooses the variance.
+  for (rho in list(NA_real_, 0, -1, Inf, NaN)) {
+    expect_true(is.na(.lb_bb_var_logml(0.01, rho, "d_check")))
+    expect_equal(.lb_bb_var_logml(0.01, rho, "mean_d"), 0.01)
+  }
+  expect_equal(.lb_bb_var_logml(0.01, 1.01, "d_check"), 0.01 / 1.01^2)
+  expect_equal(.lb_bb_var_logml(0.01, 1.01, "mean_d"), 0.01)
+})
+
+test_that("the audit rules flag a finite value with a non-finite MCSE", {
+  ## The worker rule `.lb_bridge_suspect()` flags such a fold, so the
+  ## re-derivation and the audit %flag do too.
+  df <- data.frame(elpd_cvbridge = c(-2, -2, NA), mcse_cvbridge = c(0.05, NA, NA),
+                   gap_cvbridge = 3, dcheck_ratio_cvbridge = c(1.01, 1.01, NA))
+  expect_identical(.lb_cvbridge_mm_suspect(df, gate = 0.3, gap_wide = 50),
+                   c(FALSE, TRUE, TRUE))
+  fl <- .lb_au_flag_bridge(df, "elpd_cvbridge", "mcse_cvbridge",
+                           "gap_cvbridge", 0.3, 50, "dcheck_ratio_cvbridge")
+  expect_identical(fl$fired, c(FALSE, TRUE, TRUE))
+  expect_match(fl$rule, "!is.finite(mcse_cvbridge)", fixed = TRUE)
+  fl2 <- .lb_au_flag_bridge2(df, "elpd_cvbridge", "mcse_cvbridge", 0.3)
+  expect_identical(fl2$fired, c(FALSE, TRUE, TRUE))
+  expect_true(.lb_bridge_suspect(list(elpd = -2, mcse = NA_real_, gap = 3),
+                                 LB_BRIDGE_DEFAULTS))
 })

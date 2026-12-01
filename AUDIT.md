@@ -163,8 +163,14 @@ writes `elpd_<composite>` and the logical `mm_<composite>_applied`.
   diagnostic columns.
 - An `NA` flag counts as "rescue", and a non-finite plain value always
   takes the rescue component.
-- The bridge trust rule fails when `elpd_cvbridge` is not finite, or
-  `mcse_cvbridge >= 0.3`, or `gap_cvbridge > 50`.  `gap_cvbridge` is
+- The bridge trust rule fails when `elpd_cvbridge` or `mcse_cvbridge`
+  is not finite, or `mcse_cvbridge >= 0.3`, or `gap_cvbridge > 50`, or
+  `dcheck_ratio_cvbridge` is NA or not positive (a fold without a
+  `d_check` MCSE; per-rep files without the column skip this term).  A sweep
+  directory whose per-rep files lack `dcheck_ratio_<id>` cannot take
+  more reps from code that writes it: `load_sweep()` stops on the
+  different column sets.  Run such reps into a new arm.
+  `gap_cvbridge` is
   the cross-density gap of the bridge estimate, in nats.
 - `cvbridge_mm` is the only composite.  `brute_mm` applies its rule
   (the moment-matching trigger and the post-MM check) inside the

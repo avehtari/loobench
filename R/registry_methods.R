@@ -94,12 +94,16 @@ METHOD_PROGRAM_ROLES <- c("mixis", "int", "isc", "marg")
 #' matching mapped to `-Inf` (`psis_mm_int_<mode>`).
 #' `rel_ess_truncgpd_<id>` is the relESS of a brute-force truncGPD pair:
 #' the default MCSE is the `_sdiv` MCSE divided by its square root.
+#' `dcheck_ratio_<id>` is the ratio of the sample derivative to the
+#' expected derivative of a CV bridge fixed point; the fold MCSE is the
+#' `mean(d)` form divided by it, and a value that is NA or not positive
+#' gives an NA fold MCSE.
 #'
 #' @format Character vector.
 #' @export
 METHOD_COLUMN_PREFIXES <- c("elpd_", "mcse_", "k_", "k_w_", "k_F_",
                             "gap_", "bias_", "mm_", "la_isc_", "n_lp_inf_",
-                            "rel_ess_")
+                            "rel_ess_", "dcheck_ratio_")
 
 ## The default ISC configuration (METHODS.md §8.6): 64 IS points per
 ## estimate, rank-1 lattice with tent transform, 2 random-shift
@@ -395,10 +399,14 @@ METHOD_REGISTRY <- .method_registry(
     ## `gap_cvbridge` is the cross-density gap in nats,
     ## `|median(l1) - median(l2)|`. It is not a Pareto-k, so it must not
     ## have a `k_` name; see `R/est_bridge.R` §"DIAGNOSTIC CONVENTION".
-    ## `mcse_cvbridge` is the delta form, `mcse_cvbridge_lognormal` the
-    ## log-normal form of the same relative variance (a variant).
+    ## `mcse_cvbridge` is the delta form with the sample derivative
+    ## (`d_check`), `mcse_cvbridge_lognormal` the log-normal form of the
+    ## same relative variance (a variant). `dcheck_ratio_cvbridge` is
+    ## `d_check / mean(d)`; the `mean(d)` MCSE is `mcse_cvbridge *
+    ## dcheck_ratio_cvbridge`. A ratio that is NA or not positive gives an
+    ## NA MCSE ([.lb_bb_core()]).
     columns = c("elpd_cvbridge", "mcse_cvbridge", "mcse_cvbridge_lognormal",
-                "gap_cvbridge"),
+                "gap_cvbridge", "dcheck_ratio_cvbridge"),
     ## The bridge evaluates log_prob of the fold refit at both draw sets;
     ## it never reads log_lik. Hence fold_refit / slow.
     needs = "fold_refit",
@@ -419,7 +427,8 @@ METHOD_REGISTRY <- .method_registry(
     ## apply another threshold without a re-run.
     columns = c("elpd_cvbridge_mmall", "mcse_cvbridge_mmall",
                 "mcse_cvbridge_mmall_lognormal",
-                "gap_cvbridge_mmall", "mm_cvbridge_mmall_applied"),
+                "gap_cvbridge_mmall", "dcheck_ratio_cvbridge_mmall",
+                "mm_cvbridge_mmall_applied"),
     needs = "fold_refit",
     config = list(mcse_gate = 0.3, gap_wide = 50),
     cost = "slow",
@@ -856,7 +865,7 @@ METHOD_REGISTRY <- .method_registry(
     estimate = est_ref("cvbridge_int_an"),
     columns = c("elpd_cvbridge_int_an", "mcse_cvbridge_int_an",
                 "mcse_cvbridge_int_an_lognormal", "gap_cvbridge_int_an",
-                "n_lp_inf_cvbridge_int_an"),
+                "dcheck_ratio_cvbridge_int_an", "n_lp_inf_cvbridge_int_an"),
     needs = c("fold_refit", "integrated_log_lik"), requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "an"), cost = "slow", headline = FALSE,
@@ -867,7 +876,7 @@ METHOD_REGISTRY <- .method_registry(
     estimate = est_ref("cvbridge_int_qu"),
     columns = c("elpd_cvbridge_int_qu", "mcse_cvbridge_int_qu",
                 "mcse_cvbridge_int_qu_lognormal", "gap_cvbridge_int_qu",
-                "n_lp_inf_cvbridge_int_qu"),
+                "dcheck_ratio_cvbridge_int_qu", "n_lp_inf_cvbridge_int_qu"),
     needs = c("fold_refit", "integrated_log_lik"), requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "qu"), cost = "slow", headline = FALSE,
@@ -878,7 +887,7 @@ METHOD_REGISTRY <- .method_registry(
     estimate = est_ref("cvbridge_int_la"),
     columns = c("elpd_cvbridge_int_la", "mcse_cvbridge_int_la",
                 "mcse_cvbridge_int_la_lognormal", "gap_cvbridge_int_la",
-                "n_lp_inf_cvbridge_int_la"),
+                "dcheck_ratio_cvbridge_int_la", "n_lp_inf_cvbridge_int_la"),
     needs = c("fold_refit", "integrated_log_lik"), requires_program = "int",
     fold_kinds = c("loo", "logo"),
     config = list(mode = "la"), cost = "slow", headline = FALSE,
@@ -1052,7 +1061,7 @@ METHOD_REGISTRY <- .method_registry(
     ## reported value, in nats (as `gap_cvbridge`). The audit flag reads it.
     columns = c("elpd_cvbridge_marg", "mcse_cvbridge_marg",
                 "mcse_cvbridge_marg_lognormal", "gap_cvbridge_marg",
-                "mm_cvbridge_marg_applied"),
+                "dcheck_ratio_cvbridge_marg", "mm_cvbridge_marg_applied"),
     needs = "marginal_fit",
     ## Same two marginal fits as `mlbridge_marg`, bridged against each
     ## other instead of against a normal proposal.

@@ -468,6 +468,7 @@ est_cvbridge_marg <- function(ad, spec, full, fold, config, rep_id, sampling,
   ## The cross-density gap of the component that gives the reported value, as
   ## `gap_cvbridge` / `gap_cvbridge_mmall`. The audit flag reads it.
   gap <- suppressWarnings(as.numeric(bb$gap %||% NA_real_))
+  dratio <- suppressWarnings(as.numeric(bb$dcheck_ratio %||% NA_real_))
   if (isTRUE(flagged)) {
     r <- .lb_cvbridge_mmall_run(p$full, p$fold, ad,
                                mm_mode = cfg$mm_modes[1L])
@@ -478,11 +479,13 @@ est_cvbridge_marg <- function(ad, spec, full, fold, config, rep_id, sampling,
       mcse <- suppressWarnings(as.numeric(r$mcse %||% NA_real_))
       mcse_ln <- suppressWarnings(as.numeric(r$mcse_lognormal %||% NA_real_))
       gap <- suppressWarnings(as.numeric(r$gap %||% NA_real_))
+      dratio <- suppressWarnings(as.numeric(r$dcheck_ratio %||% NA_real_))
     }
   }
   .lb_assert_columns(list(elpd_cvbridge_marg = elpd, mcse_cvbridge_marg = mcse,
                           mcse_cvbridge_marg_lognormal = mcse_ln[1L],
                           gap_cvbridge_marg = gap[1L],
+                          dcheck_ratio_cvbridge_marg = dratio[1L],
                           mm_cvbridge_marg_applied = applied),
                      "cvbridge_marg")
 }

@@ -561,17 +561,36 @@ term overflows or underflows, at any gap.  `l2 = −Inf` is permitted
 (the term is 0); any other non-finite log-ratio is an error.  The
 estimate is `elpd = −(log r + l*)`, that is `log Z_full − log Z_fold`.
 
-**MCSE.**  The delta method on `r = mean(numi) / mean(deni)`, with an
-ESS correction on both sides, in the delta form of §1.4:
+**MCSE.**  The infinitesimal jackknife (IJ) of the computed estimate,
+with an ESS correction on each side, in the delta form of §1.4.  The
+estimate solves `F(r) = mean(numi) − r mean(deni) = 0`.  The sample
+derivative of `F` is
 
-    var_a = var(numi) n / ESS(numi),   var_b = var(deni) n / ESS(deni)
-    var_r = (ā² / b̄²) (var_a / ā² + var_b / b̄²) / n
-    mcse  = sqrt(var_r / r²)
+    d = −b̄ − s2 mean(numi² / e2) + s2 r mean(deni²),   e2 = exp(l2 − l*)
+
+and its expected value is `−b̄` when the two draw sets come from the
+two densities of the bridge ratio.  With `ρ = d / (−b̄)`
+(`dcheck_ratio_<id>`), the fold variance is
+
+    var_meand = (ā² / b̄²) (var(numi) / (ESS(numi) ā²)
+                           + var(deni) / (ESS(deni) b̄²))
+    mcse      = sqrt(var_meand / r²) / ρ
+
+The expected-derivative form `sqrt(var_meand / r²)` (`ρ = 1`) is the
+form of the bridgesampling error measure.  The two forms agree
+when the draw sets come from the densities of the ratio.  They differ
+when a side has other draws: moment-matched draws (`cvbridge_mmall`),
+or an approximate marginal (`cvbridge_int_la`).  `s2 r deni ≤ 1` on
+every draw, so `ρ > 0` in exact arithmetic.  A `ρ` that is not finite
+or not positive (a numerical failure) gives an NA MCSE; the bridge
+trust rule flags such a fold (§10.5).  The RSS cell total leaves out
+such a fold and counts it in `n_mcse_dropped_reps` (AUDIT.md §2.4).  The relative
+variance of each side is divided by its own draw count.
 
 The variant `mcse_<id>_lognormal` is the log-normal map of the same
-relative variance, `sqrt(log(1 + var_r / r²))`.  So
+relative variance, `sqrt(log(1 + mcse²))`.  So
 `mcse² = exp(mcse_lognormal²) − 1`.  The bridge trust rule reads the
-delta form.
+delta form.  `mlbridge_marg` (§8) keeps the expected-derivative form.
 
 **Cross-density gap.**  `gap = |median(l1) − median(l2)|`, in nats.
 It is not a Pareto k̂.  Above 50 nats ("wide") the bridge can be
@@ -591,15 +610,17 @@ not 8.
   Valid on LOO and LOGO.
 - MCSE: `mcse_cvbridge` as above.  Cell total: the bridge IJ total
   when `ij_mcse = TRUE` (§10.7), else the RSS.
-- Diagnostics: `mcse_cvbridge` and `gap_cvbridge`.  Flag: the
-  plain value is not finite, OR `mcse_cvbridge ≥ 0.3`, OR
-  `gap_cvbridge > 50`.  No bias predictor.
+- Diagnostics: `mcse_cvbridge`, `gap_cvbridge` and
+  `dcheck_ratio_cvbridge`.  Flag: the plain value is not finite, OR
+  its MCSE is not finite (this includes a fold without a `d_check`
+  MCSE: `dcheck_ratio_cvbridge` NA or not positive), OR
+  `mcse_cvbridge ≥ 0.3`, OR `gap_cvbridge > 50`.  No bias predictor.
 - Config: `ij_mcse = FALSE`, `mcse_gate = 0.3`, `gap_wide = 50`.
   Fixed: `tol = 1e-7`, `maxiter = 1000`, `gap_disjoint = 500`,
   `iter_drop_t_max = 3`.  `ij_mcse = TRUE` makes the master run every
   fold of a rep in one task.
 - Columns: `elpd_cvbridge`, `mcse_cvbridge`, `mcse_cvbridge_lognormal`,
-  `gap_cvbridge`.
+  `gap_cvbridge`, `dcheck_ratio_cvbridge`.
 
 ### 6.2 `cvbridge_mmall`
 
@@ -624,7 +645,7 @@ not 8.
 - Config: `mcse_gate = 0.3`, `gap_wide = 50`.
 - Columns: `elpd_cvbridge_mmall`, `mcse_cvbridge_mmall`,
   `mcse_cvbridge_mmall_lognormal`, `gap_cvbridge_mmall`,
-  `mm_cvbridge_mmall_applied`.
+  `dcheck_ratio_cvbridge_mmall`, `mm_cvbridge_mmall_applied`.
 
 ## 7. Brute force
 
@@ -1196,7 +1217,7 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
 - Config: `mm_modes = "mean"`, `mcse_gate = Inf`, `gap_wide = Inf`.
 - Columns: `elpd_cvbridge_marg`, `mcse_cvbridge_marg`,
   `mcse_cvbridge_marg_lognormal`, `gap_cvbridge_marg`,
-  `mm_cvbridge_marg_applied`.
+  `dcheck_ratio_cvbridge_marg`, `mm_cvbridge_marg_applied`.
 
 ### 8.13 Integrated PSIS with moment matching: `psis_mm_int_<m>`
 
@@ -1303,15 +1324,15 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
   (§8.6).  There is no `_la_isc` variant.
 - Diagnostics: `gap_<id>`, the cross-density gap (§10.5).  Flag: the
   bridge trust rule of `cvbridge` on the columns of the method: the
-  value is not finite, OR `mcse_<id> ≥ 0.3`, OR `gap_<id> > 50`.  No
-  bias predictor.
+  value or its MCSE is not finite (§10.5), OR `mcse_<id> ≥ 0.3`, OR
+  `gap_<id> > 50`.  No bias predictor.
 - Draws sidecar: the full-fit matrix is kept with `--keep-draws` (as for
   `psis_int_<m>`); the fold-refit column is kept only when
   `brute_int_<m>` runs in the same arm.
 - Config: `mode` (the mode of the id).  Not in `headline`: a sweep runs
   it only when it names it.
 - Columns: `elpd_<id>`, `mcse_<id>`, `mcse_<id>_lognormal`, `gap_<id>`,
-  `n_lp_inf_<id>`.
+  `dcheck_ratio_<id>`, `n_lp_inf_<id>`.
 
 ## 9. Composites
 
@@ -1621,11 +1642,18 @@ no column holds it.  The cell-total predictor is the sum over folds.  On cells w
 - `gap_cvbridge`: the cross-density gap in nats.  It measures the
   overlap of the two posteriors.  Above 50 the plain bridge can be
   biased even at a small MCSE.  Above 500 the method returns `NA`.
+- `dcheck_ratio_<id>`: the ratio of the sample derivative of the
+  fixed-point equation to its expected value (§6).  Near 1 when the
+  two draw sets come from the two densities of the bridge ratio.  The
+  fold MCSE is the expected-derivative MCSE divided by it.  NA or a
+  value that is not positive gives an NA fold MCSE.
 - Bridge trust rule: a fold is suspect when the plain value is
-  not finite, OR `mcse_cvbridge ≥ 0.3`, OR `gap_cvbridge > 50`.  The
-  rule is the flag of `cvbridge` and the rescue rule of `cvbridge_mm`
-  (§11.1).  Pareto k̂ values of the bridge terms are not part of the
-  rule.
+  not finite, OR its MCSE is not finite (this includes a fold without a
+  `d_check` MCSE), OR `mcse_cvbridge ≥ 0.3`, OR `gap_cvbridge > 50`.
+  The audit also flags a fold whose `dcheck_ratio_cvbridge` is NA or
+  not positive; per-rep files without the column skip that term.  The rule is the
+  flag of `cvbridge` and the rescue rule of `cvbridge_mm` (§11.1).
+  Pareto k̂ values of the bridge terms are not part of the rule.
 - Limit: the rule cannot detect an MCMC fit that stays in a wrong
   minor mode.  Both diagnostics can then look normal.
 
@@ -1756,14 +1784,16 @@ stored diagnostics with the registry thresholds.
 ### 11.1 `cvbridge_mm`
 
 - Rule: the bridge trust rule of §10.5, evaluated on the plain
-  component: the plain value is not finite, OR
+  component: the plain value or its MCSE is not finite, OR
   `mcse_cvbridge ≥ mcse_gate`, OR `gap_cvbridge > gap_wide`, with
-  `mcse_gate = 0.3` and `gap_wide = 50` (the `cvbridge` config).
+  `mcse_gate = 0.3` and
+  `gap_wide = 50` (the `cvbridge` config).
 - The worker writes the decision as `mm_cvbridge_mmall_applied`.
 - `NA` flag: rescue component.  A non-finite plain value always takes
   the rescue component.
 - Fallback without the flag: the same rule on `elpd_cvbridge`,
-  `mcse_cvbridge` and `gap_cvbridge`.
+  `mcse_cvbridge`, `gap_cvbridge` and, when present,
+  `dcheck_ratio_cvbridge`.
 - `compose_hybrids()` writes `elpd_cvbridge_mm` and
   `mm_cvbridge_mm_applied`.
 

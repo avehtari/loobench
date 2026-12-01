@@ -203,6 +203,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 #' @noRd
 .lb_bridge_err <- function(msg, gap = NA_real_, tier_gap = NA_character_)
   list(elpd = NA_real_, mcse = NA_real_, mcse_lognormal = NA_real_,
+       mcse_meand = NA_real_, dcheck_ratio = NA_real_,
        gap = gap, tier_gap = tier_gap,
        log_r = NA_real_, n_iter = 0L, converged = FALSE, error = msg,
        ess_numi = NA_real_, ess_deni = NA_real_, influence = NULL,
@@ -244,6 +245,27 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ##     `sqrt(log(1 + var_r / r^2))`. Both read only relative variances,
 ##     so they are computed on `numi` / `deni` scaled by their maxima.
 ##
+## MCSE form (`mcse_form`). The delta form divides by the expected
+## derivative of the fixed-point equation `F(r) = mean(numi) - r
+## mean(deni)`, which is `-mean(deni)`; this is `mcse_meand`. The
+## sample derivative `d` (the `d` of [.lb_bridge_influence()]) gives the
+## infinitesimal jackknife of the computed estimate. With
+## `dcheck_ratio = d / -mean(deni)`,
+##
+##   dcheck_ratio = s2 mean(numi^2 / e2) / mean(deni)
+##                + s1 mean(e1 deni^2) / mean(deni),
+##   e1 = exp(l1 - lstar),  e2 = exp(l2 - lstar),
+##
+## and the `"d_check"` MCSE is `mcse_meand / dcheck_ratio`. Both terms
+## are positive, so the ratio is positive. The two forms agree when the
+## draw sets come from the two densities of the bridge ratio (then
+## `dcheck_ratio` -> 1). The MCSE is the infinitesimal jackknife of the
+## estimate with the ESS of each side that this function uses. A ratio
+## that is not finite or not positive (a numerical failure) gives an NA
+## MCSE; the bridge trust rule flags such a fold. `mcse_form = "mean_d"`
+## reports `mcse_meand` always (the log marginal likelihood of
+## `R/bridge_normal.R`).
+##
 ## ESS. By default the ESS of each side is `posterior::ess_mean()` of the
 ## vector as one chain. `n_chains1 > 1` makes the target side (`l1`,
 ## `deni`) chain-aware: the vector is chain-major with `n_chains1`
@@ -252,7 +274,9 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## proposal that is sampled directly).
 #' @noRd
 .lb_bb_core <- function(l1, l2, cfg = list(), return_influence = FALSE,
-                        n_chains1 = 1L, iid2 = FALSE) {
+                        n_chains1 = 1L, iid2 = FALSE,
+                        mcse_form = c("d_check", "mean_d")) {
+  mcse_form <- match.arg(mcse_form)
   cfg <- .lb_bridge_config(cfg)
   l1 <- as.numeric(l1)
   l2 <- as.numeric(l2)
@@ -347,9 +371,21 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   rel_numi <- stats::var(numi_s) * length(numi_s) / ess_numi / mean(numi_s)^2
   rel_deni <- stats::var(deni_s) * length(deni_s) / ess_deni / mean(deni_s)^2
   log_ab <- lmean(log_numi) - lmean(log_deni)
-  var_logml <- exp(2 * (log_ab - lr)) * (rel_numi + rel_deni) /
-    length(numi_s)
-  if (!is.finite(var_logml) || var_logml < 0) var_logml <- NA_real_
+  ## Each side's relative variance is divided by its own draw count.
+  var_meand <- exp(2 * (log_ab - lr)) *
+    (rel_numi / length(numi_s) + rel_deni / length(deni_s))
+  if (!is.finite(var_meand) || var_meand < 0) var_meand <- NA_real_
+  ## `dcheck_ratio` on the log scale (see the header), as a sum of two
+  ## positive terms: `1 - s2 r deni = s1 e1 deni` per draw, so
+  ##   dcheck_ratio = s2 mean(e2 g^2) / mean(deni)
+  ##                + s1 mean(e1 deni^2) / mean(deni),
+  ## with `g = 1 / (s1 e2 + s2 r)` and `e1 = exp(l1 - lstar)`. A draw with
+  ## `l2 = -Inf` adds 0 to the first term.
+  lb_bar <- lmean(log_deni)
+  log_g2 <- -lae(log_s1 + l2c, log_s2 + lr)
+  dcheck_ratio <- exp(log_s2 + lmean(l2c + 2 * log_g2) - lb_bar) +
+    exp(log_s1 + lmean(l1c + 2 * log_deni) - lb_bar)
+  var_logml <- .lb_bb_var_logml(var_meand, dcheck_ratio, mcse_form)
   var_lognormal <- log1p(var_logml)
 
   ## The influence terms need `numi`, `deni` and `r` on the linear scale.
@@ -364,13 +400,28 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   }
 
   list(elpd = -log_r, mcse = sqrt(var_logml),
-       mcse_lognormal = sqrt(var_lognormal), gap = gap, tier_gap = tier_gap,
+       mcse_lognormal = sqrt(var_lognormal),
+       mcse_meand = sqrt(var_meand),
+       dcheck_ratio = if (is.finite(dcheck_ratio)) dcheck_ratio else NA_real_,
+       gap = gap, tier_gap = tier_gap,
        log_r = log_r, n_iter = iter_used,
        converged = conv,
        error = NA_character_, ess_numi = ess_numi, ess_deni = ess_deni,
        influence = influence,
        n_drop_numi = as.integer(n_drop_numi),
        n_drop_deni = as.integer(n_drop_deni))
+}
+
+## The fold variance of `log r` that `.lb_bb_core()` reports: the
+## expected-derivative variance for `mcse_form = "mean_d"`; for
+## `"d_check"`, that variance divided by `dcheck_ratio^2`, and NA when
+## the ratio is not finite or not positive.
+#' @noRd
+.lb_bb_var_logml <- function(var_meand, dcheck_ratio, mcse_form) {
+  if (identical(mcse_form, "mean_d")) return(var_meand)
+  if (isTRUE(is.finite(dcheck_ratio) && dcheck_ratio > 0))
+    return(var_meand / dcheck_ratio^2)
+  NA_real_
 }
 
 ## ESS of one bridge side for `.lb_bb_core()`: `posterior::ess_mean()`
@@ -518,7 +569,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   ## Stan raises a domain exception and the whole-matrix call fails. Such
   ## a call is repeated row by row with the exception mapped to `-Inf`
   ## ([.lb_log_density_mm()], `R/est_mm.R`, the one definition of that
-  ## mapping); [.lb_bb_core()] drops the `-Inf` rows. Any other error
+  ## mapping); in [.lb_bb_core()] such a draw adds 0 to the numerator
+  ## mean (`l2 = -Inf`); a non-finite `l1` is an error. Any other error
   ## reaches the caller. The MM direction uses these two closures and the
   ## plain direction does not, so the plain numbers do not change.
   lp_mm <- function(bundle, u) {
@@ -615,8 +667,10 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 
 ## The bridge trust rule on `{mcse_cvbridge, cross_density_gap}`, per
 ## fold: rescue to `elpd_cvbridge_mmall` when the plain bridge is not
-## finite, or `mcse_cvbridge >= 0.3`, or `cross_density_gap > 50`. A
-## Pareto-k predicate on the bridge tails is not part of it.
+## finite, or its MCSE is not finite (also an NA `d_check` MCSE, see
+## [.lb_bb_core()]), or `mcse_cvbridge >= 0.3`, or
+## `cross_density_gap > 50`. A Pareto-k predicate on the bridge tails is
+## not part of it.
 ##
 ## It reads the plain component, because the rescue decision concerns
 ## the plain bridge and not the MM one.
@@ -1120,7 +1174,9 @@ est_cvbridge <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
     elpd_cvbridge = as.numeric(r$bb$elpd),
     mcse_cvbridge = as.numeric(r$bb$mcse),
     mcse_cvbridge_lognormal = as.numeric(r$bb$mcse_lognormal %||% NA_real_),
-    gap_cvbridge = as.numeric(r$bb$gap)), "cvbridge")
+    gap_cvbridge = as.numeric(r$bb$gap),
+    dcheck_ratio_cvbridge = as.numeric(r$bb$dcheck_ratio %||% NA_real_)),
+    "cvbridge")
   if (isTRUE(cfg$ij_mcse)) {
     t_bb <- .lb_ij_fold_terms(r$bb, r$n_chains_loo)
     t_mm <- .lb_ij_fold_terms(r$mm, r$n_chains_loo)
@@ -1162,6 +1218,7 @@ est_cvbridge_mmall <- function(ad, spec, full, fold, config, rep_id, sampling,
     mcse_cvbridge_mmall_lognormal =
       as.numeric(r$mm$mcse_lognormal %||% NA_real_),
     gap_cvbridge_mmall = as.numeric(r$mm$gap),
+    dcheck_ratio_cvbridge_mmall = as.numeric(r$mm$dcheck_ratio %||% NA_real_),
     mm_cvbridge_mmall_applied = .lb_bridge_suspect(r$bb, cfg)), "cvbridge_mmall")
 }
 

@@ -304,19 +304,18 @@ est_brute_marg <- function(ad, spec, full, fold, config, rep_id,
                               sprintf("int_gq_fold%d", f), fold = fold)
   m_full <- .lb_int_full_matrix(ad, spec, full, mode, memo)
   ## A draw with a non-finite marginal (a failed quadrature or Laplace
-  ## evaluation, or `M_g = 0`) is left out of its side, as in the
-  ## integrated bridge of the legacy audit. `n_lp_inf_<id>` counts the
-  ## draws left out on both sides, so that a fold with left-out draws is
-  ## visible.
+  ## evaluation, or `M_g = 0`) is left out of its side. `n_lp_inf_<id>`
+  ## counts the draws left out on both sides, so that a fold with
+  ## left-out draws is visible.
   l1 <- -as.numeric(m_fold[, f])
   l2 <- -as.numeric(m_full[, f])
   n_drop <- sum(!is.finite(l1)) + sum(!is.finite(l2))
   bb <- .lb_bb_core(l1[is.finite(l1)], l2[is.finite(l2)], cfg)
   out <- list(as.numeric(bb$elpd), as.numeric(bb$mcse),
               as.numeric(bb$mcse_lognormal %||% NA_real_), as.numeric(bb$gap),
-              as.numeric(n_drop))
+              as.numeric(bb$dcheck_ratio %||% NA_real_), as.numeric(n_drop))
   names(out) <- sprintf(c("elpd_%s", "mcse_%s", "mcse_%s_lognormal", "gap_%s",
-                          "n_lp_inf_%s"), id)
+                          "dcheck_ratio_%s", "n_lp_inf_%s"), id)
   .lb_assert_columns(out, id)
 }
 

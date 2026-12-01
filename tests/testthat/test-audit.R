@@ -1223,6 +1223,7 @@ test_that("cvbridge_marg uses the bridge trust rule on its own columns", {
   ## The constants are those of `cvbridge`, not the `Inf` rescue
   ## thresholds.
   expect_identical(f$rule, paste0("!is.finite(elpd_cvbridge_marg) | ",
+                                  "!is.finite(mcse_cvbridge_marg) | ",
                                   "mcse_cvbridge_marg >= 0.3 | gap_cvbridge_marg > 50"))
   ## A clean bridge does not fire.
   ok <- data.frame(elpd_cvbridge_marg = -1, mcse_cvbridge_marg = 0.1,
@@ -1233,11 +1234,13 @@ test_that("cvbridge_marg uses the bridge trust rule on its own columns", {
   old <- df[, c("elpd_cvbridge_marg", "mcse_cvbridge_marg")]
   fo <- .lb_flag_rate(old, "cvbridge_marg")
   expect_equal(fo$pct, 50)
-  expect_identical(fo$rule, "!is.finite(elpd_cvbridge_marg) | mcse_cvbridge_marg >= 0.3")
+  expect_identical(fo$rule, paste0("!is.finite(elpd_cvbridge_marg) | ",
+                                   "!is.finite(mcse_cvbridge_marg) | mcse_cvbridge_marg >= 0.3"))
   ## The mlbridge_marg rule is the two-term bridge trust rule.
   ib <- data.frame(elpd_mlbridge_marg = c(-1, NA), mcse_mlbridge_marg = 0.1)
   expect_identical(.lb_flag_rate(ib, "mlbridge_marg")$rule,
-                   "!is.finite(elpd_mlbridge_marg) | mcse_mlbridge_marg >= 0.3")
+                   paste0("!is.finite(elpd_mlbridge_marg) | ",
+                          "!is.finite(mcse_mlbridge_marg) | mcse_mlbridge_marg >= 0.3"))
   expect_equal(.lb_flag_rate(ib, "mlbridge_marg")$pct, 50)
 })
 
@@ -1248,8 +1251,9 @@ test_that("cvbridge_int_<mode> uses the bridge trust rule on its own columns", {
     names(df) <- sprintf(c("elpd_%s", "mcse_%s", "gap_%s"), id)
     f <- .lb_flag_rate(df, id)
     expect_equal(f$pct, 75, info = id)
-    expect_identical(f$rule, sprintf("!is.finite(elpd_%s) | mcse_%s >= 0.3 | gap_%s > 50",
-                                     id, id, id), info = id)
+    expect_identical(f$rule, sprintf(paste0("!is.finite(elpd_%s) | !is.finite(mcse_%s) | ",
+                                            "mcse_%s >= 0.3 | gap_%s > 50"),
+                                     id, id, id, id), info = id)
     df[1L, 1L] <- -1
     df[2L, 2L] <- 0.1
     df[3L, 3L] <- 1

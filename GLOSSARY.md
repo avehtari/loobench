@@ -49,7 +49,7 @@ Conventions:
 |---|---|---|
 | **balanced mixture IS** (`mixis_bal`) | Mixture IS with component weights `alpha_j = exp(e_j - max e)`, where `e_j` is the PSIS elpd of fold `j` on the full fit. It is a second mixture fit; it does not reweight the first fit. | `R/est_mixis.R` |
 | **bridge sampling (CV bridge)** | Meng–Wong bridge sampling (Meng and Wong 1996; Gronau et al. 2017) between the draws of the full-data posterior and the draws of the fold posterior. `elpd = -(log r + lstar)`. Methods `cvbridge`, `cvbridge_mmall`, `cvbridge_marg` on the marginal model, and `cvbridge_int_<m>` on the integrated log-likelihood at the draws of the conditional fits. | `R/est_bridge.R`, `R/est_integrated_cv.R` |
-| **bridge trust rule** (suspect fold) | A CV-bridge fold is suspect when the plain estimate is not finite, `mcse_cvbridge >= 0.3`, or `gap_cvbridge > 50`. A suspect fold takes the rescue component (`cvbridge_mmall`) in `cvbridge_mm`. | `R/est_bridge.R`, `R/audit.R` |
+| **bridge trust rule** (suspect fold) | A CV-bridge fold is suspect when the plain estimate or its MCSE is not finite (this includes a fold without a `d_check` MCSE: `dcheck_ratio_cvbridge` NA or not positive), `mcse_cvbridge >= 0.3`, or `gap_cvbridge > 50`. A suspect fold takes the rescue component (`cvbridge_mmall`) in `cvbridge_mm`. | `R/est_bridge.R`, `R/audit.R` |
 | **cell** | One model × data combination, the unit of a sweep. 27 built-in cells: 8 `brms`/`loo`, 12 `brms`/`logo`, 7 `stan`/`loo`. Each is one entry of `MODEL_REGISTRY`. A user adds cells with a cells file. | `R/registry_models.R` |
 | **cells file** | An R file outside the package that assigns a list of `model_entry()` results to `cells`. `read_cells()` reads it (in the scripts: `--cells-file`). The caller passes its entries as the cell argument of `run_sweep()`, `plan_sweep()`, `build_audit()` or `check_cell()`. Inside that call `resolve_model()` finds them after the built-in cells, and a sweep sends them to its daemons in the task runtime. An id that is also a built-in id is an error. File paths in its entries are absolute or relative to the directory of the cells file. | `R/registry_user.R` |
 | **cell check** (`check_cell()`) | The checks of a cell before its first sweep, in steps: the entry, the files and program declarations, and (with `fit = TRUE`) compile, short-fit, mixture-program and integrated-program checks; plus the table of the methods that can run on the cell. It takes one cell or several. `exec/check_cell.R` runs it from the command line (`--fit`). | `R/check_cell.R` |
@@ -253,7 +253,8 @@ same arm (the truncGPD MCSE and the bias predictor of `brute_mm` and
 | `elpd_cvbridge_mmall` | CV-bridge elpd after a mean-shift transform of the draws, on every fold. | `cvbridge_mmall` |
 | `gap_cvbridge` | Cross-density gap of the plain bridge, nats. | `cvbridge` |
 | `gap_cvbridge_mmall` | Cross-density gap of the mean-MM bridge, nats. | `cvbridge_mmall` |
-| `mcse_cvbridge` | Bridge MCSE (ESS of both draw sets, delta form). | `cvbridge` |
+| `mcse_cvbridge` | Bridge MCSE (ESS of both draw sets, delta form, sample derivative `d_check`). | `cvbridge` |
+| `dcheck_ratio_cvbridge` | Sample derivative over expected derivative of the bridge fixed point; `mcse_cvbridge` is the expected-derivative MCSE divided by it. NA or not positive: NA fold MCSE, flagged. Also `dcheck_ratio_cvbridge_mmall`, `dcheck_ratio_cvbridge_marg`. | `cvbridge` |
 | `mcse_cvbridge_lognormal` | Log-normal form of the same relative variance. A variant. | `cvbridge` |
 | `mcse_cvbridge_mmall` | Bridge MCSE of the mean-MM bridge. | `cvbridge_mmall` |
 | `mcse_cvbridge_mmall_lognormal` | Log-normal variant of `mcse_cvbridge_mmall`. | `cvbridge_mmall` |
@@ -398,6 +399,7 @@ and no `marg` program.  LOO and LOGO cells.
 | `gap_<id>` | Cross-density gap of the bridge, nats. Audit flag input. | `cvbridge_int_<m>` |
 | `mcse_<id>` | Bridge MCSE. | `cvbridge_int_<m>` |
 | `mcse_<id>_lognormal` | Log-normal variant of the bridge MCSE. | `cvbridge_int_<m>` |
+| `dcheck_ratio_<id>` | Sample derivative over expected derivative of the bridge fixed point (as `dcheck_ratio_cvbridge`). | `cvbridge_int_<m>` |
 | `n_lp_inf_<id>` | Count of draws with a non-finite integrated log-likelihood, on both sides, that the bridge leaves out. | `cvbridge_int_<m>` |
 
 ### 3.11 Composite columns (added at assembly)

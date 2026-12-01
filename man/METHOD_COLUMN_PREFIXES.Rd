@@ -25,4 +25,8 @@ variance by \code{S}; the default columns divide by \verb{S relESS}.
 matching mapped to \code{-Inf} (\verb{psis_mm_int_<mode>}).
 \verb{rel_ess_truncgpd_<id>} is the relESS of a brute-force truncGPD pair:
 the default MCSE is the \verb{_sdiv} MCSE divided by its square root.
+\verb{dcheck_ratio_<id>} is the ratio of the sample derivative to the
+expected derivative of a CV bridge fixed point; the fold MCSE is the
+\code{mean(d)} form divided by it, and a value that is NA or not positive
+gives an NA fold MCSE.
 }

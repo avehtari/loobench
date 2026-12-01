@@ -90,7 +90,8 @@ stub_cvbridge <- function(state = NULL) {
     fold <- as.integer(fold)
     if (!is.null(state)) state$calls <- c(state$calls, fold)
     out <- list(elpd_cvbridge = -1 - fold, mcse_cvbridge = 0.2,
-                mcse_cvbridge_lognormal = 0.19, gap_cvbridge = 3)
+                mcse_cvbridge_lognormal = 0.19, gap_cvbridge = 3,
+                dcheck_ratio_cvbridge = 1)
     if (isTRUE(config$ij_mcse)) {
       rescued <- fold %% 2L == 1L
       sel <- ij_terms_for(if (rescued) fold + 10L else fold)
@@ -172,7 +173,8 @@ test_that("run_task resolves keywords and composites defensively", {
   mmall <- function(ad, spec, full, fold, config, rep_id, sampling, memo)
     list(elpd_cvbridge_mmall = -1.5, mcse_cvbridge_mmall = 0.1,
          mcse_cvbridge_mmall_lognormal = 0.099,
-         gap_cvbridge_mmall = 2, mm_cvbridge_mmall_applied = FALSE)
+         gap_cvbridge_mmall = 2, dcheck_ratio_cvbridge_mmall = 1,
+         mm_cvbridge_mmall_applied = FALSE)
   res <- quiet_run(run_task(SPEC, "cvbridge_mm", rep_id = 2L, fold_set = 1L,
                             out_dir = d, sampling = SAMP,
                             runtime = list(

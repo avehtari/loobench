@@ -1,6 +1,6 @@
 # loobench references
 
-Last updated: 2026-10-18
+Last updated: 2026-11-30
 
 This document says which estimator is the reference of each cell, at
 which number of posterior draws S, and how accurate each reference is.
@@ -136,6 +136,8 @@ from the two components:
 ```
 suspect = !is.finite(elpd_cvbridge) OR !is.finite(mcse_cvbridge)
           OR mcse_cvbridge >= 0.3 OR gap_cvbridge > 50
+          OR NOT (is.finite(dcheck_ratio_cvbridge)
+                  AND dcheck_ratio_cvbridge > 0)   [when the column exists]
 cvbridge_mm = if (suspect) elpd_cvbridge_mmall else elpd_cvbridge
 ```
 
