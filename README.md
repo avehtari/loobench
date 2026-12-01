@@ -6,6 +6,7 @@ Benchmark of cross-validation estimators for Bayesian leave-one-out
 This R package includes the code for the benchmarks in the paper 
  - Aki Vehtari and Florence Bockting (2026). When can we trust Bayesian
    cross-validation computation? Diagnostics and new methods.
+   [arXiv preprint arXiv:2611.41286](https://doi.org/10.48550/arXiv.2611.41286).
 
 See also [the online appendix notebook](https://users.aalto.fi/~ave/casestudies/cv_diagnostics/cv_diagnostics.html)
 
