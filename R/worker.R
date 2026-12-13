@@ -14,6 +14,8 @@
 ##
 ##   fold checkpoint  <out_dir>/<cell>_rep<NNN>_folds/fold<NNNN>.rds  1 row
 ##   IJ sidecar       <out_dir>/<cell>_rep<NNN>_ij.rds                1 list
+##   per-draw IJ      <out_dir>/<cell>_rep<NNN>_ijdraws.rds           1 list
+##                    (only with cvbridge config$ij_draws)
 ##   fitdiag sidecar  <out_dir>/<cell>_rep<NNN>_fitdiag.rds           1 list
 ##   per-rep file     <out_dir>/<cell>_rep<NNN>.rds    (assemble_per_rep)
 ##   draws sidecar    <out_dir>/<cell>_rep<NNN>_draws.rds  (assemble_per_rep,
@@ -462,6 +464,40 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
        created = Sys.time())
 }
 
+## The per-draw IJ sidecar object ([ij_draws_sidecar_path()]): per
+## method, a list keyed by fold id of the fold's per-draw record
+## (`draws` of [.lb_ij_fold_terms()]).
+##
+## A method enters only when every fold of the rep has a record. A sum
+## over folds from a subset is a plausible number with no visible sign
+## that it is wrong (the rule of `.lb_ij_total_from_terms()`). A subset
+## occurs when a fold has no influence terms (the bridge failed, or the
+## influence was not available), and when a rep resumes from checkpoints
+## of a sweep without `ij_draws`. `incomplete` names such methods with
+## their record count, for the log and for a reader of the file. NULL
+## when no method has a record.
+#' @noRd
+.lb_ij_draws_sidecar <- function(harvest, spec, rep_id, S, n_folds, folds,
+                                 n_chains_full) {
+  ids <- unique(unlist(lapply(harvest, names), use.names = FALSE))
+  recs <- list()
+  incomplete <- character(0)
+  for (id in ids) {
+    per_fold <- lapply(harvest, function(h) h[[id]]$draws)
+    per_fold <- Filter(Negate(is.null), per_fold)
+    if (!length(per_fold)) next
+    if (length(per_fold) == as.integer(n_folds)) recs[[id]] <- per_fold
+    else incomplete <- c(incomplete, sprintf("%s %d/%d folds", id,
+                                             length(per_fold),
+                                             as.integer(n_folds)))
+  }
+  if (!length(recs) && !length(incomplete)) return(NULL)
+  list(cell = spec$id, rep_id = as.integer(rep_id), S = as.integer(S),
+       n_folds = as.integer(n_folds), folds = as.integer(folds),
+       n_chains_full = as.integer(n_chains_full), methods = recs,
+       incomplete = incomplete, created = Sys.time())
+}
+
 # ── The rep-level mixture fit diagnostics ──────────────────────────────
 
 ## One number for a log line, or "NA".
@@ -766,7 +802,10 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
 #' `<out_dir>/<cell>_rep<NNN>_ij.rds`, only when no fold failed: the
 #' total needs every fold, and the requeued task writes it after its
 #' resume has harvested the stored terms. See `.lb_ij_fold_terms()` in
-#' `R/est_bridge.R`.
+#' `R/est_bridge.R`. When `cvbridge` runs with `config$ij_draws = TRUE`,
+#' the per-draw vectors of these terms go to
+#' `<out_dir>/<cell>_rep<NNN>_ijdraws.rds` ([ij_draws_sidecar_path()])
+#' at the same point.
 #'
 #' # The fit-diagnostic sidecar
 #'
@@ -1019,6 +1058,26 @@ run_task <- function(spec, methods, rep_id, fold_set, out_dir, sampling,
              rep_id, r$method,
              if (is.finite(r$ij_total_mcse)) sprintf("%.6g", r$ij_total_mcse)
              else "NA", r$n_fold_ij, r$n_folds, r$note)
+    ## The per-draw IJ sidecar (`config$ij_draws`), from the same
+    ## harvest. A failure gives a log line and does not fail the task;
+    ## the sweep summary counts the files.
+    tryCatch({
+      sd <- .lb_ij_draws_sidecar(harvest, spec, rep_id, S, nf, fold_set,
+                                 n_chains_full)
+      if (length(sd$incomplete))
+        lb_log(paste0("[task] %s rep %d ijdraws: left out, records missing ",
+                      "(a fold without influence terms, or checkpoints ",
+                      "without ij_draws): %s"),
+               spec$id, rep_id, paste(sd$incomplete, collapse = ", "))
+      if (length(sd$methods)) {
+        safe_saveRDS(sd, ij_draws_sidecar_path(out_dir, spec, rep_id))
+        lb_log("[task] %s rep %d ijdraws: %s", spec$id, rep_id,
+               paste(sprintf("%s %d/%d folds", names(sd$methods),
+                             lengths(sd$methods), nf), collapse = ", "))
+      }
+    }, error = function(e)
+         lb_log("[task] %s rep %d: the per-draw IJ sidecar was not written (%s)",
+                spec$id, rep_id, conditionMessage(e)))
   }
 
   ## The fit-diagnostic sidecar, written at the same point as the IJ
@@ -1091,8 +1150,9 @@ run_task <- function(spec, methods, rep_id, fold_set, out_dir, sampling,
 #'   cells write 1000 folds x 100 reps, and a scratch file system can
 #'   have an inode quota of about 1 M. The prune never deletes the only copy of the
 #'   work. The sidecars `<cell>_rep<NNN>_ij.rds`,
-#'   `<cell>_rep<NNN>_fitdiag.rds` and `<cell>_rep<NNN>_draws.rds` are
-#'   next to the directory, not in it, and stay after the prune.
+#'   `<cell>_rep<NNN>_ijdraws.rds`, `<cell>_rep<NNN>_fitdiag.rds` and
+#'   `<cell>_rep<NNN>_draws.rds` are next to the directory, not in it,
+#'   and stay after the prune.
 #' @param keep_draws Write the draws sidecar ([draws_sidecar_path()])
 #'   from the `"draws"` attributes of the fold checkpoints (a sweep with
 #'   `keep_draws = TRUE`). If the sidecar cannot be written (a fold has no

@@ -591,6 +591,82 @@ test_that("a failed fold leaves no IJ sidecar; the requeued task writes it", {
   expect_equal(side$terms$cvbridge$n_fold_ij, 3L)
 })
 
+## `stub_cvbridge()` plus the per-draw record of `config$ij_draws`, as
+## `est_cvbridge()` attaches it: on the two components, not on the
+## composite.
+stub_cvbridge_draws <- function(state = NULL) {
+  base <- stub_cvbridge(state)
+  function(ad, spec, full, fold, config, rep_id, sampling, memo) {
+    out <- base(ad, spec, full, fold, config, rep_id, sampling, memo)
+    if (isTRUE(config$ij_mcse) && isTRUE(config$ij_draws)) {
+      tm <- attr(out, "ij_terms")
+      f <- as.integer(fold)
+      for (id in c("cvbridge", "cvbridge_mmall"))
+        tm[[id]]$draws <- list(l1 = rep(-f, 50), l2 = rep(-f, 200),
+                               n_chains_loo = 4L,
+                               delta = if (id == "cvbridge_mmall") c(f, 0))
+      attr(out, "ij_terms") <- tm
+    }
+    out
+  }
+}
+
+test_that("config$ij_draws writes the per-draw IJ sidecar, also on resume", {
+  d <- new_tempdir()
+  rt <- ij_runtime(new_state())
+  rt$estimators$cvbridge <- stub_cvbridge_draws()
+  ## Without the key: the IJ sidecar only.
+  quiet_run(run_task(SPEC, "cvbridge", 1L, 1:3, d, SAMP, runtime = rt))
+  expect_true(file.exists(ij_sidecar_path(d, SPEC, 1L)))
+  expect_false(file.exists(ij_draws_sidecar_path(d, SPEC, 1L)))
+
+  d2 <- new_tempdir()
+  rt$config$cvbridge$ij_draws <- TRUE
+  quiet_run(run_task(SPEC, "cvbridge", 1L, 1:3, d2, SAMP, runtime = rt))
+  p <- ij_draws_sidecar_path(d2, SPEC, 1L)
+  expect_identical(basename(p), "sleep_rep001_ijdraws.rds")
+  sd <- readRDS(p)
+  expect_equal(sd$cell, "sleep")
+  expect_equal(sd$n_folds, 3L)
+  expect_equal(sd$n_chains_full, 4L)
+  ## The composite copy is left out.
+  expect_identical(names(sd$methods), c("cvbridge", "cvbridge_mmall"))
+  expect_identical(names(sd$methods$cvbridge), c("1", "2", "3"))
+  r2 <- sd$methods$cvbridge_mmall[["2"]]
+  expect_identical(names(r2), c("l1", "l2", "n_chains_loo", "delta"))
+  expect_identical(r2$l2, rep(-2L, 200))
+  expect_identical(r2$delta, c(2, 0))
+  expect_length(sd$incomplete, 0L)
+  expect_null(sd$methods$cvbridge[["2"]]$delta)
+  ## The IJ totals do not change with the key.
+  expect_equal(readRDS(ij_sidecar_path(d2, SPEC, 1L))$terms$cvbridge$ij_total_mcse,
+               readRDS(ij_sidecar_path(d, SPEC, 1L))$terms$cvbridge$ij_total_mcse)
+
+  ## A resumed task builds the same file from the checkpoints.
+  unlink(p)
+  st <- new_state()
+  rt$estimators$cvbridge <- stub_cvbridge_draws(st)
+  quiet_run(run_task(SPEC, "cvbridge", 1L, 1:3, d2, SAMP, runtime = rt))
+  expect_length(st$calls, 0L)
+  sd2 <- readRDS(p)
+  expect_identical(sd2$methods, sd$methods)
+
+  ## A rep that resumes from checkpoints without records (the first
+  ## run, without the key) gets no file: a subset of folds is refused.
+  unlink(fold_ckpt_path(d, SPEC, 1L, 2L))
+  st3 <- new_state()
+  rt$estimators$cvbridge <- stub_cvbridge_draws(st3)
+  quiet_run(run_task(SPEC, "cvbridge", 1L, 1:3, d, SAMP, runtime = rt))
+  expect_equal(st3$calls, 2L)
+  expect_true(file.exists(ij_sidecar_path(d, SPEC, 1L)))
+  expect_false(file.exists(ij_draws_sidecar_path(d, SPEC, 1L)))
+  part <- .lb_ij_draws_sidecar(
+    list(`1` = NULL, `2` = list(cvbridge = list(draws = list(l1 = 1)))),
+    SPEC, 1L, 200L, 2L, 1:2, 4L)
+  expect_length(part$methods, 0L)
+  expect_identical(part$incomplete, "cvbridge 1/2 folds")
+})
+
 test_that("a partial set of IJ terms gives NA, not a plausible number", {
   rec <- .lb_ij_total_from_terms(list(ij_terms_for(1L), NULL, NULL), 3L, 4L)
   expect_false(rec$complete)

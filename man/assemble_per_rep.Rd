@@ -37,8 +37,9 @@ why. This saves inodes on the cluster file system: the largest
 cells write 1000 folds x 100 reps, and a scratch file system can
 have an inode quota of about 1 M. The prune never deletes the only copy of the
 work. The sidecars \verb{<cell>_rep<NNN>_ij.rds},
-\verb{<cell>_rep<NNN>_fitdiag.rds} and \verb{<cell>_rep<NNN>_draws.rds} are
-next to the directory, not in it, and stay after the prune.}
+\verb{<cell>_rep<NNN>_ijdraws.rds}, \verb{<cell>_rep<NNN>_fitdiag.rds} and
+\verb{<cell>_rep<NNN>_draws.rds} are next to the directory, not in it,
+and stay after the prune.}
 
 \item{keep_draws}{Write the draws sidecar (\code{\link[=draws_sidecar_path]{draws_sidecar_path()}})
 from the \code{"draws"} attributes of the fold checkpoints (a sweep with

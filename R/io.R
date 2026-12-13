@@ -178,6 +178,47 @@ ij_sidecar_path <- function(dir, spec, rep_id) {
   file.path(dir, sprintf("%s_rep%03d_ij.rds", spec$id, as.integer(rep_id)))
 }
 
+#' Path of one rep's per-draw IJ sidecar
+#'
+#' `<dir>/<cell>_rep<NNN>_ijdraws.rds`, next to the IJ sidecar
+#' ([ij_sidecar_path()]). `run_task()` writes it when `cvbridge` runs
+#' with `config$ij_mcse = TRUE` and `config$ij_draws = TRUE`
+#' (`R/worker.R`). It holds, per component (`cvbridge`,
+#' `cvbridge_mmall`) and per fold, the log-ratio inputs of the bridge:
+#' `l1` at the refit draws (chain-major) and `l2` at the full-fit draws,
+#' the refit chain count `n_chains_loo` and, for the MM component, the
+#' mean shift `delta`. `l2` can hold `-Inf` (an MM draw on a parameter
+#' boundary). The bridge on `l1` and `l2` with the default configuration
+#' gives the IJ influence vectors again. With these, a diagnostic of the
+#' influence terms (an ESS, a Pareto k, batch means at a fixed shift)
+#' needs no new fit. The variance that comes from the estimate of
+#' `delta` needs new model evaluations.
+#'
+#' A component enters only when every fold of the rep has its record;
+#' `incomplete` names a component that is left out. A fold without
+#' influence terms (the bridge failed, or the influence was not
+#' available) and a resume from checkpoints of a sweep without
+#' `ij_draws` both leave a component out. A rep that is already
+#' assembled gets no file. Check `names(methods)` before use.
+#'
+#' Size: about `32 S` bytes per fold (two components, two vectors of
+#' about `S` doubles), for example 17 MB per rep for 133 folds at
+#' `S = 4000`. The fold checkpoints hold the same records until the
+#' prune, or permanently with `--keep-ckpts`.
+#'
+#' One definition of the name: the writer, the counter and the tests all
+#' call this function.
+#'
+#' @inheritParams fold_ckpt_path
+#' @return A file path.
+#' @export
+#' @examples
+#' ij_draws_sidecar_path("refs_loobench/sleep/S4000", list(id = "sleep"), 7)
+ij_draws_sidecar_path <- function(dir, spec, rep_id) {
+  file.path(dir, sprintf("%s_rep%03d_ijdraws.rds", spec$id,
+                         as.integer(rep_id)))
+}
+
 #' Path of one rep's mixture fit-diagnostic sidecar
 #'
 #' `<dir>/<cell>_rep<NNN>_fitdiag.rds`, next to the per-rep file, the IJ

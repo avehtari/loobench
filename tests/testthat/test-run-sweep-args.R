@@ -555,6 +555,40 @@ test_that("--ij-mcse sets the flag and the cvbridge config patch", {
   expect_null(lb_sweep_env$lb_ij_config(NULL, FALSE))
 })
 
+test_that("ij_draws without ij_mcse stops the launch", {
+  chk <- lb_sweep_env$lb_check_ij_draws
+  a <- parse_args(c("--models", "sleep", "--methods", "cvbridge",
+                    "--config", "cvbridge.ij_draws=TRUE", "--site", "local"))
+  expect_identical(a$config$cvbridge$ij_draws, TRUE)
+  expect_error(chk(a$config, a$ij_mcse), "cvbridge: ij_draws = TRUE needs")
+  ## `--ij-mcse` or `<id>.ij_mcse=TRUE` gives the IJ terms.
+  b <- parse_args(c("--models", "sleep", "--methods", "cvbridge",
+                    "--config", "cvbridge.ij_draws=TRUE", "--ij-mcse"))
+  expect_identical(chk(b$config, b$ij_mcse), b$config)
+  expect_silent(chk(list(cvbridge = list(ij_draws = TRUE, ij_mcse = TRUE)),
+                    FALSE))
+  expect_silent(chk(NULL, FALSE))
+  ## The sweep body runs the check before it plans or writes anything.
+  expect_error(.lb_run_sweep_args(a), "ij_draws = TRUE needs")
+})
+
+test_that("the summary reports the per-draw IJ sidecars", {
+  rep <- .lb_ijdraws_report
+  ## No cell with the key: no line.
+  expect_identical(rep(0L, 0L, 0L, TRUE, character(0)),
+                   list(lines = character(0), violation = FALSE))
+  ok <- rep(4L, 4L, 2L, TRUE, "cvbridge")
+  expect_identical(ok$lines, "[schema] ijdraws_sidecars = 4/4 over 2 cell(s)")
+  expect_false(ok$violation)
+  ## A missing file: a violation in --test, a warning in a sweep.
+  t <- rep(1L, 2L, 1L, TRUE, "cvbridge")
+  expect_true(t$violation)
+  expect_match(t$lines[[2L]], "VIOLATION: the --test found 1 of 2", fixed = TRUE)
+  s <- rep(1L, 2L, 1L, FALSE, "cvbridge")
+  expect_false(s$violation)
+  expect_match(s$lines[[2L]], "^WARNING: 1 rep\\(s\\) have no per-draw IJ")
+})
+
 test_that("--ij-mcse plans one task per rep and ignores --batch-size", {
   a <- plan_args(c("--models", "sleep", "--methods", "cvbridge", "--reps", "2",
                    "--ij-mcse"))

@@ -84,7 +84,10 @@ fit. After the loop the per-fold IJ terms are combined into
 \verb{<out_dir>/<cell>_rep<NNN>_ij.rds}, only when no fold failed: the
 total needs every fold, and the requeued task writes it after its
 resume has harvested the stored terms. See \code{.lb_ij_fold_terms()} in
-\code{R/est_bridge.R}.
+\code{R/est_bridge.R}. When \code{cvbridge} runs with \code{config$ij_draws = TRUE},
+the per-draw vectors of these terms go to
+\verb{<out_dir>/<cell>_rep<NNN>_ijdraws.rds} (\code{\link[=ij_draws_sidecar_path]{ij_draws_sidecar_path()}})
+at the same point.
 }
 
 \section{The fit-diagnostic sidecar}{

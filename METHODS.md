@@ -621,10 +621,13 @@ not 8.
   its MCSE is not finite (this includes a fold without a `d_check`
   MCSE: `dcheck_ratio_cvbridge` NA or not positive), OR
   `mcse_cvbridge ≥ 0.3`, OR `gap_cvbridge > 50`.  No bias predictor.
-- Config: `ij_mcse = FALSE`, `mcse_gate = 0.3`, `gap_wide = 50`.
-  Fixed: `tol = 1e-7`, `maxiter = 1000`, `gap_disjoint = 500`,
-  `iter_drop_t_max = 3`.  `ij_mcse = TRUE` makes the master run every
-  fold of a rep in one task.
+- Config: `ij_mcse = FALSE`, `ij_draws = FALSE`, `mcse_gate = 0.3`,
+  `gap_wide = 50`.  Fixed: `tol = 1e-7`, `maxiter = 1000`,
+  `gap_disjoint = 500`, `iter_drop_t_max = 3`.  `ij_mcse = TRUE` makes
+  the master run every fold of a rep in one task.  `ij_draws = TRUE`
+  needs `ij_mcse = TRUE`; it writes the per-draw IJ sidecar
+  `<cell>_rep<NNN>_ijdraws.rds` with the bridge inputs of `cvbridge`
+  and `cvbridge_mmall` (`AUDIT.md`).
 - Columns: `elpd_cvbridge`, `mcse_cvbridge`, `mcse_cvbridge_lognormal`,
   `gap_cvbridge`, `dcheck_ratio_cvbridge`, `mcse_cvbridge_ijfold`.
 

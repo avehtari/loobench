@@ -457,6 +457,33 @@ lb_ij_config <- function(config = NULL, on = TRUE) {
   utils::modifyList(config %||% list(), patch)
 }
 
+## Stop a launch with `ij_draws = TRUE` and without the IJ terms
+##
+## The per-draw IJ sidecar holds the vectors of the IJ terms, so a method
+## with `ij_draws = TRUE` needs `ij_mcse = TRUE` (`--ij-mcse`, or
+## `--config <id>.ij_mcse=TRUE`). Without it the sweep would run and
+## write no sidecar.
+##
+## @param config `runtime$config` before the `--ij-mcse` patch.
+## @param ij_mcse is `--ij-mcse` in force?
+## @return `config`, invisibly.
+lb_check_ij_draws <- function(config, ij_mcse) {
+  cfg <- lb_ij_config(config, ij_mcse) %||% list()
+  ## The registry config of the method, with the patch on top, as the
+  ## worker merges it (`.lb_task_entries()`).
+  bad <- names(cfg)[vapply(names(cfg), function(id) {
+    x <- cfg[[id]]
+    if (!is.list(x)) return(FALSE)
+    x <- utils::modifyList(.lb_find_method(id)$config %||% list(), x)
+    isTRUE(x$ij_draws) && !isTRUE(x$ij_mcse)
+  }, logical(1))]
+  if (length(bad))
+    stop(sprintf(paste0("run_sweep: %s: ij_draws = TRUE needs ij_mcse = TRUE ",
+                        "(--ij-mcse, or --config <id>.ij_mcse=TRUE)"),
+                 paste(bad, collapse = ", ")), call. = FALSE)
+  invisible(config)
+}
+
 ## Parse `--config`: method settings for one sweep
 ##
 ## `"<method>.<key>=<value>[,<method>.<key>=<value>...]"` becomes the

@@ -117,6 +117,17 @@ An arm holds these files:
   cell-total MCSE of the bridge methods, and of `psis_mm`,
   `psis_mm_int_<m>` and `cvbridge_int_<m>` from a sweep with
   `config$ij_mcse = TRUE` (§2.4).
+- `<cell>_rep<NNN>_ijdraws.rds`: the per-draw IJ sidecar, optional.  A
+  sweep that runs `cvbridge` with `config$ij_mcse = TRUE` and
+  `config$ij_draws = TRUE` writes it.  It holds, per component
+  (`cvbridge`, `cvbridge_mmall`) and per fold, the log-ratio inputs
+  `l1` and `l2` of the bridge (`l2` can hold `-Inf`), the refit chain
+  count and the mean shift `delta` of the MM component.  The bridge on
+  `l1` and `l2` gives the IJ influence vectors again.  A component
+  enters only when every fold has its record; the element `incomplete`
+  names a component that is left out (a fold without influence terms).
+  Check the component names before use.  Size: about `32 S` bytes per
+  fold.  The audit does not read it.
 - `<cell>_rep<NNN>_draws.rds`: the draws sidecar, optional.  A sweep
   with `--keep-draws` writes it.  It holds the per-draw held-out
   log-likelihood of every fold at the full-fit draws and, where `brute`

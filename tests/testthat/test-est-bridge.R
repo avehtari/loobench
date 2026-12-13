@@ -445,6 +445,62 @@ test_that("the cvbridge_mm IJ terms follow the bridge trust rule", {
   expect_null(resc$tm$cvbridge$rescued)
 })
 
+test_that("config$ij_draws keeps the per-draw record of both components", {
+  p <- lb_pair(S = 400L)
+  full <- lb_norm_bundle(p$full)
+  fold <- lb_norm_bundle(p$fold, target = 1L)
+  ad <- lb_pair_adapter(fold)
+  spec <- resolve_model("sleep")
+  run <- function(cfg)
+    est_cvbridge(ad, spec, full, 1L, cfg, 1L, lb_sampling4, memo_new())
+  base <- run(list(ij_mcse = TRUE))
+  on <- run(list(ij_mcse = TRUE, ij_draws = TRUE))
+  tb <- attr(base, "ij_terms")
+  tm <- attr(on, "ij_terms")
+  ## Without the key there is no record.
+  expect_null(tb$cvbridge$draws)
+  expect_null(tb$cvbridge_mmall$draws)
+  ## The columns and the terms of the total do not change.
+  expect_equal(unclass(on), unclass(base), ignore_attr = TRUE)
+  for (id in names(tm))
+    expect_identical(tm[[id]][c("L2", "l1ss")], tb[[id]][c("L2", "l1ss")])
+  ## The composite is a copy of one component and keeps no record.
+  expect_null(tm$cvbridge_mm$draws)
+  for (id in c("cvbridge", "cvbridge_mmall")) {
+    d <- tm[[id]]$draws
+    expect_identical(names(d), c("l1", "l2", "n_chains_loo", "delta"))
+    expect_length(d$l1, 400L)
+    expect_length(d$l2, 400L)
+    expect_identical(d$n_chains_loo, 4L)
+    ## The inputs give the terms again: a reader can recompute them.
+    re <- .lb_ij_fold_terms(.lb_bb_core(d$l1, d$l2, return_influence = TRUE),
+                            d$n_chains_loo)
+    expect_equal(re$L2, tm[[id]]$L2, tolerance = 1e-12)
+    expect_equal(re$l1ss, tm[[id]]$l1ss, tolerance = 1e-12)
+  }
+  ## The plain component has no shift; the MM component has one per
+  ## unconstrained parameter.
+  expect_null(tm$cvbridge$draws$delta)
+  expect_length(tm$cvbridge_mmall$draws$delta, ncol(ad$unconstrain(full)))
+  expect_false(identical(tm$cvbridge$draws$l2, tm$cvbridge_mmall$draws$l2))
+})
+
+test_that(".lb_ij_fold_terms keeps the record only on request", {
+  set.seed(58L)
+  l1 <- stats::rnorm(300, 1, 0.5)
+  l2 <- stats::rnorm(500, -1, 0.6)
+  r <- .lb_bb_core(l1, l2, return_influence = TRUE)
+  off <- .lb_ij_fold_terms(r, 2L)
+  on <- .lb_ij_fold_terms(r, 2L, draws = TRUE)
+  expect_identical(names(off), c("L2", "l1ss"))
+  expect_identical(on[c("L2", "l1ss")], off)
+  expect_identical(on$draws$l1, l1)
+  expect_identical(on$draws$l2, l2)
+  expect_identical(on$draws$n_chains_loo, 2L)
+  expect_null(on$draws$delta)
+  expect_null(.lb_ij_fold_terms(.lb_bridge_err("x"), 2L, draws = TRUE))
+})
+
 # ── 5. brute: the sleep fixture ──────────────────────────────────
 
 ## `fixture_path()` defaults to `tests/fixtures`, which is relative to

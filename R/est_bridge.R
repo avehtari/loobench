@@ -135,10 +135,13 @@
 ## iteration; `gap_wide` and `gap_disjoint` are the Layer-1 overlap
 ## thresholds; `iter_drop_t_max` is the Layer-2 robust-mean window;
 ## `mcse_gate` is the MCSE threshold of the per-fold rescue (0.3).
+## `ij_draws` keeps the per-draw vectors of the IJ terms
+## ([.lb_ij_fold_terms()]); it needs `ij_mcse = TRUE`.
 LB_BRIDGE_DEFAULTS <- list(tol = 1e-7, maxiter = 1000L,
                            gap_wide = 50, gap_disjoint = 500,
                            iter_drop_t_max = 3L,
-                           mcse_gate = 0.3, ij_mcse = FALSE)
+                           mcse_gate = 0.3, ij_mcse = FALSE,
+                           ij_draws = FALSE)
 
 ## Brute-force defaults. `bias_gate` and `k_gate` are the two constants
 ## of the moment-matching trigger (see "THE MOMENT-MATCHING TRIGGER" in
@@ -397,6 +400,12 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
     if (mean(numi) > 0 && mean(deni) > 0)
       influence <- .lb_bridge_influence(numi, deni, l2, lstar, s1, s2,
                                         exp(lr), s_full, s_loo)
+    ## The two log-ratio inputs, for the per-draw IJ record
+    ## (`ij_draws`, [.lb_ij_fold_terms()]).
+    if (!is.null(influence)) {
+      influence$l1 <- l1
+      influence$l2 <- l2
+    }
   }
 
   list(elpd = -log_r, mcse = sqrt(var_logml),
@@ -493,18 +502,36 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 #' `config$ij_mcse = TRUE`). A total built from a subset is a plausible
 #' number with no visible sign that it is wrong.
 #'
+#' With `draws = TRUE` the list also has the element `draws`, the
+#' per-draw record of the fold: the log-ratio inputs `l1` (refit draws,
+#' chain-major) and `l2` (full-fit draws, the index of `L2`) of
+#' `.lb_bb_core()`, `n_chains_loo`, and the MM shift `delta` when the
+#' component has one. `l2` can hold `-Inf` (an MM draw on a parameter
+#' boundary). The influences are not stored:
+#' `.lb_bb_core(l1, l2, return_influence = TRUE)` with the default
+#' configuration gives `L1` and `L2` again. `run_task()` writes these
+#' records to the per-draw IJ sidecar ([ij_draws_sidecar_path()]). The
+#' assembly reads `L2` and `l1ss` only.
+#'
 #' @param bridge one component of [.lb_bridge_fold()], i.e. a
 #'   `.lb_bb_core()` result computed with `return_influence = TRUE`.
 #' @param n_chains_loo chain count of the FOLD refit.
-#' @return list with `L2` and `l1ss`, or `NULL` when the component has no
-#'   influence (the bridge failed, or the influence was not requested).
+#' @param draws keep the per-draw record (`config$ij_draws`).
+#' @return list with `L2` and `l1ss` (and `draws`), or `NULL` when the
+#'   component has no influence (the bridge failed, or the influence was
+#'   not requested).
 #' @noRd
-.lb_ij_fold_terms <- function(bridge, n_chains_loo = 4L) {
+.lb_ij_fold_terms <- function(bridge, n_chains_loo = 4L, draws = FALSE) {
   inf <- bridge$influence %||% NULL
   if (is.null(inf) || is.null(inf$L1) || is.null(inf$L2)) return(NULL)
   r1 <- .lb_ij_reff(inf$L1, n_chains_loo)
   if (!is.finite(r1) || r1 <= 0) r1 <- 1
-  list(L2 = inf$L2, l1ss = sum(inf$L1^2) / r1)
+  out <- list(L2 = inf$L2, l1ss = sum(inf$L1^2) / r1)
+  if (isTRUE(draws))
+    out$draws <- list(l1 = inf$l1, l2 = inf$l2,
+                      n_chains_loo = as.integer(n_chains_loo),
+                      delta = bridge$delta)
+  out
 }
 
 ## The fold IJ MCSE of one bridge component (`mcse_<id>_ijfold`): the IJ
@@ -635,6 +662,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
                    return_influence = return_influence)
   r$delta_norm <- tr$delta_norm
   r$delta_max <- tr$delta_max
+  r$delta <- tr$delta
   r
 }
 
@@ -1200,8 +1228,11 @@ est_cvbridge <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
                                             r$n_chains_full)),
     "cvbridge")
   if (isTRUE(cfg$ij_mcse)) {
-    t_bb <- .lb_ij_fold_terms(r$bb, r$n_chains_loo)
-    t_mm <- .lb_ij_fold_terms(r$mm, r$n_chains_loo)
+    ## `ij_draws`: the two components keep the per-draw record; the
+    ## composite is a copy of one of them, so its copy drops it.
+    keep <- isTRUE(cfg$ij_draws)
+    t_bb <- .lb_ij_fold_terms(r$bb, r$n_chains_loo, draws = keep)
+    t_mm <- .lb_ij_fold_terms(r$mm, r$n_chains_loo, draws = keep)
     ## The `cvbridge_mm` composite takes, per fold, the terms of the
     ## component that [.lb_bridge_suspect()] selects, and the `rescued`
     ## field records that choice. The choice equals the
@@ -1212,7 +1243,10 @@ est_cvbridge <- function(ad, spec, full, fold, config, rep_id, sampling, memo) {
     ## `R/audit.R`).
     rescued <- .lb_bridge_suspect(r$bb, cfg)
     t_sel <- if (rescued) t_mm else t_bb
-    if (!is.null(t_sel)) t_sel$rescued <- rescued
+    if (!is.null(t_sel)) {
+      t_sel$rescued <- rescued
+      t_sel$draws <- NULL
+    }
     attr(out, "ij_terms") <- list(cvbridge = t_bb, cvbridge_mmall = t_mm,
                                   cvbridge_mm = t_sel)
   }

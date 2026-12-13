@@ -414,11 +414,14 @@ METHOD_REGISTRY <- .method_registry(
     ## it never reads log_lik. Hence fold_refit / slow.
     needs = "fold_refit",
     ## ij_mcse = TRUE adds the IJ cell-total MCSE and requires
-    ## `needs = "all_folds"` (one task per rep).
+    ## `needs = "all_folds"` (one task per rep). ij_draws = TRUE (with
+    ## ij_mcse = TRUE) also writes the per-draw IJ sidecar
+    ## ([ij_draws_sidecar_path()]) of `cvbridge` and `cvbridge_mmall`.
     ## mcse_gate / gap_wide: the thresholds of the bridge trust rule of
     ## the reference policy: a fold is "suspect" when the plain bridge is
     ## not finite, mcse >= mcse_gate, or the cross-density gap > gap_wide.
-    config = list(ij_mcse = FALSE, mcse_gate = 0.3, gap_wide = 50),
+    config = list(ij_mcse = FALSE, ij_draws = FALSE, mcse_gate = 0.3,
+                  gap_wide = 50),
     cost = "slow",
     description = "CV bridge sampling between full and fold posterior"),
 

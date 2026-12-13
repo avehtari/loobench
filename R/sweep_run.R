@@ -5,6 +5,32 @@
 ## the argument list of `parse_sweep_args()` and returns an
 ## `lb_sweep_result`; `exec/run_sweep.R` turns that into an exit status.
 
+## The summary lines of the per-draw IJ sidecar (`ij_draws = TRUE`).
+## Pure, so the tests call it. `found` files of `expected` over `n_cells`
+## cells. A missing file is a schema violation in `--test` and a warning
+## otherwise. No line when no cell runs such a method.
+#' @noRd
+.lb_ijdraws_report <- function(found, expected, n_cells, test, ids) {
+  out <- list(lines = character(0), violation = FALSE)
+  if (n_cells < 1L) return(out)
+  out$lines <- sprintf("[schema] ijdraws_sidecars = %d/%d over %d cell(s)",
+                       found, expected, n_cells)
+  if (found >= expected) return(out)
+  hint <- "see the daemon log (\"ijdraws: left out\" or \"was not written\")"
+  if (isTRUE(test)) {
+    out$lines <- c(out$lines, sprintf(paste0(
+      "[schema] VIOLATION: the --test found %d of %d per-draw IJ ",
+      "sidecar(s) (_ijdraws.rds) for %s; %s."), found, expected,
+      paste(ids, collapse = ", "), hint))
+    out$violation <- TRUE
+  } else {
+    out$lines <- c(out$lines, sprintf(
+      "WARNING: %d rep(s) have no per-draw IJ sidecar; %s.",
+      expected - found, hint))
+  }
+  out
+}
+
 ## @param args the list of `parse_sweep_args()`.
 ## @param pkg_dir package source directory; the daemons load it.
 ## @param dev result of `lb_load_dev_deps()`, for the banner.
@@ -16,6 +42,7 @@
   ## (`.lb_login_node_site_msg()`, R/sweep_cli.R).
   msg <- .lb_login_node_site_msg(args$site, args$site_source)
   if (!is.null(msg)) stop(sprintf("run_sweep: %s", msg), call. = FALSE)
+  lb_check_ij_draws(args$config, args$ij_mcse)
   if (!is.na(args$cmdstan) && nzchar(args$cmdstan))
     cmdstanr::set_cmdstan_path(args$cmdstan)
 
@@ -441,6 +468,14 @@
   }, unique(unlist(lapply(plan$cells, `[[`, "methods"))))
   ij_on <- length(ij_ids) > 0L
   n_ij_cells <- 0L      # cells where an IJ method resolves
+  ## The IJ methods that also write the per-draw IJ sidecar (`ij_draws`).
+  ijd_ids <- Filter(function(id) {
+    cf <- .lb_find_method(id)$config %||% list()
+    if (is.list(cfg_run[[id]])) cf <- utils::modifyList(cf, cfg_run[[id]])
+    isTRUE(cf$ij_draws)
+  }, ij_ids)
+  ijd_total <- 0L       # per-draw IJ sidecars found, over every cell
+  n_ijd_cells <- 0L     # cells where such a method resolves
   for (cl in plan$cells) {
     d <- dirs[[cl$id]]
     ## A rep is done only with a per-rep file of the right row count and
@@ -480,6 +515,14 @@
       ij_missing <- ij_missing + sum(have & !has_ij)
       lb_log("%-22s %10s ij_sidecars = %d/%d", cl$id, "", sum(has_ij),
              length(rep_ids))
+      if (length(intersect(ijd_ids, cl$methods))) {
+        n_ijd_cells <- n_ijd_cells + 1L
+        n_d <- sum(vapply(rep_ids, function(r)
+          file.exists(ij_draws_sidecar_path(d, cl$spec, r)), logical(1)))
+        ijd_total <- ijd_total + n_d
+        lb_log("%-22s %10s ijdraws_sidecars = %d/%d", cl$id, "", n_d,
+               length(rep_ids))
+      }
     }
   }
 
@@ -523,6 +566,11 @@
                     "not; re-run those reps with --ij-mcse."), ij_missing)
     }
   }
+  ## The same rule for the per-draw IJ sidecar of `ij_draws = TRUE`.
+  ijd <- .lb_ijdraws_report(ijd_total, length(rep_ids) * n_ijd_cells,
+                            n_ijd_cells, args$test, ijd_ids)
+  for (ln in ijd$lines) lb_log("%s", ln)
+  if (ijd$violation) schema_ok <- FALSE
 
   ## Exit status: 0 complete, 1 broken, 2 partial. The rule and its
   ## reasons are at `sweep_exit_status()` (R/sweep_cli.R); the tests
