@@ -490,6 +490,21 @@ LB_WALLGUARD_DEFAULTS <- list(enabled = TRUE, margin = 1.25, buffer_sec = 300,
     else incomplete <- c(incomplete, sprintf("%s %d/%d folds", id,
                                              length(per_fold),
                                              as.integer(n_folds)))
+    ## The block-shift records of the MM component are optional per fold
+    ## (a failed record gives none). The component stays; the note says
+    ## how many folds have every block count. The plain component stores
+    ## `batch = NULL`; an MM fold where every block count failed stores
+    ## an empty list.
+    want <- sprintf("K%d", LB_IJ_DRAWS_BATCHES)
+    has_b <- !vapply(per_fold, function(d) is.null(d$batch), logical(1))
+    if (length(per_fold) == as.integer(n_folds) && any(has_b)) {
+      full_b <- vapply(per_fold, function(d)
+        all(want %in% names(d$batch)), logical(1))
+      if (!all(full_b))
+        incomplete <- c(incomplete, sprintf("%s batch %d/%d folds", id,
+                                            sum(full_b),
+                                            as.integer(n_folds)))
+    }
   }
   if (!length(recs) && !length(incomplete)) return(NULL)
   list(cell = spec$id, rep_id = as.integer(rep_id), S = as.integer(S),
@@ -1065,9 +1080,9 @@ run_task <- function(spec, methods, rep_id, fold_set, out_dir, sampling,
       sd <- .lb_ij_draws_sidecar(harvest, spec, rep_id, S, nf, fold_set,
                                  n_chains_full)
       if (length(sd$incomplete))
-        lb_log(paste0("[task] %s rep %d ijdraws: left out, records missing ",
-                      "(a fold without influence terms, or checkpoints ",
-                      "without ij_draws): %s"),
+        lb_log(paste0("[task] %s rep %d ijdraws: records missing (a fold ",
+                      "without influence terms or block-shift records, or ",
+                      "checkpoints without ij_draws): %s"),
                spec$id, rep_id, paste(sd$incomplete, collapse = ", "))
       if (length(sd$methods)) {
         safe_saveRDS(sd, ij_draws_sidecar_path(out_dir, spec, rep_id))

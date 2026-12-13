@@ -28,21 +28,35 @@ mean shift \code{delta}. \code{l2} can hold \code{-Inf} (an MM draw on a paramet
 boundary). The bridge on \code{l1} and \code{l2} with the default configuration
 gives the IJ influence vectors again. With these, a diagnostic of the
 influence terms (an ESS, a Pareto k, batch means at a fixed shift)
-needs no new fit. The variance that comes from the estimate of
-\code{delta} needs new model evaluations.
+needs no new fit.
 }
 \details{
+For the variance that comes from the estimate of \code{delta}, the MM
+component also has the block-shift records \code{batch}, a list named
+\code{K4} and \code{K8} (the block counts of \code{LB_IJ_DRAWS_BATCHES}). Each
+record holds \code{K}, the inputs \code{l1} and \code{l2} with one shift per
+contiguous block of draws, the shifts \code{delta} (one row per block)
+and the block sizes \code{blocks_loo} and \code{blocks_full}. A bridge on one
+block with these inputs repeats the MM procedure, the shift included,
+on that block; the same block of the inputs with the full-sample
+shift is its pair. The rules of the comparison (centering, the
+scaling with the block size, the pooling, dropped blocks) are in the
+source comment of \code{.lb_mm_batch_inputs()} (\code{R/est_bridge.R}). In
+these records \code{l1} can hold \code{+Inf} and \code{l2} can hold \code{-Inf}.
+
 A component enters only when every fold of the rep has its record;
-\code{incomplete} names a component that is left out. A fold without
+\code{incomplete} names a component that is left out, and a component
+whose block-shift records are missing on some folds (\verb{<id> batch k/n folds}; check \code{names(batch)} per fold). A fold without
 influence terms (the bridge failed, or the influence was not
 available) and a resume from checkpoints of a sweep without
 \code{ij_draws} both leave a component out. A rep that is already
 assembled gets no file. Check \code{names(methods)} before use.
 
-Size: about \verb{32 S} bytes per fold (two components, two vectors of
-about \code{S} doubles), for example 17 MB per rep for 133 folds at
-\code{S = 4000}. The fold checkpoints hold the same records until the
-prune, or permanently with \code{--keep-ckpts}.
+Size: about \verb{64 S} bytes per fold (eight vectors of about \code{S}
+doubles: two per component and two per block-shift record) plus
+\verb{96 P} bytes for the shifts (\code{P} parameters), for example 34 MB per
+rep for 133 folds at \code{S = 4000}. The fold checkpoints hold the same
+records until the prune, or permanently with \code{--keep-ckpts}.
 
 One definition of the name: the writer, the counter and the tests all
 call this function.

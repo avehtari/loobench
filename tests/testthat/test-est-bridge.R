@@ -468,7 +468,8 @@ test_that("config$ij_draws keeps the per-draw record of both components", {
   expect_null(tm$cvbridge_mm$draws)
   for (id in c("cvbridge", "cvbridge_mmall")) {
     d <- tm[[id]]$draws
-    expect_identical(names(d), c("l1", "l2", "n_chains_loo", "delta"))
+    expect_identical(names(d), c("l1", "l2", "n_chains_loo", "delta",
+                                 "batch"))
     expect_length(d$l1, 400L)
     expect_length(d$l2, 400L)
     expect_identical(d$n_chains_loo, 4L)
@@ -499,6 +500,123 @@ test_that(".lb_ij_fold_terms keeps the record only on request", {
   expect_identical(on$draws$n_chains_loo, 2L)
   expect_null(on$draws$delta)
   expect_null(.lb_ij_fold_terms(.lb_bridge_err("x"), 2L, draws = TRUE))
+})
+
+test_that("the MM block-shift record repeats the MM inputs per block", {
+  p <- lb_pair(S = 400L)
+  full <- lb_norm_bundle(p$full)
+  fold <- lb_norm_bundle(p$fold, target = 1L)
+  ad <- lb_pair_adapter(fold)
+  qs <- .lb_bridge_qs(ad, full, fold)
+  mm <- .lb_bridge_arm_mm(qs, list(), TRUE)
+  expect_null(mm$batch)
+  ## One block is the whole MM procedure: the inputs of the estimate.
+  b1 <- .lb_mm_batch_inputs(qs, 1L)
+  expect_equal(b1$l1, mm$influence$l1, tolerance = 1e-12)
+  expect_equal(b1$l2, mm$influence$l2, tolerance = 1e-12)
+  expect_equal(b1$delta[1L, ], mm$delta, tolerance = 1e-12)
+  ## Eight blocks: block k has the shift of the means of block k.
+  b8 <- .lb_mm_batch_inputs(qs, 8L)
+  expect_identical(b8$K, 8L)
+  expect_identical(b8$blocks_full, rep(50L, 8L))
+  expect_identical(dim(b8$delta), c(8L, ncol(qs$upars_full)))
+  k3 <- 101:150
+  d3 <- colMeans(qs$upars_loo[k3, , drop = FALSE]) -
+    colMeans(qs$upars_full[k3, , drop = FALSE])
+  expect_equal(unname(b8$delta[3L, ]), unname(d3), tolerance = 1e-12)
+  u <- sweep(qs$upars_full[k3, , drop = FALSE], 2L, d3, "+")
+  expect_equal(b8$l2[k3], qs$lp_loo(u) - qs$q22[k3], tolerance = 1e-10)
+  expect_false(isTRUE(all.equal(b8$l2, b1$l2)))
+  expect_error(.lb_mm_batch_inputs(qs, 300L), "too few draws")
+  ## Through the estimator: the MM record has the blocks, the plain one
+  ## has none, and the estimate does not change.
+  run <- function(cfg)
+    est_cvbridge(ad, resolve_model("sleep"), full, 1L, cfg, 1L,
+                 lb_sampling4, memo_new())
+  on <- run(list(ij_mcse = TRUE, ij_draws = TRUE))
+  off <- run(list(ij_mcse = TRUE))
+  tm <- attr(on, "ij_terms")
+  t0 <- attr(off, "ij_terms")
+  bt <- tm$cvbridge_mmall$draws$batch
+  expect_identical(names(bt), sprintf("K%d", LB_IJ_DRAWS_BATCHES))
+  expect_identical(unname(vapply(bt, `[[`, integer(1), "K")),
+                   LB_IJ_DRAWS_BATCHES)
+  expect_null(tm$cvbridge$draws$batch)
+  expect_equal(unclass(on), unclass(off), ignore_attr = TRUE)
+  ## The IJ terms of the totals do not change.
+  for (id in names(tm))
+    expect_identical(tm[[id]][c("L2", "l1ss")], t0[[id]][c("L2", "l1ss")])
+})
+
+## A bridge pair without a fit: normal log densities in two dimensions,
+## with different draw counts on the two sides.
+lb_fake_qs <- function(n1, n2, fail_after = Inf) {
+  withr::local_seed(61L)
+  lp <- function(mu) function(u) -0.5 * rowSums(sweep(u, 2L, mu)^2)
+  calls <- 0L
+  lp_full <- lp(c(0, 0))
+  lp_loo <- lp(c(0.3, -0.2))
+  up_full <- matrix(stats::rnorm(2 * n2), n2, 2,
+                    dimnames = list(NULL, c("a", "b")))
+  up_loo <- sweep(matrix(stats::rnorm(2 * n1), n1, 2,
+                         dimnames = list(NULL, c("a", "b"))), 2L,
+                  c(0.3, -0.2), "+")
+  list(upars_full = up_full, upars_loo = up_loo, lp_full = lp_full,
+       lp_loo = lp_loo, lp_loo_mm = lp_loo,
+       lp_full_mm = function(u) {
+         calls <<- calls + 1L
+         if (calls > fail_after) stop("stub log density failure")
+         lp_full(u)
+       },
+       q22 = lp_full(up_full), q11 = lp_loo(up_loo), error = NULL)
+}
+
+test_that("the block-shift record handles unequal sides and failures", {
+  qs <- lb_fake_qs(n1 = 403L, n2 = 400L)
+  b <- .lb_mm_batch_inputs(qs, 4L)
+  expect_identical(b$blocks_loo, c(100L, 101L, 101L, 101L))
+  expect_identical(b$blocks_full, rep(100L, 4L))
+  expect_length(b$l1, 403L)
+  expect_length(b$l2, 400L)
+  ## Block 2 of the refit side: draws 101 to 201, shifted back by the
+  ## shift of block 2.
+  i1 <- 101:201
+  i2 <- 101:200
+  d2 <- colMeans(qs$upars_loo[i1, ]) - colMeans(qs$upars_full[i2, ])
+  expect_equal(b$delta[2L, ], d2, tolerance = 1e-12)
+  expect_equal(b$l1[i1],
+               qs$q11[i1] - qs$lp_full(sweep(qs$upars_loo[i1, ], 2L, d2)),
+               tolerance = 1e-12)
+  ## A log density that fails in the block passes: no record for that
+  ## block count, the estimate stays. The main MM pass makes one call.
+  q2 <- lb_fake_qs(n1 = 403L, n2 = 400L, fail_after = 1L)
+  r_ok <- .lb_bridge_arm_mm(lb_fake_qs(403L, 400L), list(), TRUE,
+                            batches = c(4L, 8L))
+  out <- utils::capture.output(
+    r_f <- .lb_bridge_arm_mm(q2, list(), TRUE, batches = c(4L, 8L)))
+  expect_true(any(grepl("block-shift record K = 4 not made", out)))
+  expect_true(any(grepl("block-shift record K = 8 not made", out)))
+  expect_identical(names(r_ok$batch), c("K4", "K8"))
+  expect_length(r_f$batch, 0L)
+  expect_equal(r_f$elpd, r_ok$elpd, tolerance = 1e-12)
+  ## The sidecar names a component with missing block-shift records.
+  rec <- function(b) list(cvbridge_mmall = list(draws = list(l1 = 1,
+                                                             batch = b)))
+  side_of <- function(b1, b2)
+    .lb_ij_draws_sidecar(list(`1` = rec(b1), `2` = rec(b2)),
+                         list(id = "x"), 1L, 400L, 2L, 1:2, 4L)
+  side <- side_of(r_ok$batch, list())
+  expect_identical(names(side$methods), "cvbridge_mmall")
+  expect_identical(side$incomplete, "cvbridge_mmall batch 1/2 folds")
+  ## The same block count missing on every fold, and every block count
+  ## missing on every fold, are noted too; complete records give no note.
+  k4 <- r_ok$batch["K4"]
+  expect_identical(side_of(k4, k4)$incomplete,
+                   "cvbridge_mmall batch 0/2 folds")
+  expect_identical(side_of(list(), list())$incomplete,
+                   "cvbridge_mmall batch 0/2 folds")
+  expect_length(side_of(r_ok$batch, r_ok$batch)$incomplete, 0L)
+  expect_length(side_of(NULL, NULL)$incomplete, 0L)
 })
 
 # ── 5. brute: the sleep fixture ──────────────────────────────────

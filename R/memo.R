@@ -78,7 +78,7 @@ memo_get <- function(memo, key, compute) {
 #'
 #' `run_task()` builds one memo per task. Every per-fold estimator
 #' keys its intermediates by the fold id: `fold_refit_<f>`,
-#' `bridge_fold<f>_ij<b>`, `brute_fold<f>`,
+#' `bridge_fold<f>_ij<b>_d<b>`, `brute_fold<f>`,
 #' `brute_mm_fold<f>_...`, `psis_mm_fold<f>_...`,
 #' `psis_mm_int_<mode>_fold<f>_...`, `marginal_fit_fold<f>`,
 #' `marginal_logml_fold<f>`, `marginal_logml_full_fold<f>`,
@@ -103,8 +103,8 @@ memo_get <- function(memo, key, compute) {
 #' m <- memo_new()
 #' memo_get(m, "data", function() 1)
 #' memo_get(m, "fold_refit_3", function() 2)
-#' memo_get(m, "bridge_fold3_ij0", function() 3)
-#' memo_get(m, "bridge_fold31_ij0", function() 4)
+#' memo_get(m, "bridge_fold3_ij0_d0", function() 3)
+#' memo_get(m, "bridge_fold31_ij0_d0", function() 4)
 #' memo_purge_fold(m, 3L)
 #' ls(m)
 memo_purge_fold <- function(memo, fold) {

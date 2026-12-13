@@ -123,11 +123,15 @@ An arm holds these files:
   (`cvbridge`, `cvbridge_mmall`) and per fold, the log-ratio inputs
   `l1` and `l2` of the bridge (`l2` can hold `-Inf`), the refit chain
   count and the mean shift `delta` of the MM component.  The bridge on
-  `l1` and `l2` gives the IJ influence vectors again.  A component
-  enters only when every fold has its record; the element `incomplete`
-  names a component that is left out (a fold without influence terms).
-  Check the component names before use.  Size: about `32 S` bytes per
-  fold.  The audit does not read it.
+  `l1` and `l2` gives the IJ influence vectors again.  The MM component
+  also has the block-shift records `batch$K4` and `batch$K8`: `K`, the
+  same inputs with one shift per contiguous block of draws (`l1` can
+  hold `+Inf`), the shifts `delta` and the block sizes `blocks_loo`
+  and `blocks_full`.  A component enters only when every fold has its
+  record; the element `incomplete` names a component that is left out
+  (a fold without influence terms) or whose block-shift records are
+  missing on some folds.  Check the component names before use.  Size:
+  about `64 S` bytes per fold.  The audit does not read it.
 - `<cell>_rep<NNN>_draws.rds`: the draws sidecar, optional.  A sweep
   with `--keep-draws` writes it.  It holds the per-draw held-out
   log-likelihood of every fold at the full-fit draws and, where `brute`

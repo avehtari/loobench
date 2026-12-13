@@ -143,6 +143,12 @@ LB_BRIDGE_DEFAULTS <- list(tol = 1e-7, maxiter = 1000L,
                            mcse_gate = 0.3, ij_mcse = FALSE,
                            ij_draws = FALSE)
 
+## The numbers of contiguous draw blocks of the MM block-shift records
+## of `ij_draws` ([.lb_mm_batch_inputs()]): 1000 and 500 draws per block
+## at S = 4000. Two block sizes let an analysis check how the part of
+## the variance that comes from the shift changes with the block size.
+LB_IJ_DRAWS_BATCHES <- c(4L, 8L)
+
 ## Brute-force defaults. `bias_gate` and `k_gate` are the two constants
 ## of the moment-matching trigger (see "THE MOMENT-MATCHING TRIGGER" in
 ## the file header). `loo_kf` is the
@@ -505,8 +511,11 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 #' With `draws = TRUE` the list also has the element `draws`, the
 #' per-draw record of the fold: the log-ratio inputs `l1` (refit draws,
 #' chain-major) and `l2` (full-fit draws, the index of `L2`) of
-#' `.lb_bb_core()`, `n_chains_loo`, and the MM shift `delta` when the
-#' component has one. `l2` can hold `-Inf` (an MM draw on a parameter
+#' `.lb_bb_core()`, `n_chains_loo`, the MM shift `delta` when the
+#' component has one, and the block-shift records `batch` of the MM
+#' component: a list named `K<k>`, one [.lb_mm_batch_inputs()] result
+#' per block count of `LB_IJ_DRAWS_BATCHES` (NULL for the plain
+#' component). `l2` can hold `-Inf` (an MM draw on a parameter
 #' boundary). The influences are not stored:
 #' `.lb_bb_core(l1, l2, return_influence = TRUE)` with the default
 #' configuration gives `L1` and `L2` again. `run_task()` writes these
@@ -530,7 +539,7 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   if (isTRUE(draws))
     out$draws <- list(l1 = inf$l1, l2 = inf$l2,
                       n_chains_loo = as.integer(n_chains_loo),
-                      delta = bridge$delta)
+                      delta = bridge$delta, batch = bridge$batch)
   out
 }
 
@@ -582,11 +591,14 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## `q22` and `q11` do not depend on the transform, so they are evaluated
 ## once and reused; only `q21` and `q12` are recomputed on the shifted
 ## draws. That is 6 `log_density()` passes per fold instead of 8, which
-## is the reason both components run in one pass.
+## is the reason both components run in one pass. With `ij_draws` the
+## block-shift records add two passes per block count
+## ([.lb_mm_batch_inputs()]).
 #' @noRd
 .lb_bridge_fold <- function(ad, spec, full, fold, cfg, rep_id, sampling, memo,
                             who = "est_cvbridge") {
-  key <- sprintf("bridge_fold%s_ij%d", format(fold), isTRUE(cfg$ij_mcse))
+  key <- sprintf("bridge_fold%s_ij%d_d%d", format(fold), isTRUE(cfg$ij_mcse),
+                 isTRUE(cfg$ij_draws))
   memo_get(memo, key,
            function() .lb_bridge_fold_run(ad, spec, full, fold, cfg, rep_id,
                                           sampling, memo, who))
@@ -651,7 +663,8 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
 ## draws. `log_jac == 0` for a translation, so `q22` and `q11` are reused
 ## with no correction.
 #' @noRd
-.lb_bridge_arm_mm <- function(qs, cfg, return_influence = FALSE) {
+.lb_bridge_arm_mm <- function(qs, cfg, return_influence = FALSE,
+                              batches = integer(0)) {
   if (!is.null(qs$error)) return(.lb_bridge_err(qs$error))
   tr <- tryCatch(.lb_mm_mean_transform(qs$upars_full, qs$upars_loo),
                  error = function(e) NULL)
@@ -663,7 +676,89 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   r$delta_norm <- tr$delta_norm
   r$delta_max <- tr$delta_max
   r$delta <- tr$delta
+  ## The block-shift records of `ij_draws`, one per block count, named
+  ## `K<k>`. Only when the MM bridge has influences: without them the
+  ## fold has no per-draw record. A failure gives a log line and no
+  ## record for that block count; the estimate does not change.
+  batches <- as.integer(batches)
+  if (length(batches) && !is.null(r$influence)) {
+    recs <- lapply(batches, function(k)
+      tryCatch(.lb_mm_batch_inputs(qs, k), error = function(e) {
+        lb_log("MM block-shift record K = %d not made: %s", k,
+               conditionMessage(e))
+        NULL
+      }))
+    names(recs) <- sprintf("K%d", batches)
+    r$batch <- Filter(Negate(is.null), recs)
+  }
   r
+}
+
+## Contiguous blocks of `1:n` of near-equal size, as a list of index
+## vectors. The draws are chain-major, so a block holds consecutive
+## draws of one chain or of two neighboring chains.
+#' @noRd
+.lb_draw_blocks <- function(n, K) {
+  split(seq_len(n), ceiling(seq_len(n) * K / n))
+}
+
+## The inputs of the MM bridge with one shift per block of draws, for
+## one block-shift record of `ij_draws`.
+##
+## The full-fit draws and the refit draws are each split into `K`
+## contiguous blocks ([.lb_draw_blocks()]); block k of one side is paired
+## with block k of the other side (the two fits are independent, so any
+## one-to-one pairing is valid). Block k gets the shift `delta_k` from
+## the means of block k of both sides, as [.lb_mm_mean_transform()]
+## computes it from all draws. `l1` and `l2` are the log-ratio inputs of
+## `.lb_bb_core()` with the shift of the block of each draw.
+##
+## Use. A bridge on block k alone (arm A) repeats the whole MM
+## procedure, the shift included, on `m = S / K` draws. The same bridge
+## on block k of the inputs with the full-sample shift (`draws$l1`,
+## `draws$l2`; arm B) is its pair with an almost fixed shift (the
+## full-sample shift also uses block k). Rules for the comparison:
+##
+##   * Center each arm at the mean of its own K block estimates, not at
+##     the full-sample estimate: the block estimates have a bias of
+##     order 1/m, and the bias of arm A is larger.
+##   * The part of the variance that comes from the shift is of order
+##     m^-2, the main variance of order m^-1. Scale the paired difference
+##     of the two batch-means variances to the full sample with
+##     `(1 / K)^2`, not `1 / K` (`m / S = 1 / K` on both sides, also
+##     when the two sides have different draw counts). The two block
+##     counts of `LB_IJ_DRAWS_BATCHES` let the analysis check this
+##     slope.
+##   * With K - 1 degrees of freedom per fold, pool the paired difference
+##     over folds and reps.
+##   * `l1` can hold `+Inf` and `l2` can hold `-Inf` (a shifted draw on a
+##     parameter boundary). Drop a block that fails in either arm from
+##     both arms, and count the drops.
+##
+## Cost: two more `log_density()` passes per block count.
+#' @noRd
+.lb_mm_batch_inputs <- function(qs, K) {
+  n2 <- nrow(qs$upars_full)
+  n1 <- nrow(qs$upars_loo)
+  if (n1 < 2L * K || n2 < 2L * K)
+    stop(sprintf("too few draws for %d blocks (full %d, fold %d)", K, n2, n1))
+  b2 <- .lb_draw_blocks(n2, K)
+  b1 <- .lb_draw_blocks(n1, K)
+  q21 <- numeric(n2)
+  q12 <- numeric(n1)
+  delta <- matrix(NA_real_, K, ncol(qs$upars_full),
+                  dimnames = list(NULL, colnames(qs$upars_full)))
+  for (k in seq_len(K)) {
+    u2 <- qs$upars_full[b2[[k]], , drop = FALSE]
+    u1 <- qs$upars_loo[b1[[k]], , drop = FALSE]
+    tr <- .lb_mm_mean_transform(u2, u1)
+    delta[k, ] <- tr$delta
+    q21[b2[[k]]] <- qs$lp_loo_mm(tr$forward(u2))
+    q12[b1[[k]]] <- qs$lp_full_mm(tr$backward(u1))
+  }
+  list(K = as.integer(K), l1 = qs$q11 - q12, l2 = q21 - qs$q22,
+       delta = delta, blocks_loo = as.integer(lengths(b1)),
+       blocks_full = as.integer(lengths(b2)))
 }
 
 #' @noRd
@@ -675,8 +770,11 @@ LB_BF_DEFAULTS <- list(bias_gate = 1, k_gate = 1, loo_kf = 0.7,
   ## The influences are always computed: the fold IJ MCSE
   ## (`mcse_<id>_ijfold`) needs them, and the IJ cell total of
   ## `ij_mcse = TRUE` uses the same terms.
+  ## `ij_draws` also makes the block-shift record of the MM component.
+  batches <- if (isTRUE(cfg$ij_mcse) && isTRUE(cfg$ij_draws))
+               LB_IJ_DRAWS_BATCHES else integer(0)
   list(bb = .lb_bridge_arm_plain(qs, cfg, TRUE),
-       mm = .lb_bridge_arm_mm(qs, cfg, TRUE),
+       mm = .lb_bridge_arm_mm(qs, cfg, TRUE, batches = batches),
        n_chains_loo = .lb_n_chains(sampling, fold_b),
        n_chains_full = .lb_n_chains(sampling, full))
 }

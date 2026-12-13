@@ -627,7 +627,9 @@ not 8.
   the master run every fold of a rep in one task.  `ij_draws = TRUE`
   needs `ij_mcse = TRUE`; it writes the per-draw IJ sidecar
   `<cell>_rep<NNN>_ijdraws.rds` with the bridge inputs of `cvbridge`
-  and `cvbridge_mmall` (`AUDIT.md`).
+  and `cvbridge_mmall` (`AUDIT.md`).  For the MM inputs with one shift
+  per block of draws (4 and 8 blocks), it adds four `log_density()`
+  passes per fold.
 - Columns: `elpd_cvbridge`, `mcse_cvbridge`, `mcse_cvbridge_lognormal`,
   `gap_cvbridge`, `dcheck_ratio_cvbridge`, `mcse_cvbridge_ijfold`.
 

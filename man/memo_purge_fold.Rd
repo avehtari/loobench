@@ -18,7 +18,7 @@ The removed keys, invisibly.
 \description{
 \code{run_task()} builds one memo per task. Every per-fold estimator
 keys its intermediates by the fold id: \verb{fold_refit_<f>},
-\verb{bridge_fold<f>_ij<b>}, \verb{brute_fold<f>},
+\verb{bridge_fold<f>_ij<b>_d<b>}, \verb{brute_fold<f>},
 \verb{brute_mm_fold<f>_...}, \verb{psis_mm_fold<f>_...},
 \verb{psis_mm_int_<mode>_fold<f>_...}, \verb{marginal_fit_fold<f>},
 \verb{marginal_logml_fold<f>}, \verb{marginal_logml_full_fold<f>},
@@ -40,8 +40,8 @@ carry no fold id and stay.
 m <- memo_new()
 memo_get(m, "data", function() 1)
 memo_get(m, "fold_refit_3", function() 2)
-memo_get(m, "bridge_fold3_ij0", function() 3)
-memo_get(m, "bridge_fold31_ij0", function() 4)
+memo_get(m, "bridge_fold3_ij0_d0", function() 3)
+memo_get(m, "bridge_fold31_ij0_d0", function() 4)
 memo_purge_fold(m, 3L)
 ls(m)
 }

@@ -16,7 +16,8 @@
   out$lines <- sprintf("[schema] ijdraws_sidecars = %d/%d over %d cell(s)",
                        found, expected, n_cells)
   if (found >= expected) return(out)
-  hint <- "see the daemon log (\"ijdraws: left out\" or \"was not written\")"
+  hint <- paste0("see the daemon log (\"ijdraws: records missing\" or ",
+                 "\"was not written\")")
   if (isTRUE(test)) {
     out$lines <- c(out$lines, sprintf(paste0(
       "[schema] VIOLATION: the --test found %d of %d per-draw IJ ",
