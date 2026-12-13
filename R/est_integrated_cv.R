@@ -309,14 +309,41 @@ est_brute_marg <- function(ad, spec, full, fold, config, rep_id,
   ## left-out draws is visible.
   l1 <- -as.numeric(m_fold[, f])
   l2 <- -as.numeric(m_full[, f])
-  n_drop <- sum(!is.finite(l1)) + sum(!is.finite(l2))
-  bb <- .lb_bb_core(l1[is.finite(l1)], l2[is.finite(l2)], cfg)
+  ok1 <- is.finite(l1)
+  ok2 <- is.finite(l2)
+  n_drop <- sum(!ok1) + sum(!ok2)
+  ij <- isTRUE(cfg$ij_mcse)
+  bb <- .lb_bb_core(l1[ok1], l2[ok2], cfg, return_influence = ij)
   out <- list(as.numeric(bb$elpd), as.numeric(bb$mcse),
               as.numeric(bb$mcse_lognormal %||% NA_real_), as.numeric(bb$gap),
               as.numeric(bb$dcheck_ratio %||% NA_real_), as.numeric(n_drop))
   names(out) <- sprintf(c("elpd_%s", "mcse_%s", "mcse_%s_lognormal", "gap_%s",
                           "dcheck_ratio_%s", "n_lp_inf_%s"), id)
-  .lb_assert_columns(out, id)
+  out <- .lb_assert_columns(out, id)
+  n_all <- length(l1) + length(l2)
+  if (n_drop > 0.01 * n_all)
+    lb_log("[task] %s fold %d: %d of %d draws left out of the bridge%s",
+           id, f, n_drop, n_all, if (ij) "; their IJ terms are 0" else "")
+  if (ij) {
+    ## `config$ij_mcse = TRUE`: the per-fold IJ terms (`.lb_ij_fold_terms()`)
+    ## as the `"ij_terms"` attribute, as `est_cvbridge()` does. A left-out
+    ## draw does not enter the estimate, so its influence is zero: the
+    ## influence vectors get a zero at its index. The other terms keep the
+    ## scale of the finite draws. The full-fit side keeps the index of
+    ## the full-fit draws, which every fold of the rep shares; the
+    ## rep-level sum per draw needs that alignment.
+    inf <- bb$influence
+    if (!is.null(inf) && !is.null(inf$L1) && !is.null(inf$L2)) {
+      inf_1 <- numeric(length(l1))
+      inf_1[ok1] <- inf$L1
+      inf_2 <- numeric(length(l2))
+      inf_2[ok2] <- inf$L2
+      bb$influence <- list(L1 = inf_1, L2 = inf_2)
+    }
+    attr(out, "ij_terms") <- stats::setNames(
+      list(.lb_ij_fold_terms(bb, .lb_n_chains(sampling, refit))), id)
+  }
+  out
 }
 
 #' @noRd

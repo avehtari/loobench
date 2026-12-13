@@ -106,6 +106,127 @@ test_that("the integrated bridge leaves out and counts non-finite draws", {
   expect_identical(out$n_lp_inf_cvbridge_int_an, 201)
 })
 
+## The estimate of `cvbridge_int_an` on fold `f` of two injected
+## matrices, with the given config.
+run_cvb_int <- function(m_fold, m_full, f, config) {
+  memo <- memo_new()
+  inject(memo, sprintf("fold_refit_%d", f), list(fit = "live", meta = list(rep_id = 1L)))
+  inject(memo, sprintf("int_gq_fold%d_an", f), m_fold)
+  inject(memo, "integrated_log_lik_an", m_full)
+  est_cvbridge_int_an(adapter_for("brms"), resolve_model("sleep_group"),
+                      list(fit = "live"), f, config, 1L, SAMP_INT, memo)
+}
+
+test_that("config$ij_mcse attaches the IJ terms of the integrated bridge", {
+  m_fold <- int_matrix(200L, 18L, 21)
+  m_full <- int_matrix(200L, 18L, 22)
+  off <- run_cvb_int(m_fold, m_full, 3L, list())
+  expect_null(attr(off, "ij_terms"))
+  on <- run_cvb_int(m_fold, m_full, 3L, list(ij_mcse = TRUE))
+  tm <- attr(on, "ij_terms")
+  expect_identical(names(tm), "cvbridge_int_an")
+  ## The terms of `.lb_ij_fold_terms()` on the same bridge.
+  bb <- .lb_bb_core(-m_fold[, 3], -m_full[, 3], .lb_bridge_config(list()),
+                    return_influence = TRUE)
+  want <- .lb_ij_fold_terms(bb, SAMP_INT$chains)
+  expect_equal(tm$cvbridge_int_an$L2, want$L2)
+  expect_equal(tm$cvbridge_int_an$l1ss, want$l1ss)
+  expect_identical(length(tm$cvbridge_int_an$L2), 200L)
+  ## The columns do not change with the flag.
+  expect_identical(names(on), method_columns("cvbridge_int_an"))
+  expect_equal(unlist(on), unlist(off), tolerance = 1e-12)
+})
+
+test_that("a left-out draw has a zero IJ term at its index", {
+  m_fold <- int_matrix(200L, 18L, 23)
+  m_full <- int_matrix(200L, 18L, 24)
+  m_fold[7L, 2L] <- NA_real_
+  m_full[5L, 2L] <- -Inf
+  on <- run_cvb_int(m_fold, m_full, 2L, list(ij_mcse = TRUE))
+  tm <- attr(on, "ij_terms")$cvbridge_int_an
+  bb <- .lb_bb_core(-m_fold[-7L, 2L], -m_full[-5L, 2L], .lb_bridge_config(list()),
+                    return_influence = TRUE)
+  ## The full-fit side keeps the length and the index of the full-fit draws.
+  expect_identical(length(tm$L2), 200L)
+  expect_identical(tm$L2[5L], 0)
+  expect_equal(tm$L2[-5L], bb$influence$L2)
+  ## The fold side: the sum of squares of the finite draws (a zero adds
+  ## nothing), divided by the r_eff of the zero-filled series.
+  expect_length(tm$l1ss, 1L)
+  expect_gt(tm$l1ss, 0)
+  l1 <- numeric(200L)
+  l1[-7L] <- bb$influence$L1
+  r1 <- .lb_ij_reff(l1, SAMP_INT$chains)
+  expect_equal(tm$l1ss, sum(bb$influence$L1^2) / (if (is.finite(r1) && r1 > 0) r1 else 1))
+  expect_identical(on$n_lp_inf_cvbridge_int_an, 2)
+})
+
+test_that("the integrated bridges accept ij_mcse, it needs all folds, the audit reads it", {
+  for (id in c("cvbridge_int_an", "cvbridge_int_qu", "cvbridge_int_la")) {
+    entry <- METHOD_REGISTRY[[id]]
+    expect_false(entry$config$ij_mcse, info = id)
+    expect_false(.lb_needs_all_folds(entry), info = id)
+    cfg <- lb_parse_config(sprintf("%s.ij_mcse=TRUE", id))
+    entry$config <- utils::modifyList(entry$config, cfg[[id]])
+    expect_true(.lb_needs_all_folds(entry), info = id)
+    expect_true(id %in% .LB_MCSE_SIDECAR, info = id)
+  }
+})
+
+test_that("the rep-level IJ total aligns the zero-filled full-fit terms", {
+  S <- 200L
+  m_fold <- int_matrix(S, 18L, 25)
+  m_full <- int_matrix(S, 18L, 26)
+  ## Three folds; folds 1 and 2 leave out the full-fit draws 5 and 9.
+  m_full[5L, 1L] <- NA_real_
+  m_full[9L, 2L] <- -Inf
+  terms <- lapply(1:3, function(f)
+    attr(run_cvb_int(m_fold, m_full, f, list(ij_mcse = TRUE)), "ij_terms")$cvbridge_int_an)
+  rec <- .lb_ij_total_from_terms(terms, 3L, SAMP_INT$chains)
+  expect_true(rec$complete)
+  expect_identical(rec$n_draws, S)
+  ## The same total from influence vectors built here.
+  psi <- numeric(S)
+  refit <- 0
+  for (f in 1:3) {
+    ok2 <- is.finite(m_full[, f])
+    bb <- .lb_bb_core(-m_fold[, f], -m_full[ok2, f], .lb_bridge_config(list()),
+                      return_influence = TRUE)
+    l2 <- numeric(S)
+    l2[ok2] <- bb$influence$L2
+    psi <- psi + l2
+    r1 <- .lb_ij_reff(bb$influence$L1, SAMP_INT$chains)
+    refit <- refit + sum(bb$influence$L1^2) / (if (is.finite(r1) && r1 > 0) r1 else 1)
+  }
+  rp <- .lb_ij_reff(psi, SAMP_INT$chains)
+  want <- sqrt(sum(psi^2) / (if (is.finite(rp) && rp > 0) rp else 1) + refit)
+  expect_equal(rec$ij_total_mcse, want)
+  ## A fold whose side has no finite draw attaches no terms: the total is NA.
+  m_fold[, 3L] <- NaN
+  t3 <- attr(run_cvb_int(m_fold, m_full, 3L, list(ij_mcse = TRUE)),
+             "ij_terms")$cvbridge_int_an
+  expect_null(t3)
+  terms[3L] <- list(t3)
+  bad <- .lb_ij_total_from_terms(terms, 3L, SAMP_INT$chains)
+  expect_false(bad$complete)
+  expect_true(is.na(bad$ij_total_mcse))
+  expect_match(bad$note, "2 of 3 folds")
+})
+
+test_that("a fold with more than 1 % left-out draws logs one line", {
+  m_fold <- int_matrix(200L, 18L, 27)
+  m_full <- int_matrix(200L, 18L, 28)
+  ## 2 of 400 draws (0.5 %): no line.
+  m_full[1:2, 4L] <- NA_real_
+  expect_silent(run_cvb_int(m_fold, m_full, 4L, list()))
+  ## 6 of 400 draws (1.5 %): a line, with the IJ remark only under ij_mcse.
+  m_full[3:6, 4L] <- NA_real_
+  expect_output(run_cvb_int(m_fold, m_full, 4L, list()),
+                "cvbridge_int_an fold 4: 6 of 400 draws left out of the bridge$")
+  expect_output(run_cvb_int(m_fold, m_full, 4L, list(ij_mcse = TRUE)),
+                "their IJ terms are 0")
+})
+
 test_that("cvbridge_int_<mode> runs when named, with the mode of the cell", {
   ro <- resolve_model("roaches")
   expect_identical(resolve_methods("cvbridge_int_qu", ro), "cvbridge_int_qu")

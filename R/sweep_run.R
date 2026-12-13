@@ -430,6 +430,17 @@
   n_done_total <- 0L
   ij_missing <- 0L      # reps whose per-rep file is there and whose sidecar is not
   ij_total <- 0L        # sidecars found, over every cell
+  ## The methods of the plan that write IJ terms: `--ij-mcse` (`cvbridge`)
+  ## or `config$ij_mcse = TRUE` through `--config` or the registry.
+  cfg_run <- lb_ij_config(args$config, args$ij_mcse) %||% list()
+  ij_ids <- Filter(function(id) {
+    e <- .lb_find_method(id)
+    cf <- e$config %||% list()
+    if (is.list(cfg_run[[id]])) cf <- utils::modifyList(cf, cfg_run[[id]])
+    isTRUE(cf$ij_mcse)
+  }, unique(unlist(lapply(plan$cells, `[[`, "methods"))))
+  ij_on <- length(ij_ids) > 0L
+  n_ij_cells <- 0L      # cells where an IJ method resolves
   for (cl in plan$cells) {
     d <- dirs[[cl$id]]
     ## A rep is done only with a per-rep file of the right row count and
@@ -457,8 +468,11 @@
     ## cell-total MCSE exists only in `<cell>_rep<NNN>_ij.rds`. A sweep
     ## that reports 100 reps and 0 sidecars has produced per-fold
     ## numbers and no IJ result, so the count is printed next to the rep
-    ## count and not left to the reader of the daemon logs.
-    if (args$ij_mcse) {
+    ## count and not left to the reader of the daemon logs. A method
+    ## resolves per cell, so a cell without an IJ method writes no
+    ## sidecar and is not counted.
+    if (length(intersect(ij_ids, cl$methods))) {
+      n_ij_cells <- n_ij_cells + 1L
       has_ij <- vapply(rep_ids,
                        function(r) file.exists(ij_sidecar_path(d, cl$spec, r)),
                        logical(1))
@@ -491,17 +505,17 @@
   ## means that the IJ path did not run. A smoke test must find this
   ## defect before a two-week sweep. It is a schema-style violation, so
   ## `--test` exits 1.
-  if (args$ij_mcse) {
+  if (ij_on && n_ij_cells > 0L) {
     lb_log("[schema] ij_sidecars = %d/%d over %d cell(s)", ij_total,
-           length(rep_ids) * length(plan$cells), length(plan$cells))
-    if (args$test && ij_total < length(rep_ids) * length(plan$cells)) {
-      lb_log(paste0("[schema] VIOLATION: --ij-mcse --test found %d of %d ",
+           length(rep_ids) * n_ij_cells, n_ij_cells)
+    if (args$test && ij_total < length(rep_ids) * n_ij_cells) {
+      lb_log(paste0("[schema] VIOLATION: the IJ --test found %d of %d ",
                     "%s_rep<NNN>_ij.rds sidecar(s). The rep ran without the ",
-                    "IJ cell total; check that cvbridge$ij_mcse reached the ",
+                    "IJ cell total; check that ij_mcse of %s reached the ",
                     "daemon (runtime$config) and that the task held every ",
                     "fold of the rep."),
-             ij_total, length(rep_ids) * length(plan$cells),
-             plan$cells[[1L]]$id)
+             ij_total, length(rep_ids) * n_ij_cells,
+             plan$cells[[1L]]$id, paste(ij_ids, collapse = ", "))
       schema_ok <- FALSE
     } else if (ij_missing > 0L) {
       lb_log(paste0("WARNING: %d assembled rep(s) have no IJ sidecar. Their ",

@@ -90,11 +90,13 @@
 ##
 ## `psis_mm` and `psis_mm_int_<mode>` keep their covariance-aware cell
 ## total in the sidecar too, when the sweep ran them with
-## `config$ij_mcse = TRUE` (`R/est_mm.R`). A rep without a record of the
-## method takes the per-fold RSS.
+## `config$ij_mcse = TRUE` (`R/est_mm.R`), and so do the integrated CV
+## bridges `cvbridge_int_<mode>` (`R/est_integrated_cv.R`). A rep without
+## a record of the method takes the per-fold RSS.
 .LB_MCSE_SIDECAR <- c("cvbridge", "cvbridge_mmall", "cvbridge_mm", "psis_mm",
                       "psis_mm_int_an", "psis_mm_int_qu", "psis_mm_int_la",
-                      "psis_mm_int_la_isc")
+                      "psis_mm_int_la_isc", "cvbridge_int_an", "cvbridge_int_qu",
+                      "cvbridge_int_la")
 
 ## The per-fold bias predictor of each method, summed per rep into
 ## `bias_pred` (`tot_bias_pred`). Sources:
@@ -540,8 +542,9 @@
 #' # The IJ sidecars
 #'
 #' `<cell>_rep<NNN>_ij.rds` holds the covariance-aware cell-total MCSE
-#' of the bridge methods, and of `psis_mm` and `psis_mm_int_<m>` when the
-#' sweep ran them with `config$ij_mcse = TRUE` ([ij_sidecar_path()],
+#' of the bridge methods, and of `psis_mm`, `psis_mm_int_<m>` and
+#' `cvbridge_int_<m>` when the sweep ran them with `config$ij_mcse = TRUE`
+#' ([ij_sidecar_path()],
 #' `R/worker.R`). It is
 #' returned as `attr(<result>, "ij")`, a list keyed by rep id as a
 #' character. The loader does not merge it into the frame as a recycled
@@ -1329,7 +1332,7 @@ compose_hybrids <- function(df, spec = NULL) {
 #'
 #' | value | meaning |
 #' |---|---|
-#' | `"sidecar"` | `ij_total_mcse` of the IJ sidecar (the bridge methods, and `psis_mm` and `psis_mm_int_<m>` from a sweep with `config$ij_mcse = TRUE`) |
+#' | `"sidecar"` | `ij_total_mcse` of the IJ sidecar (the bridge methods, and `psis_mm`, `psis_mm_int_<m>` and `cvbridge_int_<m>` from a sweep with `config$ij_mcse = TRUE`) |
 #' | `"ij"` | the per-rep `mcse_<id>_ij` column (the PSIS family) |
 #' | `"total"` | the per-rep `mcse_<id>_total` column (the MixIS methods), or the column that the `mcse_total` field of a user entry names ([method_entry()]) |
 #' | `"rss"` | `sqrt(sum_folds mcse^2)`, the fallback |

@@ -863,6 +863,9 @@ METHOD_REGISTRY <- .method_registry(
   ## The columns are those of `cvbridge`, plus `n_lp_inf_<id>`, the number
   ## of draws with a non-finite marginal that the bridge leaves out. The
   ## audit scores it with the `cvbridge` trust rule. Not a headline method.
+  ## `ij_mcse = TRUE` adds the IJ cell-total MCSE in the IJ sidecar. It
+  ## needs every fold of the rep in one task, so one task holds every fold
+  ## refit of a rep: set the walltime for that.
   method_entry(
     id = "cvbridge_int_an", family = "integrated",
     estimate = est_ref("cvbridge_int_an"),
@@ -871,7 +874,7 @@ METHOD_REGISTRY <- .method_registry(
                 "dcheck_ratio_cvbridge_int_an", "n_lp_inf_cvbridge_int_an"),
     needs = c("fold_refit", "integrated_log_lik"), requires_program = "int",
     fold_kinds = c("loo", "logo"),
-    config = list(mode = "an"), cost = "slow", headline = FALSE,
+    config = list(mode = "an", ij_mcse = FALSE), cost = "slow", headline = FALSE,
     description = "CV bridge between the marginal posteriors (analytic marginal)"),
 
   method_entry(
@@ -882,7 +885,7 @@ METHOD_REGISTRY <- .method_registry(
                 "dcheck_ratio_cvbridge_int_qu", "n_lp_inf_cvbridge_int_qu"),
     needs = c("fold_refit", "integrated_log_lik"), requires_program = "int",
     fold_kinds = c("loo", "logo"),
-    config = list(mode = "qu"), cost = "slow", headline = FALSE,
+    config = list(mode = "qu", ij_mcse = FALSE), cost = "slow", headline = FALSE,
     description = "CV bridge between the marginal posteriors (quadrature marginal)"),
 
   method_entry(
@@ -893,7 +896,7 @@ METHOD_REGISTRY <- .method_registry(
                 "dcheck_ratio_cvbridge_int_la", "n_lp_inf_cvbridge_int_la"),
     needs = c("fold_refit", "integrated_log_lik"), requires_program = "int",
     fold_kinds = c("loo", "logo"),
-    config = list(mode = "la"), cost = "slow", headline = FALSE,
+    config = list(mode = "la", ij_mcse = FALSE), cost = "slow", headline = FALSE,
     description = "CV bridge between the marginal posteriors (Laplace marginal)"),
 
   method_entry(

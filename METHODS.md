@@ -1,6 +1,6 @@
 # loobench methods
 
-Last updated: 2026-12-01
+Last updated: 2026-12-13
 
 This document defines every estimator of the R package `loobench`.
 For each method it gives the definition, the fit that the method
@@ -1323,10 +1323,14 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
   quadrature or Laplace evaluation, or `M_g = 0`) is left out of its
   side before the bridge.  `n_lp_inf_<id>` counts these draws on both
   sides.  A side with no finite draw gives `NA`.
-- MCSE: the bridge MCSE of §6.  Cell total: RSS.  The RSS ignores the
-  covariance between folds that comes from the shared full-fit draws;
-  the method has no IJ total (`ij_mcse`).  No rescue: the draws of both
-  sides are draws of the two marginal posteriors.
+- MCSE: the bridge MCSE of §6.  Cell total: the IJ total of the CV
+  bridge (§10.7) when the method runs with `ij_mcse = TRUE`, else the
+  RSS.  The RSS ignores the covariance between folds that comes from
+  the shared full-fit draws.  A draw left out of a side does not enter
+  the estimate, so its IJ term is 0; the other terms keep the scale of
+  the finite draws, and the full-fit terms keep the index of the
+  full-fit draws.  No rescue: the draws of both sides are draws of the
+  two marginal posteriors.
 - Laplace: `cvbridge_int_la` has the error of the Laplace marginal
   (§8.6).  There is no `_la_isc` variant.
 - Diagnostics: `gap_<id>`, the cross-density gap (§10.5).  Flag: the
@@ -1336,8 +1340,9 @@ Balanced mixture fit, mode `la`.  Config: `mode = "la"`.
 - Draws sidecar: the full-fit matrix is kept with `--keep-draws` (as for
   `psis_int_<m>`); the fold-refit column is kept only when
   `brute_int_<m>` runs in the same arm.
-- Config: `mode` (the mode of the id).  Not in `headline`: a sweep runs
-  it only when it names it.
+- Config: `mode` (the mode of the id), `ij_mcse = FALSE`.
+  `ij_mcse = TRUE` makes the master run every fold of the rep in one
+  task.  Not in `headline`: a sweep runs it only when it names it.
 - Columns: `elpd_<id>`, `mcse_<id>`, `mcse_<id>_lognormal`, `gap_<id>`,
   `dcheck_ratio_<id>`, `n_lp_inf_<id>`.
 
@@ -1729,8 +1734,10 @@ against 0.93 for the IJ).  The IJ is a variance estimate only.  The
 Jensen bias predictor is additive over folds and keeps its per-fold
 sum.
 
-**IJ total of the CV bridge** (`cvbridge`, `cvbridge_mmall`, with
-`ij_mcse = TRUE`).  The implicit-function theorem at the fixed point of
+**IJ total of the CV bridge** (`cvbridge`, `cvbridge_mmall`,
+`cvbridge_int_<m>`, with `ij_mcse = TRUE`).  For `cvbridge_int_<m>`, a
+draw left out of a side (§8.14) has the term 0 at its index in `L1` or
+`L2`.  The implicit-function theorem at the fixed point of
 the bridge iteration gives a per-draw influence on each side: `L2` on
 the full-fit draws (shared by all folds) and `L1` on the fold-refit
 draws.  Then
